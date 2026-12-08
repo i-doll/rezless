@@ -20,7 +20,7 @@ concurrency:
 jobs:
   commits:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: boat
     permissions:
       contents: read
     steps:
@@ -51,7 +51,7 @@ jobs:
           exit $status
 
   changes:
-    runs-on: ubuntu-latest
+    runs-on: boat
     permissions:
       contents: read
     outputs:
@@ -127,7 +127,7 @@ jobs:
     # classification. A failed classifier still lints, unless this run was
     # cancelled. Lint config is classified as source, so it cannot skip this.
     if: "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.source != 'false') }}"
-    runs-on: ubuntu-latest
+    runs-on: boat
     permissions:
       contents: read
     steps:
@@ -154,7 +154,7 @@ jobs:
     # Skipped only for a successful docs-only classification. A failed or
     # cancelled classifier still runs the suite, unless this run was cancelled.
     if: "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.source != 'false') }}"
-    runs-on: ubuntu-latest
+    runs-on: boat
     permissions:
       contents: read
       id-token: write
@@ -242,7 +242,7 @@ jobs:
   test:
     needs: changes
     if: "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.source != 'false') }}"
-    runs-on: ubuntu-latest
+    runs-on: boat
     permissions:
       contents: read
     strategy:
@@ -286,7 +286,7 @@ jobs:
   ci:
     if: always()
     needs: [commits, changes, lint, coverage, test]
-    runs-on: ubuntu-latest
+    runs-on: boat
     permissions: {}
     steps:
       - name: Check every job passed
