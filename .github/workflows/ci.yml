@@ -83,23 +83,32 @@ jobs:
               if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
                 echo "Cannot see base commit ${BASE_SHA}; running the full suite."
               else
-                source_changed=false
-                count=0
                 # --no-renames lists both sides of a rename, so moving a source
-                # file onto a docs path still runs the suite.
-                while IFS= read -r -d '' path; do
-                  [[ -n "$path" ]] || continue
-                  count=$((count + 1))
-                  if bash scripts/ci-docs-paths.sh --one "$path"; then
-                    echo "docs-only: $path"
-                  else
-                    echo "source: $path"
-                    source_changed=true
+                # file onto a docs path still runs the suite. Write the diff
+                # to a file before reading it: a process substitution hides
+                # git diff's exit status, and a failed diff would otherwise
+                # look like an empty docs-only change.
+                diff_file="$(mktemp)"
+                if git diff --no-renames -z --name-only "$BASE_SHA" "$GITHUB_SHA" >"$diff_file"; then
+                  source_changed=false
+                  count=0
+                  while IFS= read -r -d '' path; do
+                    [[ -n "$path" ]] || continue
+                    count=$((count + 1))
+                    if bash scripts/ci-docs-paths.sh --one "$path"; then
+                      echo "docs-only: $path"
+                    else
+                      echo "source: $path"
+                      source_changed=true
+                    fi
+                  done <"$diff_file"
+                  if [[ "$count" -eq 0 ]]; then
+                    echo "No changed files."
                   fi
-                done < <(git diff --no-renames -z --name-only "$BASE_SHA" "$GITHUB_SHA")
-                if [[ "$count" -eq 0 ]]; then
-                  echo "No changed files."
+                else
+                  echo "git diff failed; running the full suite."
                 fi
+                rm -f "$diff_file"
               fi
             fi
           else
