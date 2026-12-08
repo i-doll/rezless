@@ -84,9 +84,6 @@ export const llGetDate: BuiltinImpl = (ctx) => {
   return new Date(Math.floor(ctx.state.clock.unixMicros() / 1000)).toISOString().slice(0, 10)
 }
 
-/** llGetRegionTimeDilation() — 1.0, a region running at full speed. */
-export const llGetRegionTimeDilation: BuiltinImpl = () => 1
-
 const DAY_SECONDS = 86_400
 
 const PACIFIC = new Intl.DateTimeFormat('en-US', {

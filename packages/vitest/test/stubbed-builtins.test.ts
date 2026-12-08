@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { loadScript, loadLinkset } from '../src/index.js'
+import { loadScript, loadLinkset, World } from '../src/index.js'
 import {
   DEBUG_CHANNEL,
   INVENTORY_NONE,
@@ -213,6 +213,23 @@ describe('rotation helpers (measured in Second Life)', () => {
 describe('llGetRegionTimeDilation', () => {
   it('returns 1.0', async () => {
     expect(await evalString('llGetRegionTimeDilation()')).toBe('1.000000')
+  })
+  it.each([0, 0.5])('returns a configured region value of %s', async (timeDilation) => {
+    const world = new World()
+    world.addRegion('Sandbox', { x: 256000, y: 256000 }, { timeDilation })
+    const { scripts } = await loadLinkset({
+      world,
+      region: 'Sandbox',
+      prims: [{
+        name: 'probe',
+        scripts: [{
+          name: 'probe',
+          source: { source: 'float result; default { state_entry() { result = llGetRegionTimeDilation(); } }' },
+        }],
+      }],
+    })
+    scripts.probe!.start()
+    expect(scripts.probe!.global('result')).toBe(timeDilation)
   })
 })
 

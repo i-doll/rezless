@@ -44,6 +44,9 @@ function regionOf(ctx: CallContext): RegionInfo {
   return world ? world.region(region) : LONE_REGION
 }
 
+/** llGetRegionTimeDilation() */
+export const llGetRegionTimeDilation: BuiltinImpl = (ctx) => regionOf(ctx).timeDilation ?? 1
+
 const fps = (r: RegionInfo) => r.fps ?? 45
 const agentCount = (r: RegionInfo) => r.agentCount ?? 1
 

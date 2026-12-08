@@ -197,6 +197,8 @@ export interface RegionSettings {
   readonly agentCount?: number
   /** llGetRegionFPS and SIM_STAT_PHYSICS_FPS. Default 45. */
   readonly fps?: number
+  /** Value reported by llGetRegionTimeDilation. Default 1. */
+  readonly timeDilation?: number
   /** llGetSimStats values by SIM_STAT_* number, over the defaults. */
   readonly simStats?: Readonly<Record<number, number>>
   /** llGetEnv values by name, over the defaults. */
