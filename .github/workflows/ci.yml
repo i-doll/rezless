@@ -1,5 +1,11 @@
 name: CI
 
+# Docs-only pushes and pull requests skip the build, typecheck, test, and
+# coverage jobs. Branch protection on main requires the `ci` check, so this
+# workflow does not use a paths filter on `on:`: a skipped workflow would
+# leave that check pending. `changes` classifies the diff (scripts/ci-docs-paths.sh),
+# the expensive jobs run only when the result is not docs-only, and `ci`
+# always reports the outcome. A failed classification runs the suite.
 on:
   push:
     branches: [main]
@@ -12,11 +18,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  coverage:
+  commits:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,6 +50,83 @@ jobs:
           fi
           exit $status
 
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      source: ${{ steps.classify.outputs.source }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Detect source changes
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          # pull_request.base.sha is the tip the merge commit was built from.
+          # push uses the previous tip. workflow_dispatch sets neither.
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci-docs-paths.sh --self-test
+          source_changed=true
+          if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "push" ]]; then
+            if [[ "$EVENT_NAME" == "push" && "$BASE_SHA" == "0000000000000000000000000000000000000000" ]]; then
+              echo "No previous commit on this branch; running the full suite."
+            else
+              if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+                git fetch --no-tags --depth=1 origin "$BASE_SHA" || true
+              fi
+              if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+                echo "Cannot see base commit ${BASE_SHA}; running the full suite."
+              else
+                source_changed=false
+                count=0
+                # --no-renames lists both sides of a rename, so moving a source
+                # file onto a docs path still runs the suite.
+                while IFS= read -r -d '' path; do
+                  [[ -n "$path" ]] || continue
+                  count=$((count + 1))
+                  if bash scripts/ci-docs-paths.sh --one "$path"; then
+                    echo "docs-only: $path"
+                  else
+                    echo "source: $path"
+                    source_changed=true
+                  fi
+                done < <(git diff --no-renames -z --name-only "$BASE_SHA" "$GITHUB_SHA")
+                if [[ "$count" -eq 0 ]]; then
+                  echo "No changed files."
+                fi
+              fi
+            fi
+          else
+            echo "Event ${EVENT_NAME} has no diff; running the full suite."
+          fi
+          echo "source=$source_changed" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Path filter"
+            echo ""
+            echo "source=$source_changed"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  coverage:
+    needs: changes
+    # Skipped only for a successful docs-only classification. A failed or
+    # cancelled classifier still runs the suite, unless this run was cancelled.
+    if: "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.source != 'false') }}"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
       - uses: pnpm/action-setup@v6
         with:
           version: 10.28.2
@@ -61,7 +144,7 @@ jobs:
       - name: Verify generated files are in sync with vendor/lsl_definitions.yaml
         run: |
           if ! git diff --quiet packages/vm/src/generated/ packages/parser/src/generated/; then
-            echo '::error::Generated files differ from a fresh `pnpm gen`. Re-run locally and commit.'
+            echo "::error::Generated files differ from a fresh \`pnpm gen\`. Re-run locally and commit."
             git --no-pager diff packages/vm/src/generated/ packages/parser/src/generated/
             exit 1
           fi
@@ -92,6 +175,8 @@ jobs:
       # `uses:` action, so we check it out with a read-only PAT and run it
       # locally. Skipped on fork PRs, which get neither the secret nor the
       # OIDC token Huginn needs — so coverage recording never blocks CI.
+      # Docs-only pushes skip this job, so they do not record a new sample;
+      # a push that changes source still does.
       - name: Fetch Huginn action
         if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -118,6 +203,8 @@ jobs:
   # also runs without it on every supported Node: the current release and
   # each LTS line still in support. Update the list when that changes.
   test:
+    needs: changes
+    if: "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.source != 'false') }}"
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -157,17 +244,63 @@ jobs:
           --execArgv=--invocation-count-for-turbofan=2
           --execArgv=--invocation-count-for-maglev=1
 
-  # The one check branch protection requires.
+  # The one check branch protection requires. It must run when the suite is
+  # skipped, or a docs-only pull request stays pending forever.
   ci:
     if: always()
-    needs: [coverage, test]
+    needs: [commits, changes, coverage, test]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - name: Check every job passed
         env:
+          COMMITS: ${{ needs.commits.result }}
+          CHANGES: ${{ needs.changes.result }}
           COVERAGE: ${{ needs.coverage.result }}
           TEST: ${{ needs.test.result }}
+          SOURCE: ${{ needs.changes.outputs.source }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          echo "coverage: $COVERAGE, test: $TEST"
-          [ "$COVERAGE" = success ] && [ "$TEST" = success ]
+          set -eu
+          fail=0
+          docs_only_run=false
+          if [ "$CHANGES" = success ] && [ "$SOURCE" = false ]; then
+            docs_only_run=true
+          fi
+          check() {
+            name="$1"
+            result="$2"
+            allow_skip="$3"
+            case "$result" in
+              success)
+                echo "$name: success"
+                ;;
+              skipped)
+                if [ "$allow_skip" = yes ]; then
+                  echo "$name: skipped"
+                else
+                  echo "$name: skipped unexpectedly"
+                  fail=1
+                fi
+                ;;
+              *)
+                echo "$name: $result"
+                fail=1
+                ;;
+            esac
+          }
+          if [ "$EVENT_NAME" = pull_request ]; then
+            check commits "$COMMITS" no
+          else
+            check commits "$COMMITS" yes
+          fi
+          check changes "$CHANGES" no
+          if [ "$docs_only_run" = true ]; then
+            check coverage "$COVERAGE" yes
+            check test "$TEST" yes
+          else
+            check coverage "$COVERAGE" no
+            check test "$TEST" no
+          fi
+          echo "docs-only=$docs_only_run source=${SOURCE:-unset}"
+          exit "$fail"

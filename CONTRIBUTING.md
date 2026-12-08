@@ -88,11 +88,12 @@ Keep each pull request small and scoped to one issue. The description starts fro
 - Change only what that issue asks for. Leave unrelated files alone, and don't refactor, reformat, or redesign output or APIs past what the issue asks.
 - Link the issue in the description, and say what changed and why.
 - Add or update unit tests when behavior changes. Put them with the existing tests for that package.
-- CI has to pass. On a pull request it checks:
-  - The title and every commit message are [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary` or `type: summary`, with an optional `!` before the colon for a breaking change. Allowed types are `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, and `revert`. For example, `fix(vm): describe the behavior change`.
+- CI has to pass. On every pull request the title and every commit message are [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary` or `type: summary`, with an optional `!` before the colon for a breaking change. Allowed types are `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, and `revert`. For example, `fix(vm): describe the behavior change`.
+- When the change can affect the build or the tests, CI also checks:
   - `pnpm install --frozen-lockfile`. Commit `pnpm-lock.yaml` if dependencies change.
   - Generated files match a fresh `pnpm gen`.
   - `pnpm build`, `pnpm typecheck`, `pnpm test` on Node 22, 24, and 26, and `pnpm test:coverage`.
+- A change that only touches documentation skips those jobs. The list is [`scripts/ci-docs-paths.sh`](scripts/ci-docs-paths.sh): markdown (this guide, READMEs, the changelog), issue and pull request templates, and a few other GitHub files the suite does not read. The required `ci` check still passes. `LICENSE`, `NOTICE`, and `docs/rlv-coverage.md` still run the suite, because tests read them. Workflow files, package manifests, and anything else run the suite. Pushes to `main` use the same filter, and a push that changes source still records coverage.
 
 You don't need to update `CHANGELOG.md`. [release-please](https://github.com/googleapis/release-please) opens the release pull request and writes the changelog from conventional commit messages.
 
