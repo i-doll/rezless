@@ -59,7 +59,7 @@ Assign the issue to the person who will work on it before they start. That is ho
 
 If you can assign issues, assign it to yourself. If you cannot, comment and ask a maintainer to assign it to you.
 
-Issues live at <https://github.com/i-doll/rezless/issues>. There are no issue templates. These are the labels on the repository, with the descriptions set there:
+Issues live at <https://github.com/i-doll/rezless/issues>. Use the templates in [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/): a bug, a feature, or a documentation change. These are the labels on the repository, with the descriptions set there:
 
 | Label | Meaning |
 | --- | --- |
@@ -79,11 +79,11 @@ Issues live at <https://github.com/i-doll/rezless/issues>. There are no issue te
 | `invalid` | This doesn't seem right |
 | `wontfix` | This will not be worked on |
 
-Wait on `needs-triage` until a maintainer has looked, and on `needs-info` until the reporter answers. Read `in-world` and `ready-for-human` issues before writing code: they may need a Second Life check or a judgment call. `ready-for-agent` is specified enough to implement — assign it to yourself first too.
+The templates open with `needs-triage`. Wait on that label until a maintainer has looked, and on `needs-info` until the reporter answers. An issue is ready to implement when its **To do** list is specific enough to follow without more questions, including which tests to add or leave alone. Replace `needs-triage` with `ready-for-agent` then, and assign it before starting. Read `in-world` and `ready-for-human` issues before writing code: they may need a Second Life check or a judgment call. Add `in-world` when the report depends on something only Second Life can show.
 
 ## Pull requests
 
-Keep each pull request small and scoped to one issue.
+Keep each pull request small and scoped to one issue. The description starts from [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md).
 
 - Change only what that issue asks for. Leave unrelated files alone, and don't refactor, reformat, or redesign output or APIs past what the issue asks.
 - Link the issue in the description, and say what changed and why.
@@ -104,9 +104,14 @@ Low-effort or unsolicited drive-by pull requests — including bots farming `goo
 
 ## Reporting bugs and requesting features
 
-Open an issue at <https://github.com/i-doll/rezless/issues>.
+Open an issue at <https://github.com/i-doll/rezless/issues> and pick a template. The same sections are what an automated report should contain:
 
-For a bug, include what you expected, what happened, and a small script or failing test if you have one. For a feature, describe the behavior you want. If it depends on something only Second Life can show, say so.
+- **Summary.** What is wrong or missing.
+- **Repro.** For a bug, a small test or the command you ran, and what it printed.
+- **Expected.** What Second Life or the API does instead. **Workaround.** if you have one.
+- **Proposal.** For a feature, the behavior or API you want.
+- **To do.** The concrete steps, once they are known.
+- The rezless version you checked, as `Checked against @rezless/vitest / @rezless/vm`.
 
 ## License
 
