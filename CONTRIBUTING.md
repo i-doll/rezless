@@ -55,7 +55,9 @@ CI runs `pnpm gen` and fails if `packages/vm/src/generated/` or `packages/parser
 
 ## Picking up work
 
-Comment on the issue before you start, so two people don't take the same thing.
+Assign the issue to the person who will work on it before they start. That is how an issue is claimed. If it is already assigned to someone else, leave it.
+
+If you can assign issues, assign it to yourself. If you cannot, comment and ask a maintainer to assign it to you.
 
 Issues live at <https://github.com/i-doll/rezless/issues>. There are no issue templates. These are the labels on the repository, with the descriptions set there:
 
@@ -77,7 +79,7 @@ Issues live at <https://github.com/i-doll/rezless/issues>. There are no issue te
 | `invalid` | This doesn't seem right |
 | `wontfix` | This will not be worked on |
 
-Wait on `needs-triage` until a maintainer has looked, and on `needs-info` until the reporter answers. Read `in-world` and `ready-for-human` issues before writing code: they may need a Second Life check or a judgment call. `ready-for-agent` is specified enough to implement — comment there first too.
+Wait on `needs-triage` until a maintainer has looked, and on `needs-info` until the reporter answers. Read `in-world` and `ready-for-human` issues before writing code: they may need a Second Life check or a judgment call. `ready-for-agent` is specified enough to implement — assign it to yourself first too.
 
 ## Pull requests
 
