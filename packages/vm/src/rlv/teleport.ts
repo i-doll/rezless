@@ -1,13 +1,14 @@
-import { rlvAtof, rlvAtoi, rlvStof, rlvScanVector } from './numbers.js'
+import { rlvAtoi, rlvFloat, rlvScanVector } from './numbers.js'
 import { AGENT_SITTING } from '../generated/constants.js'
 import type { Linkset } from '../linkset.js'
 import type { Prim } from '../prim.js'
 import type { Vector } from '../values/types.js'
 import type { AvatarDestination, World, WorldAvatar } from '../world.js'
-import type { RlvParsedCommand } from './classifier.js'
+import type { RlvParsedCommand } from './parser.js'
 import { getRlvSitId, seatingDistance, seatingLimit } from './sit.js'
 import type { ViewerProfile } from './profiles.js'
 import type { RlvRestriction } from './restrictions.js'
+import { createAvatarLog } from './common.js'
 
 export interface RlvTeleportAction {
   readonly status: 'action'
@@ -31,7 +32,7 @@ function parseDestination(profile: 'rlv' | 'rlva', option: string): ParsedDestin
   const text = parts[0]!
   let angle: number | undefined
   if (parts.length > 1 && (profile === 'rlva' || text.length + 1 < option.length)) {
-    angle = profile === 'rlv' ? rlvAtof(parts[1]!) : rlvStof(parts[1]!)
+    angle = rlvFloat(profile, parts[1]!)
     if (angle === undefined) return 'invalid'
   }
   if (profile === 'rlv') {
@@ -177,12 +178,8 @@ export interface UserTeleportAction {
   readonly reason?: 'avatar' | 'destination' | 'restriction'
 }
 
-const userLogs = new WeakMap<WorldAvatar, readonly UserTeleportAction[]>()
-const noActions: readonly UserTeleportAction[] = Object.freeze([])
-
-export function userTeleportLog(avatar: WorldAvatar): readonly UserTeleportAction[] {
-  return userLogs.get(avatar) ?? noActions
-}
+const userLogs = createAvatarLog<UserTeleportAction>()
+export const userTeleportLog = userLogs.get
 
 /** Return the deciding locks for a user teleport to an explicit global destination. */
 export function userTeleportRestrictions(world: World, avatar: WorldAvatar, kind: UserTeleportKind | 'offer',
@@ -228,11 +225,9 @@ export function attemptUserTeleport(world: World, avatar: WorldAvatar, kind: Use
   const restrictions = invalid ? Object.freeze([]) : userTeleportRestrictions(world, avatar, kind, destination)
   const reason = invalid ?? (restrictions.length ? 'restriction' : undefined)
   if (!reason) world.teleportAvatar(avatar, destination)
-  const record: UserTeleportAction = Object.freeze({ action: kind,
+  return userLogs.append(avatar, { action: kind,
     status: invalid ? 'refused' : reason ? 'blocked' : 'applied',
     requested: Object.freeze({ ...destination }), restrictions,
     result: Object.freeze({ region: avatar.region, position: Object.freeze({ ...avatar.position }) }),
     ...(reason ? { reason } : {}) })
-  userLogs.set(avatar, Object.freeze([...userTeleportLog(avatar), record]))
-  return record
 }

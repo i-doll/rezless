@@ -1,3 +1,4 @@
+import type { BinaryOp, UnaryOp } from '@rezless/parser'
 import type { EvalResult, LslType, LslValue, Vector, Rotation } from './types.js'
 import { isVector, isRotation, toInt32, toFloat32, vec, rot } from './types.js'
 import { coerce, stringify } from './coerce.js'
@@ -5,40 +6,26 @@ import { concatLists, scriptList } from './list-types.js'
 import { RuntimeError } from '../memory.js'
 import { addFloat, boxedOf, isNegativeNaN, mulFloat, negateFloat, signedNaN, subFloat } from './nan.js'
 
-/**
- * Implementations of LSL binary and unary operators with the language's
- * (often surprising) typing rules. Notable LSL quirks:
- *   - `+` on lists concatenates / appends / prepends.
- *   - `*` and `/` between vectors and rotations do real geometry.
- *   - `&&` and `||` are NOT short-circuit (both sides are always evaluated).
- *     The interpreter accordingly evaluates both operands before calling here.
- *   - Integer arithmetic wraps at 32 bits.
- *   - Mixed-type arithmetic promotes int → float when the other side is float.
- */
+const KEY_ENCODER = new TextEncoder()
 
-export function applyUnary(op: '-' | '!' | '~', arg: EvalResult): EvalResult {
+const mapVec = (v: Vector, f: (n: number) => number): Vector => vec(f(v.x), f(v.y), f(v.z))
+const mapRot = (r: Rotation, f: (n: number) => number): Rotation => rot(f(r.x), f(r.y), f(r.z), f(r.s))
+const scaleVec = (v: Vector, k: number): Vector => vec(mulFloat(v.x, k), mulFloat(v.y, k), mulFloat(v.z, k))
+
+/** Unary operator evaluation (`-`, `!`, `~`) per LSL rules. */
+export function applyUnary(op: UnaryOp, arg: EvalResult): EvalResult {
   switch (op) {
     case '-':
-      if (arg.type === 'integer')
-        return { type: 'integer', value: toInt32(-(arg.value as number)) }
+      if (arg.type === 'integer') return { type: 'integer', value: toInt32(-(arg.value as number)) }
       if (arg.type === 'float') return { type: 'float', value: negateFloat(arg.value as number) }
-      if (isVector(arg.value)) {
-        const v = arg.value
-        return { type: 'vector', value: vec(negateFloat(v.x), negateFloat(v.y), negateFloat(v.z)) }
-      }
-      if (isRotation(arg.value)) {
-        const r = arg.value
-        return { type: 'rotation', value: rot(negateFloat(r.x), negateFloat(r.y), negateFloat(r.z), negateFloat(r.s)) }
-      }
+      if (isVector(arg.value)) return { type: 'vector', value: mapVec(arg.value, negateFloat) }
+      if (isRotation(arg.value)) return { type: 'rotation', value: mapRot(arg.value, negateFloat) }
       throw new Error(`unary '-' not defined for ${arg.type}`)
     case '!':
-      // Logical NOT — integer only; SL's compiler rejects `!key`, `!float`, etc.
       if (arg.type === 'integer') return { type: 'integer', value: arg.value === 0 ? 1 : 0 }
       throw new Error(`Type mismatch: unary '!' not defined for ${arg.type}`)
     case '~':
-      // Bitwise NOT — integer only.
-      if (arg.type === 'integer')
-        return { type: 'integer', value: toInt32(~(arg.value as number)) }
+      if (arg.type === 'integer') return { type: 'integer', value: toInt32(~(arg.value as number)) }
       throw new Error(`unary '~' not defined for ${arg.type}`)
   }
 }
@@ -70,64 +57,23 @@ function isVectorZero(v: Vector): boolean {
   return v.x === 0 && v.y === 0 && v.z === 0
 }
 
-// ---- Binary ----
-
-export function applyBinary(
-  op:
-    | '+'
-    | '-'
-    | '*'
-    | '/'
-    | '%'
-    | '<<'
-    | '>>'
-    | '<'
-    | '>'
-    | '<='
-    | '>='
-    | '=='
-    | '!='
-    | '&'
-    | '^'
-    | '|'
-    | '&&'
-    | '||',
-  left: EvalResult,
-  right: EvalResult,
-): EvalResult {
+export function applyBinary(op: BinaryOp, left: EvalResult, right: EvalResult): EvalResult {
   switch (op) {
-    case '+':
-      return opAdd(left, right)
-    case '-':
-      return opSub(left, right)
-    case '*':
-      return opMul(left, right)
-    case '/':
-      return opDiv(left, right)
-    case '%':
-      return opMod(left, right)
-    case '<<':
-      return intBinary(left, right, shiftLeft)
-    case '>>':
-      return intBinary(left, right, shiftRight)
-    case '&':
-      return intBinary(left, right, (a, b) => toInt32(a & b))
-    case '^':
-      return intBinary(left, right, (a, b) => toInt32(a ^ b))
-    case '|':
-      return intBinary(left, right, (a, b) => toInt32(a | b))
-    case '&&':
-      // NOT short-circuit per LSL — caller has already evaluated both.
-      return { type: 'integer', value: truthy(left) && truthy(right) ? 1 : 0 }
-    case '||':
-      return { type: 'integer', value: truthy(left) || truthy(right) ? 1 : 0 }
-    case '<':
-    case '>':
-    case '<=':
-    case '>=':
-      return numericCompare(op, left, right)
-    case '==':
-      return { type: 'integer', value: lslEquals(left, right) ? 1 : 0 }
+    case '+': return opAdd(left, right)
+    case '-': return opSub(left, right)
+    case '*': return opMul(left, right)
+    case '/': return opDiv(left, right)
+    case '%': return opMod(left, right)
+    case '<<': return intBinary(left, right, shiftLeft)
+    case '>>': return intBinary(left, right, shiftRight)
+    case '&': return intBinary(left, right, (a, b) => toInt32(a & b))
+    case '^': return intBinary(left, right, (a, b) => toInt32(a ^ b))
+    case '|': return intBinary(left, right, (a, b) => toInt32(a | b))
+    // LSL && and || are non-short-circuiting; callers evaluate both operands before calling here.
+    case '&&': return { type: 'integer', value: truthy(left) && truthy(right) ? 1 : 0 }
+    case '||': return { type: 'integer', value: truthy(left) || truthy(right) ? 1 : 0 }
+    case '<': case '>': case '<=': case '>=': return numericCompare(op, left, right)
+    case '==': return { type: 'integer', value: lslEquals(left, right) ? 1 : 0 }
     case '!=':
       if (left.type === 'list' && right.type === 'list') {
         return { type: 'integer', value: toInt32(listLength(left) - listLength(right)) }
@@ -150,29 +96,12 @@ function intBinary(
   return { type: 'integer', value: fn(a, b) }
 }
 
-function numericCompare(
-  op: '<' | '>' | '<=' | '>=',
-  left: EvalResult,
-  right: EvalResult,
-): EvalResult {
+function numericCompare(op: '<' | '>' | '<=' | '>=', left: EvalResult, right: EvalResult): EvalResult {
   const promoted = promoteNumeric(left, right)
   if (!promoted) throw new Error(`cannot compare ${left.type} and ${right.type}`)
-  const [a, b] = promoted
-  let result: boolean
-  switch (op) {
-    case '<':
-      result = (a.value as number) < (b.value as number)
-      break
-    case '>':
-      result = (a.value as number) > (b.value as number)
-      break
-    case '<=':
-      result = (a.value as number) <= (b.value as number)
-      break
-    case '>=':
-      result = (a.value as number) >= (b.value as number)
-      break
-  }
+  const a = promoted[0].value as number
+  const b = promoted[1].value as number
+  const result = op === '<' ? a < b : op === '>' ? a > b : op === '<=' ? a <= b : a >= b
   return { type: 'integer', value: result ? 1 : 0 }
 }
 
@@ -212,101 +141,76 @@ function lslEquals(a: EvalResult, b: EvalResult): boolean {
   return false
 }
 
-// ---- + ----
+function addSub(
+  a: EvalResult,
+  b: EvalResult,
+  intOp: (x: number, y: number) => number,
+  floatOp: (x: number, y: number) => number,
+): EvalResult | null {
+  if (isVector(a.value) && isVector(b.value)) {
+    return {
+      type: 'vector',
+      value: vec(floatOp(a.value.x, b.value.x), floatOp(a.value.y, b.value.y), floatOp(a.value.z, b.value.z)),
+    }
+  }
+  if (isRotation(a.value) && isRotation(b.value)) {
+    return {
+      type: 'rotation',
+      value: rot(
+        floatOp(a.value.x, b.value.x),
+        floatOp(a.value.y, b.value.y),
+        floatOp(a.value.z, b.value.z),
+        floatOp(a.value.s, b.value.s),
+      ),
+    }
+  }
+  const p = promoteNumeric(a, b)
+  if (!p) return null
+  const [x, y] = p
+  return x.type === 'integer'
+    ? { type: 'integer', value: toInt32(intOp(x.value as number, y.value as number)) }
+    : { type: 'float', value: floatOp(x.value as number, y.value as number) }
+}
+
 function opAdd(a: EvalResult, b: EvalResult): EvalResult {
-  // String concat
   if (a.type === 'string' && b.type === 'string') {
     return { type: 'string', value: (a.value as string) + (b.value as string) }
   }
-  // List concat / append / prepend
   if (a.type === 'list' || b.type === 'list') {
     const left = a.type === 'list' ? (a.value as ReadonlyArray<LslValue>) : scriptList(boxedOf(a.value), [a.type])
     const right = b.type === 'list' ? (b.value as ReadonlyArray<LslValue>) : scriptList(boxedOf(b.value), [b.type])
     return { type: 'list', value: concatLists(left, right) }
   }
-  // Vector / rotation
-  if (isVector(a.value) && isVector(b.value)) {
-    return {
-      type: 'vector',
-      value: vec(addFloat(a.value.x, b.value.x), addFloat(a.value.y, b.value.y), addFloat(a.value.z, b.value.z)),
-    }
-  }
-  if (isRotation(a.value) && isRotation(b.value)) {
-    return {
-      type: 'rotation',
-      value: rot(
-        addFloat(a.value.x, b.value.x),
-        addFloat(a.value.y, b.value.y),
-        addFloat(a.value.z, b.value.z),
-        addFloat(a.value.s, b.value.s),
-      ),
-    }
-  }
-  // Numeric
-  const p = promoteNumeric(a, b)
-  if (p) {
-    const [x, y] = p
-    if (x.type === 'integer')
-      return { type: 'integer', value: toInt32((x.value as number) + (y.value as number)) }
-    return { type: 'float', value: addFloat(x.value as number, y.value as number) }
-  }
+  const res = addSub(a, b, (x, y) => x + y, addFloat)
+  if (res) return res
   throw new Error(`cannot add ${a.type} and ${b.type}`)
 }
 
 function opSub(a: EvalResult, b: EvalResult): EvalResult {
-  if (isVector(a.value) && isVector(b.value)) {
-    return {
-      type: 'vector',
-      value: vec(subFloat(a.value.x, b.value.x), subFloat(a.value.y, b.value.y), subFloat(a.value.z, b.value.z)),
-    }
-  }
-  if (isRotation(a.value) && isRotation(b.value)) {
-    return {
-      type: 'rotation',
-      value: rot(
-        subFloat(a.value.x, b.value.x),
-        subFloat(a.value.y, b.value.y),
-        subFloat(a.value.z, b.value.z),
-        subFloat(a.value.s, b.value.s),
-      ),
-    }
-  }
-  const p = promoteNumeric(a, b)
-  if (p) {
-    const [x, y] = p
-    if (x.type === 'integer')
-      return { type: 'integer', value: toInt32((x.value as number) - (y.value as number)) }
-    return { type: 'float', value: subFloat(x.value as number, y.value as number) }
-  }
+  const res = addSub(a, b, (x, y) => x - y, subFloat)
+  if (res) return res
   throw new Error(`cannot subtract ${b.type} from ${a.type}`)
 }
 
 function opMul(a: EvalResult, b: EvalResult): EvalResult {
-  // vector * vector → dot product (float)
   if (isVector(a.value) && isVector(b.value)) {
     return {
       type: 'float',
       value: toFloat32(addFloat(addFloat(mulFloat(a.value.x, b.value.x), mulFloat(a.value.y, b.value.y)), mulFloat(a.value.z, b.value.z))),
     }
   }
-  // vector * float / float * vector → scale
   if (isVector(a.value) && (b.type === 'integer' || b.type === 'float')) {
-    const k = toFloat32(b.value as number)
-    return { type: 'vector', value: vec(mulFloat(a.value.x, k), mulFloat(a.value.y, k), mulFloat(a.value.z, k)) }
+    return { type: 'vector', value: scaleVec(a.value, toFloat32(b.value as number)) }
   }
   if ((a.type === 'integer' || a.type === 'float') && isVector(b.value)) {
-    const k = toFloat32(a.value as number)
-    return { type: 'vector', value: vec(mulFloat(b.value.x, k), mulFloat(b.value.y, k), mulFloat(b.value.z, k)) }
+    return { type: 'vector', value: scaleVec(b.value, toFloat32(a.value as number)) }
   }
-  // vector * rotation → rotate vector
   if (isVector(a.value) && isRotation(b.value)) {
     return { type: 'vector', value: rotateVector(a.value, b.value) }
   }
-  // rotation * rotation → quaternion multiply
   if (isRotation(a.value) && isRotation(b.value)) {
     return { type: 'rotation', value: mulRotation(a.value, b.value) }
   }
-  // numeric
   const p = promoteNumeric(a, b)
   if (p) {
     const [x, y] = p
@@ -318,23 +222,18 @@ function opMul(a: EvalResult, b: EvalResult): EvalResult {
 }
 
 function opDiv(a: EvalResult, b: EvalResult): EvalResult {
-  // vector / float
   if (isVector(a.value) && (b.type === 'integer' || b.type === 'float')) {
     const k = toFloat32(b.value as number)
     if (k === 0) throw new RuntimeError('Math Error')
     // Mono multiplies by the float reciprocal rather than dividing.
-    const m = k === k ? toFloat32(1 / k) : k
-    return { type: 'vector', value: vec(mulFloat(a.value.x, m), mulFloat(a.value.y, m), mulFloat(a.value.z, m)) }
+    return { type: 'vector', value: scaleVec(a.value, k === k ? toFloat32(1 / k) : k) }
   }
-  // vector / rotation → rotate by inverse
   if (isVector(a.value) && isRotation(b.value)) {
     return { type: 'vector', value: divideVector(a.value, b.value) }
   }
-  // rotation / rotation → multiply by inverse
   if (isRotation(a.value) && isRotation(b.value)) {
     return { type: 'rotation', value: divideRotation(a.value, b.value) }
   }
-  // numeric
   const p = promoteNumeric(a, b)
   if (p) {
     const [x, y] = p
@@ -354,7 +253,6 @@ function opDiv(a: EvalResult, b: EvalResult): EvalResult {
 }
 
 function opMod(a: EvalResult, b: EvalResult): EvalResult {
-  // vector % vector → cross product
   if (isVector(a.value) && isVector(b.value)) {
     const u = a.value
     const v = b.value
@@ -367,7 +265,6 @@ function opMod(a: EvalResult, b: EvalResult): EvalResult {
       ),
     }
   }
-  // numeric (integer modulo only in LSL)
   if (
     (a.type === 'integer' || a.type === 'float') &&
     (b.type === 'integer' || b.type === 'float')
@@ -379,8 +276,6 @@ function opMod(a: EvalResult, b: EvalResult): EvalResult {
   }
   throw new Error(`cannot modulo ${a.type} and ${b.type}`)
 }
-
-// ---- Quaternion math ----
 
 /** LSL `a * b`: rotate by a, then by b. */
 export function mulRotation(a: Rotation, b: Rotation): Rotation {
@@ -522,7 +417,6 @@ export function rotateVector(v: Vector, q: Rotation): Vector {
   return vec(r.x === r.x ? r.x : nan, r.y === r.y ? r.y : nan, r.z === r.z ? r.z : nan)
 }
 
-/** For interpreter compound-assignment helpers. */
 export function reduceCompound(
   op: '+=' | '-=' | '*=' | '/=' | '%=',
   left: EvalResult,
@@ -530,7 +424,6 @@ export function reduceCompound(
 ): EvalResult {
   const binOp = op.slice(0, -1) as '+' | '-' | '*' | '/' | '%'
   const result = applyBinary(binOp, left, right)
-  // Preserve the target's declared type by coercing back.
   return coerce(result, left.type as LslType)
 }
 
@@ -563,7 +456,7 @@ function shiftRight(a: number, b: number): number {
  * The separator characters themselves are not checked.
  */
 function isKeyTruthy(key: string): boolean {
-  const bytes = new TextEncoder().encode(key)
+  const bytes = KEY_ENCODER.encode(key)
   const broken = bytes.length === 35
   if (bytes.length !== 36 && !broken) return false
   let pos = 0

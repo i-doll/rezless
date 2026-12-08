@@ -3,6 +3,7 @@ import type { Script } from '../script.js'
 import type { Rotation, Vector } from '../values/types.js'
 import { ZERO_ROTATION } from '../values/types.js'
 import { conjugate } from '../values/ops.js'
+import { getOrInit } from './helpers.js'
 import { rotTargetAngle } from './math.js'
 
 /** Aditi's stationary single-target handlers ran about once every 44 ms. */
@@ -101,11 +102,9 @@ function start(script: Script, entries: Targets): void {
 }
 
 function register(ctx: CallContext): Targets {
-  let entries = targets.get(ctx.script)
-  if (!entries) {
-    entries = { nextHandle: 1, positions: [], rotations: [], cancel: undefined, resume: undefined }
-    targets.set(ctx.script, entries)
-  }
+  const entries = getOrInit(targets, ctx.script, () => ({
+    nextHandle: 1, positions: [], rotations: [], cancel: undefined, resume: undefined,
+  }))
   if (!entries.cancel) start(ctx.script, entries)
   return entries
 }

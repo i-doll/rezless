@@ -1,8 +1,7 @@
 import type { ViewerConfig, ViewerProfile } from './profiles.js'
-import type { RlvRestriction } from './restrictions.js'
-import { dispatchRestrictionCommand } from './restrictions.js'
-import { rlvIntegerPrefix, type RlvParsedCommand } from './classifier.js'
-import { isValidReplyChannel, sendViewerReply } from './reply.js'
+import { dispatchRestrictionCommand, type RlvRestriction } from './restrictions.js'
+import { rlvIntegerPrefix, type RlvParsedCommand } from './parser.js'
+import { isValidReplyChannel, replyAndLog } from './reply.js'
 import type { WorldAvatar } from '../world.js'
 import type { Prim } from '../prim.js'
 
@@ -71,9 +70,7 @@ export function dispatchDebugCommand(avatar: WorldAvatar, prim: Prim, parsed: Rl
     if (viewer.profile === 'disabled' || !isValidReplyChannel(viewer.profile, channel)) return false
     const setting = parsed.behaviour.slice(9)
     if (!setting && viewer.profile === 'rlva') return false
-    const reply = sendViewerReply(prim.linkset!, avatar, channel, getDebug(avatar, setting), command)!
-    viewer.commandLog.push({ command, sourcePrim: prim.key, parsed, status: 'replied', reply })
-    return true
+    return replyAndLog(prim.linkset!, prim, avatar, channel, getDebug(avatar, setting), command, parsed)
   }
   if (!parsed.behaviour.startsWith('setdebug_') || parsed.kind !== 'force') return false
   const setting = parsed.behaviour.slice(9)

@@ -3,12 +3,13 @@ import type { EnvironmentChanges, Parcel, Region } from '../world.js'
 import type { LslType, LslValue, Rotation, Vector } from '../values/types.js'
 import { NULL_KEY, isRotation, isVector, rot, toFloat32, toFloat32Value, vec } from '../values/types.js'
 import { rotateVector } from '../values/ops.js'
-import { markLuaResult, ruleElementType, typedList, type LuaResultKind } from '../values/list-types.js'
+import { markLuaResult, typedList, type LuaResultKind } from '../values/list-types.js'
 import { environmentLuaKinds } from './slua-result-kinds.js'
 import { InventoryType } from '../inventory.js'
 import { newEnvironmentChanges } from '../world.js'
 import { estateManager, owns } from './land.js'
-import { isAgentInRegion, isKey } from './viewer.js'
+import { isAgentInRegion } from './viewer.js'
+import { getOrInit, isKey, isRuleInt, sameKey } from './helpers.js'
 import {
   ENV_INVALID_AGENT, ENV_INVALID_RULE, ENV_NOT_EXPERIENCE, ENV_NO_ENVIRONMENT, ENV_NO_EXPERIENCE_LAND,
   ENV_NO_EXPERIENCE_PERMISSION, ENV_NO_PERMISSIONS, ENV_OK, ENV_VALIDATION_FAIL,
@@ -89,35 +90,36 @@ function skyRotation(ctx: CallContext, s: Scope, rule: 9 | 14, z: number): Rotat
 const primZ = (ctx: CallContext) => ctx.prim.regionPosition().z
 const X_AXIS = vec(1, 0, 0)
 
-/** llGetRegionDayLength() */
-export const llGetRegionDayLength: BuiltinImpl = (ctx) => dayLength(regionScope(ctx))
+function scopeReaders(scopeOf: (ctx: CallContext) => Scope) {
+  return {
+    dayLength: ((ctx) => dayLength(scopeOf(ctx))) as BuiltinImpl,
+    dayOffset: ((ctx) => dayOffset(scopeOf(ctx))) as BuiltinImpl,
+    timeOfDay: ((ctx) => toFloat32(secondsIntoDay(ctx, scopeOf(ctx)))) as BuiltinImpl,
+    sunRot: ((ctx) => skyRotation(ctx, scopeOf(ctx), 14, primZ(ctx))) as BuiltinImpl,
+    sunDir: ((ctx) => rotateVector(X_AXIS, skyRotation(ctx, scopeOf(ctx), 14, primZ(ctx)))) as BuiltinImpl,
+    moonRot: ((ctx) => skyRotation(ctx, scopeOf(ctx), 9, primZ(ctx))) as BuiltinImpl,
+    moonDir: ((ctx) => rotateVector(X_AXIS, skyRotation(ctx, scopeOf(ctx), 9, primZ(ctx)))) as BuiltinImpl,
+  }
+}
 
-/** llGetRegionDayOffset() */
-export const llGetRegionDayOffset: BuiltinImpl = (ctx) => dayOffset(regionScope(ctx))
+const regionReads = scopeReaders(regionScope)
+const primReads = scopeReaders(primScope)
 
-/** llGetRegionTimeOfDay() — seconds into the region's day cycle: Unix time plus the offset, modulo the length. */
-export const llGetRegionTimeOfDay: BuiltinImpl = (ctx) => toFloat32(secondsIntoDay(ctx, regionScope(ctx)))
+export const llGetRegionDayLength = regionReads.dayLength
+export const llGetRegionDayOffset = regionReads.dayOffset
+export const llGetRegionTimeOfDay = regionReads.timeOfDay
+export const llGetRegionSunRotation = regionReads.sunRot
+export const llGetRegionSunDirection = regionReads.sunDir
+export const llGetRegionMoonRotation = regionReads.moonRot
+export const llGetRegionMoonDirection = regionReads.moonDir
 
-/** llGetRegionSunRotation() */
-export const llGetRegionSunRotation: BuiltinImpl = (ctx) => skyRotation(ctx, regionScope(ctx), 14, primZ(ctx))
-
-/** llGetRegionSunDirection() — the sun's rotation applied to <1, 0, 0>. */
-export const llGetRegionSunDirection: BuiltinImpl = (ctx) => rotateVector(X_AXIS, skyRotation(ctx, regionScope(ctx), 14, primZ(ctx)))
-
-/** llGetRegionMoonRotation() */
-export const llGetRegionMoonRotation: BuiltinImpl = (ctx) => skyRotation(ctx, regionScope(ctx), 9, primZ(ctx))
-
-/** llGetRegionMoonDirection() — the moon's rotation applied to <1, 0, 0>. */
-export const llGetRegionMoonDirection: BuiltinImpl = (ctx) => rotateVector(X_AXIS, skyRotation(ctx, regionScope(ctx), 9, primZ(ctx)))
-
-// The parcel reads use the prim's parcel environment, which is the region's unless a script replaced it.
-export const llGetDayLength: BuiltinImpl = (ctx) => dayLength(primScope(ctx))
-export const llGetDayOffset: BuiltinImpl = (ctx) => dayOffset(primScope(ctx))
-export const llGetTimeOfDay: BuiltinImpl = (ctx) => toFloat32(secondsIntoDay(ctx, primScope(ctx)))
-export const llGetSunRotation: BuiltinImpl = (ctx) => skyRotation(ctx, primScope(ctx), 14, primZ(ctx))
-export const llGetSunDirection: BuiltinImpl = (ctx) => rotateVector(X_AXIS, skyRotation(ctx, primScope(ctx), 14, primZ(ctx)))
-export const llGetMoonRotation: BuiltinImpl = (ctx) => skyRotation(ctx, primScope(ctx), 9, primZ(ctx))
-export const llGetMoonDirection: BuiltinImpl = (ctx) => rotateVector(X_AXIS, skyRotation(ctx, primScope(ctx), 9, primZ(ctx)))
+export const llGetDayLength = primReads.dayLength
+export const llGetDayOffset = primReads.dayOffset
+export const llGetTimeOfDay = primReads.timeOfDay
+export const llGetSunRotation = primReads.sunRot
+export const llGetSunDirection = primReads.sunDir
+export const llGetMoonRotation = primReads.moonRot
+export const llGetMoonDirection = primReads.moonDir
 
 
 // One SLua Tideland snapshot, Aditi, 2026-10-31. Lighting and cloud values
@@ -171,8 +173,7 @@ export const llGetEnvironment: BuiltinImpl = (ctx, args) => {
   const requested = args[1] as readonly LslValue[]
   // A bad rule invalidates the entire request, including earlier valid rules.
   // Measured float and string IDs are rejected rather than coerced.
-  if (requested.some((rule, i) => typeof rule !== 'number' ||
-      (ruleElementType(requested, i) ?? 'integer') !== 'integer' || !Object.hasOwn(ENVIRONMENT_TYPES, rule))) return []
+  if (requested.some((rule, i) => !isRuleInt(requested, i) || !Object.hasOwn(ENVIRONMENT_TYPES, rule as number))) return []
   const scope = scopeAt(ctx, pos)
   const values: LslValue[] = []
   const types: LslType[] = []
@@ -279,8 +280,7 @@ function parseRules(ctx: CallContext, params: readonly LslValue[]): number | Map
   const rules = new Map<number, LslValue[]>()
   for (let i = 0; i < params.length;) {
     const rule = params[i]
-    const shape = typeof rule === 'number' && (ruleElementType(params, i) ?? 'integer') === 'integer'
-      ? SET_RULES[rule] : undefined
+    const shape = isRuleInt(params, i) ? SET_RULES[rule as number] : undefined
     if (!shape) return ENV_INVALID_RULE
     const values: LslValue[] = []
     for (const [type] of shape) {
@@ -343,33 +343,19 @@ export const llSetEnvironment: BuiltinImpl = (ctx, args) => {
   for (const [rule, values] of rules) {
     // Water has one track, so its rules always go there, whatever z is.
     const slot = isWaterRule(rule) ? 0 : pos.z === -1 ? -1 : skyTrack(scope, pos.z)
-    let track = changes.overrides.get(slot)
-    if (!track) changes.overrides.set(slot, track = new Map())
-    track.set(rule, values)
+    getOrInit(changes.overrides, slot, () => new Map()).set(rule, values)
   }
   return ENV_OK
 }
 
 /** A settings item in the prim's inventory, by name or by item key. */
 function settingsItem(ctx: CallContext, ident: string) {
-  const lower = ident.toLowerCase()
   return ctx.prim.inventory.find(item => item.type === InventoryType.SETTING &&
-    (item.name === ident || (isKey(ident) && item.key.toLowerCase() === lower)))
+    (item.name === ident || (isKey(ident) && sameKey(item.key, ident))))
 }
 
 const isRemoval = (ident: string) => ident === '' || ident === NULL_KEY
 
-/**
- * llReplaceEnvironment(vector pos, string environment, integer track,
- * integer day_length, integer day_offset) — apply a settings item from
- * inventory to one track (0 water, 1 ground, 2 to 4 sky) or all of them (-1).
- * "" or NULL_KEY removes the track's settings; tracks 0 and 1 can't be
- * removed. Negative day values leave the day unchanged. A parcel without
- * its own environment gets one, starting from the region's. Overrides from
- * llSetEnvironment are kept. The change applies at once; Second Life applies
- * it after downloading the asset. A key that names no settings item returns
- * ENV_OK and changes nothing.
- */
 export const llReplaceEnvironment: BuiltinImpl = (ctx, args) => {
   const pos = args[0] as Vector
   const ident = args[1] as string
@@ -379,7 +365,6 @@ export const llReplaceEnvironment: BuiltinImpl = (ctx, args) => {
   if (!mayEdit(ctx, pos)) return ENV_NO_PERMISSIONS
   const removal = isRemoval(ident)
   if (removal && (track === 0 || track === 1)) return ENV_NO_PERMISSIONS
-  // The wiki lists no code for a track outside -1 to 4.
   if (track < -1 || track > 4) return ENV_INVALID_RULE
   const item = removal ? undefined : settingsItem(ctx, ident)
   if (!removal && !item && !isKey(ident)) return ENV_NO_ENVIRONMENT
@@ -393,7 +378,6 @@ export const llReplaceEnvironment: BuiltinImpl = (ctx, args) => {
     else changes.tracks.set(t, item!.environment ?? {})
   }
   if (target.parcel && !hasEnvironment(changes)) {
-    // The parcel is back on the region's environment; its overrides wait for the next one.
     delete changes.dayLength
     delete changes.dayOffset
     return ENV_OK
@@ -403,7 +387,6 @@ export const llReplaceEnvironment: BuiltinImpl = (ctx, args) => {
   return ENV_OK
 }
 
-/** Give a parcel the region's settings and day, keeping any overrides it had before. */
 function startParcelEnvironment(ctx: CallContext, parcel: Parcel): EnvironmentChanges {
   const region = regionOf(ctx)!.environmentChanges
   const changes = parcel.environmentChanges ?? newEnvironmentChanges()
@@ -414,27 +397,16 @@ function startParcelEnvironment(ctx: CallContext, parcel: Parcel): EnvironmentCh
   return changes
 }
 
-/**
- * The checks both agent calls share. In-world, a missing avatar or an object
- * key gave ENV_INVALID_AGENT before the experience check, and the present
- * owner without an experience ENV_NOT_EXPERIENCE (Aditi, SLua Tideland,
- * 2026-10-31). The later checks follow the wiki.
- */
+/** Missing avatars or object keys return ENV_INVALID_AGENT before experience checks; present owners without an experience return ENV_NOT_EXPERIENCE. */
 function agentCheck(ctx: CallContext, agent: string): number {
   if (!isAgentInRegion(ctx, agent)) return ENV_INVALID_AGENT
   const xp = ctx.state.experience
   if (!xp) return ENV_NOT_EXPERIENCE
   if (!xp.allowedHere) return ENV_NO_EXPERIENCE_LAND
-  const lower = agent.toLowerCase()
-  if (![...xp.agents].some(a => a.toLowerCase() === lower)) return ENV_NO_EXPERIENCE_PERMISSION
+  if (![...xp.agents].some(a => sameKey(a, agent))) return ENV_NO_EXPERIENCE_PERMISSION
   return ENV_OK
 }
 
-/**
- * llSetAgentEnvironment(key agent, float transition, list params) — tell an
- * experience participant's viewer to use these settings. An empty list
- * clears what the experience set. Recorded in Script.viewerRequests.
- */
 export const llSetAgentEnvironment: BuiltinImpl = (ctx, args) => {
   const agent = (args[0] as string).toLowerCase()
   const checked = agentCheck(ctx, agent)
@@ -446,12 +418,6 @@ export const llSetAgentEnvironment: BuiltinImpl = (ctx, args) => {
   return ENV_OK
 }
 
-/**
- * llReplaceAgentEnvironment(key agent, float transition, string environment)
- * — tell an experience participant's viewer to use a settings item, by
- * inventory name or asset key. "" or NULL_KEY clears what the experience
- * set. Recorded in Script.viewerRequests with the item's key, or NULL_KEY to clear.
- */
 export const llReplaceAgentEnvironment: BuiltinImpl = (ctx, args) => {
   const agent = (args[0] as string).toLowerCase()
   const ident = args[2] as string

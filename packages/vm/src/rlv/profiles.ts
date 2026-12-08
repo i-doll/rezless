@@ -1,11 +1,42 @@
 import { RlvEnvironment, type RlvEnvironmentConfig } from './environment.js'
 import { RlvDebugSettings, type RlvDebugSettingsConfig } from './debug.js'
-import { RlvBlacklist } from './blacklist.js'
 import { RlvInventory, type RlvInventoryConfig } from './inventory.js'
 import { RlvViewerControls } from './controls.js'
 import { RlvSession } from './session.js'
 import { RlvRestrictions } from './restrictions.js'
-import type { RlvParsedCommand } from './classifier.js'
+import type { RlvCommandOutcome, RlvParsedCommand } from './parser.js'
+import type { RlvDetachOutcome } from './detach.js'
+import type { RlvForceRemoveItemResult, RlvForceRemoveOutcome, RlvForceWearItemResult, RlvForceWearOutcome } from './forcewear.js'
+import type { RlvTeleportAction } from './teleport.js'
+
+/** Immutable per-avatar Kokua blacklist and separate RLVa environment setting. */
+export class RlvBlacklist {
+  readonly entries: readonly string[]
+  private readonly noSetEnv: boolean
+
+  constructor(private readonly profile: ViewerProfile, config?: ViewerConfig) {
+    this.entries = Object.freeze([...(config?.blacklist ?? [])])
+    this.noSetEnv = config?.rlvaNoSetEnv ?? false
+  }
+
+  reply(behaviour: string, option: string, version: number): string | undefined {
+    if (this.profile !== 'rlv') return undefined
+    if (behaviour === 'versionnumbl') return [String(version), ...this.entries].join(',')
+    if (behaviour === 'getblacklist') return this.entries.filter(entry => entry.includes(option)).join(',')
+    return undefined
+  }
+
+  rejection(parsed: RlvParsedCommand): 'ignored-blacklist' | 'failed-disabled' | undefined {
+    if (this.profile === 'rlva') {
+      return this.noSetEnv && parsed.behaviour === 'setenv' && (parsed.kind === 'add' || parsed.kind === 'remove')
+        ? 'failed-disabled' : undefined
+    }
+    if (this.profile !== 'rlv') return undefined
+    if (parsed.kind === 'add' && parsed.behaviour !== 'notify' && this.entries.includes(parsed.behaviour)) return 'ignored-blacklist'
+    if (parsed.kind === 'force' && this.entries.includes(parsed.behaviour + '%f')) return 'ignored-blacklist'
+    return undefined
+  }
+}
 
 /** Implementation families identified by viewer version, not a promise of full RLV conformance. */
 export type RlvProfile = 'rlv' | 'rlva'
@@ -69,13 +100,13 @@ export interface RlvReply {
 }
 
 export type RlvCommandRecord = {
-  readonly outcome?: 'failed-throttled' | 'failed-camera-lock' | 'failed-lock' | import('./classifier.js').RlvCommandOutcome | import('./detach.js').RlvDetachOutcome | 'failed-option' | 'ignored-blacklist' | 'failed-disabled' | 'failed-unheld-behaviour' | 'failed-effect-limit' | import('./forcewear.js').RlvForceWearOutcome | import('./forcewear.js').RlvForceRemoveOutcome
-  readonly removeResults?: readonly import('./forcewear.js').RlvForceRemoveItemResult[]
-  readonly wearResults?: readonly import('./forcewear.js').RlvForceWearItemResult[]
+  readonly outcome?: 'failed-throttled' | 'failed-camera-lock' | 'failed-lock' | RlvCommandOutcome | RlvDetachOutcome | 'failed-option' | 'ignored-blacklist' | 'failed-disabled' | 'failed-unheld-behaviour' | 'failed-effect-limit' | RlvForceWearOutcome | RlvForceRemoveOutcome
+  readonly removeResults?: readonly RlvForceRemoveItemResult[]
+  readonly wearResults?: readonly RlvForceWearItemResult[]
   readonly command: string
   readonly sourcePrim: string
   readonly parsed?: RlvParsedCommand
-} & ({ readonly status: 'replied'; readonly reply: RlvReply; readonly outcome?: 'failed-option' | import('./classifier.js').RlvCommandOutcome } | { readonly status: 'enforced' | 'applied' | 'unsupported' | 'malformed' | 'queued' | 'ignored' } | {
+} & ({ readonly status: 'replied'; readonly reply: RlvReply; readonly outcome?: 'failed-option' | RlvCommandOutcome } | { readonly status: 'enforced' | 'applied' | 'unsupported' | 'malformed' | 'queued' | 'ignored' } | {
   readonly status: 'action'
   readonly action: 'sit' | 'unsit' | 'sitground'
   readonly actionOutcome: 'applied' | 'unchanged' | 'refused' | 'pending'
@@ -83,7 +114,7 @@ export type RlvCommandRecord = {
   /** Seat identity after the attempt, using the profile's getsitid policy. */
   readonly seat: string
   readonly reason?: 'restriction' | 'target-unavailable' | 'world-constraint'
-} | { readonly status: 'action'; readonly action: 'fly' | 'adjustheight'; readonly actionOutcome: 'applied' | 'unchanged' | 'refused'; readonly reason?: 'restriction' | 'target-unavailable' | 'world-constraint' } | import('./teleport.js').RlvTeleportAction)
+} | { readonly status: 'action'; readonly action: 'fly' | 'adjustheight'; readonly actionOutcome: 'applied' | 'unchanged' | 'refused'; readonly reason?: 'restriction' | 'target-unavailable' | 'world-constraint' } | RlvTeleportAction)
 
 /** A message the region had the viewer show, by its notification name. */
 export interface ViewerAlert {

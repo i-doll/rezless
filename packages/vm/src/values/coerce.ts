@@ -4,20 +4,7 @@ import { formatFloat, formatList, formatVector, formatRotation } from './format.
 import { scriptList } from './list-types.js'
 import { boxedArray, boxedOf, signedNaN } from './nan.js'
 
-/**
- * Coerce a runtime value to a target LSL type.
- *
- * Implements the documented LSL coercion rules:
- *   integer ↔ float
- *   string  ↔ key
- *   any → string (printable form)
- *   string → integer/float (parse, leading whitespace + sign, stops at first non-digit)
- *   anything → list (wraps as single element, except list which is identity)
- *
- * Vector / rotation cannot be cast from anything other than themselves
- * (and string in the form "<x,y,z>"). For now the string→vector path returns
- * ZERO_VECTOR on parse failure to match LSL.
- */
+/** Coerce an LSL runtime value to `target` per LSL / SLua casting rules. */
 export function coerce(from: EvalResult, target: LslType): EvalResult {
   if (from.type === target) return from
   const v = from.value
@@ -53,7 +40,6 @@ export function coerce(from: EvalResult, target: LslType): EvalResult {
     }
     case 'list': {
       if (Array.isArray(v)) return { type: 'list', value: v }
-      // Wrap any single value as a one-element list.
       return { type: 'list', value: scriptList(boxedOf(v as LslValue), [from.type]) }
     }
     case 'void':
@@ -74,7 +60,6 @@ export function stringify(r: EvalResult): string {
     case 'float':
       return formatFloat(toFloat32(v as number))
     case 'string':
-      return v as string
     case 'key':
       return v as string
     case 'vector':
@@ -107,21 +92,8 @@ export function parseLslInteger(s: string): number {
     const hex = /^[0-9a-fA-F]*/.exec(s.slice(2))![0]
     return hex ? saturate(Number.parseInt(hex, 16), 1) : 0
   }
-  let i = 0
-  while (i < s.length && /\s/.test(s[i]!)) i++
-  let sign = 1
-  if (s[i] === '+') i++
-  else if (s[i] === '-') {
-    sign = -1
-    i++
-  }
-  let dec = ''
-  while (i < s.length && /[0-9]/.test(s[i]!)) {
-    dec += s[i]
-    i++
-  }
-  if (!dec) return 0
-  return saturate(Number.parseInt(dec, 10), sign)
+  const m = /^\s*([+-]?)([0-9]+)/.exec(s)
+  return m ? saturate(Number.parseInt(m[2]!, 10), m[1] === '-' ? -1 : 1) : 0
 }
 
 /** C `strtoul` into 32 bits: saturate at 0xFFFFFFFF, negate mod 2^32 for '-'. */
@@ -131,9 +103,7 @@ function saturate(magnitude: number, sign: number): number {
 
 /** LSL `(float)str`: leading whitespace, then a C `strtod` number; 0 if none. */
 function parseLslFloat(s: string): number {
-  let i = 0
-  while (i < s.length && /\s/.test(s[i]!)) i++
-  return scanFloat(s, i)?.value ?? 0
+  return scanFloat(s.trimStart(), 0)?.value ?? 0
 }
 
 /**
@@ -196,5 +166,4 @@ function parseLslRotation(s: string): { x: number; y: number; z: number; s: numb
   return { x: c[0]!, y: c[1]!, z: c[2]!, s: c[3]! }
 }
 
-/** Sentinel re-exports for callers that want defaults inline. */
 export { NULL_KEY }

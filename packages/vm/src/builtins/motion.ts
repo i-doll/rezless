@@ -9,6 +9,7 @@ import { KFM_COMMAND, KFM_DATA, KFM_MODE, KFM_ROTATION, KFM_TRANSLATION,
   KFM_FORWARD, KFM_LOOP, KFM_REVERSE, KFM_PING_PONG,
   KFM_CMD_PLAY, KFM_CMD_PAUSE, KFM_CMD_STOP, STATUS_PHYSICS, AGENT_SITTING,
   PRIM_PHYSICS_SHAPE_PRIM } from '../generated/constants.js'
+import { addVec, getOrInit, normalizeQuat, subVec } from './helpers.js'
 import { llGround } from './ground.js'
 import { matrixToRotation } from './math.js'
 import type { Script } from '../script.js'
@@ -19,12 +20,19 @@ interface Frame { translation: Vector; rotation: Rotation; duration: number }
 interface Transform { position: Vector; rotation: Rotation }
 interface Segment { from: Transform; to: Transform; duration: number }
 
-function add(a: Vector, b: Vector): Vector { return {x:a.x+b.x,y:a.y+b.y,z:a.z+b.z} }
-function subtract(a: Vector, b: Vector): Vector { return {x:a.x-b.x,y:a.y-b.y,z:a.z-b.z} }
-function normalize(r: Rotation): Rotation {
-  const n=Math.hypot(r.x,r.y,r.z,r.s)
-  return {x:r.x/n,y:r.y/n,z:r.z/n,s:r.s/n}
+const approach = (from: Vector, to: Vector, t: number): Vector =>
+  ({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, z: from.z + (to.z - from.z) * t })
+const rootWatch = (linkset: Linkset, root: Prim) =>
+  ({ get dead() { return linkset.dead || linkset.prims[0] !== root } })
+const cancelSettle = (state: { settle?: (() => void) | undefined }): void => {
+  state.settle?.()
+  state.settle = undefined
 }
+function normalize(r: Rotation): Rotation {
+  const n = Math.hypot(r.x, r.y, r.z, r.s)
+  return { x: r.x / n, y: r.y / n, z: r.z / n, s: r.s / n }
+}
+
 function interpolate(a: Rotation, b: Rotation, t: number): Rotation {
   let dot=a.x*b.x+a.y*b.y+a.z*b.z+a.s*b.s
   if (dot<0) { b={x:-b.x,y:-b.y,z:-b.z,s:-b.s};dot=-dot }
@@ -40,12 +48,9 @@ type MovingEvent = 'moving_start' | 'moving_end'
 
 /**
  * Raise `event` in every script of the prim's object, root and children alike.
- * In-world: keyframed motion gave moving_start as it began or resumed, and moving_end as it
- * finished, paused, stopped or was cleared; a script in a child prim got both as well.
- * An llSetRegionPos that moved the object gave moving_start and moving_end together, and
- * llSetPos gave neither. Two llSetRegionPos calls in one handler gave one of each: an event
- * still waiting is not raised again (Aditi, SLua Tideland, 2026-11-23).
- * `jump` is a move from one place to another, which a script in a handler gets at once.
+ * Keyframed motion and llSetRegionPos raise moving_start/end (llSetPos does not),
+ * coalescing pending events so two llSetRegionPos calls in one handler emit one pair;
+ * `jump` queues immediately without waiting for handler completion.
  */
 function raiseMoving(prim: Prim, event: MovingEvent, at: number, jump = false): void {
   const linkset = prim.linkset
@@ -84,13 +89,7 @@ function moving(linkset: Linkset): boolean {
     !!wearer && !!wearerMotion.get(wearer)?.moving
 }
 
-/**
- * A script that starts, or starts again after a reset, has been told nothing. In-world: keyframed
- * motion started in a handler that then reset the script, at once or after a 1 s sleep, gave the
- * reset script state_entry and then moving_start, and moving_end when the motion ended. A script
- * added to a box in looping keyframed motion got state_entry and then moving_start (Aditi, SLua
- * Tideland, 2026-11-23).
- */
+/** Clear motion tracking on start/reset (including mid-handler resets or scripts added to a looping box); holds moving_start while moving. */
 export function forgetMoving(script: Script): void {
   given.delete(script)
   held.delete(script)
@@ -98,19 +97,8 @@ export function forgetMoving(script: Script): void {
 }
 
 /**
- * A script in a handler, running or asleep, gets the change in its object's motion when it wakes
- * or the handler ends, and only if the object moves otherwise than it was last told.
- *
- * In-world: a keyframed motion of 0.2, 0.5, 1 or 2 s that ended inside the sleep its own call
- * was followed by gave neither event, for sleeps 0.05 to 1.2 s longer than the motion (three
- * runs each). Physics switched on for a box at rest, or 0.3 m above the platform, gave neither
- * when the box came to rest inside the sleep, and so did a hop from llApplyImpulse or
- * llPushObject inside a 3 s sleep. A sleep that ended while the object still moved gave
- * moving_start after it, and moving_end as the object stopped: a 0.5 s motion in a 0.3 s sleep
- * and a 0.6 s sleep after it gave both. A llSleep(0.0) before a 1 s sleep gave neither. A 0.01 or
- * 0.05 s busy loop before the 1 s sleep gave both: a handler that runs on past the call sees the
- * change too, which rezless cannot show, as its handlers take no time but sleeps (Aditi, SLua
- * Tideland, 2026-11-23).
+ * Queue a moving change for wake/handler-end only if the object ends in a different motion state
+ * than `script` was last told (a motion that finishes inside a sleep emits neither event).
  */
 function raiseFor(clock: LinksetClock, script: Script, event: MovingEvent, at: number): void {
   // A script that has not started is told how its object moves when it starts.
@@ -122,12 +110,7 @@ function raiseFor(clock: LinksetClock, script: Script, event: MovingEvent, at: n
   queueMoving(clock, script, event, at)
 }
 
-/**
- * Queue a moving event unless one of its kind waits. In-world: start, pause and play 0.5 s
- * apart in one handler gave only moving_start after it, and moving_end when the motion ended.
- * Start, pause, play and stop gave both, as did start and pause, and start and stop. A
- * moving_start takes away a moving_end that waits.
- */
+/** Queue a moving event unless one of its kind waits; moving_start clears a queued moving_end. */
 export function queueMoving(clock: LinksetClock, script: Script, event: MovingEvent, at: number): void {
   if (script.dead || !script.hasStarted) return
   // A change queued now replaces one the script was still to be told of.
@@ -142,29 +125,21 @@ interface PhysicalMotion { moving: boolean; settle?: (() => void) | undefined; s
 const physicalMotion = new WeakMap<Linkset, PhysicalMotion>()
 
 /**
- * In-world: moving_end came when the physics engine put the object to rest, and llGetVel read
- * exactly zero from then on. It came 0.09 to 0.13 s after llSetVelocity(ZERO_VECTOR) stopped a
- * floating box. A box floating at 0.04 m/s or more never came to rest; at 0.001 to 0.035 m/s the
- * engine stopped it after 0.8 to 2.2 s. When an object comes to rest is left to the test.
+ * Delay before zeroed physical velocity emits moving_end (SL measured 0.09-0.13 s on a floating box
+ * after llSetVelocity(ZERO_VECTOR); floating boxes at >= 0.04 m/s never settle on their own, while
+ * 0.001-0.035 m/s stop after 0.8-2.2 s).
  */
 export const SETTLE_MS = 133
 
 /**
- * How long an object resting on something takes to come to rest again once physics is switched
- * on. In-world: 0.73 to 0.80 s in 45 runs, whatever the box's size, shape, rest time before the
- * switch or the call that switched it; a new object's first switch takes longer
- * (FIRST_PHYSICS_SETTLE_MS). A box 1 to 2 cm above the surface fell and rested in 0.15 to 0.26 s,
- * which is a fall for the test to set.
+ * Delay before a resting object emits moving_end on subsequent switches to physical
+ * (0.73-0.80 s in SL regardless of size, shape, or rest duration; falls from above are test-driven).
  */
 export const PHYSICS_ON_SETTLE_MS = 800
 
 /**
- * How long a new object's first physics takes to come to rest on the surface it lies on.
- * In-world: a box rezzed in contact with the platform with REZ_FLAG_PHYSICAL got moving_end 0.88
- * to 0.93 s after on_rez (8 runs); the first switch to physical of a box rezzed still took 0.86 to
- * 0.87 s (8 runs), and of a Duplicate's copy 0.91 to 0.93 s (3 runs), though the original had
- * been physical many times. The next switches of the same boxes took 0.75 to 0.82 s (Aditi, SLua
- * Tideland, 2026-11-24).
+ * Delay before a newly rezzed or duplicated resting object emits moving_end on its first switch
+ * to physical (0.86-0.93 s in SL vs 0.75-0.82 s on later switches, even for copies of previously physical objects).
  */
 export const FIRST_PHYSICS_SETTLE_MS = 900
 
@@ -189,7 +164,7 @@ function settleLater(linkset: Linkset, state: PhysicalMotion, ms = SETTLE_MS): v
   if (state.settle || !state.moving) return
   const root = linkset.prims[0]!
   state.settleMs = ms
-  state.settle = linkset.clock.scheduleTask({ get dead() { return linkset.dead || linkset.prims[0] !== root } }, linkset.clock.now + ms, () => {
+  state.settle = linkset.clock.scheduleTask(rootWatch(linkset, root), linkset.clock.now + ms, () => {
     state.settle = undefined
     // A copy rezzed with a velocity during the settle is still moving.
     if (!still(velocityOf(linkset))) return
@@ -217,10 +192,7 @@ export function copyPhysicalMotion(from: Linkset, to: Linkset): void {
   if (state.settle) settleLater(to, copied, state.settleMs)
 }
 
-/**
- * Call after a script may have switched the object's physics. In-world: switching physics
- * on gave moving_start at once, whether the box fell or rested on the platform.
- */
+/** Call after switching physics: enabling physics emits moving_start immediately whether resting or falling. */
 export function physicsSwitched(linkset: Linkset, wasPhysical: boolean): void {
   const root = linkset.prims[0]
   if (!root || !!(root.statusFlags & STATUS_PHYSICS) === wasPhysical) return
@@ -229,9 +201,7 @@ export function physicsSwitched(linkset: Linkset, wasPhysical: boolean): void {
   dropRelease(linkset)
   if (wasPhysical) {
     physicalMotion.delete(linkset)
-    // In-world: a box floating at 0.5 m/s whose physics was switched off got moving_end, and
-    // llGetVel read zero straight after.
-    // Left unset where llGetVel already reads zero, so a later rez can give it a velocity.
+    // Switching physics off emits moving_end and zeroes llGetVel immediately; leave unset if already zero so rezzing can supply velocity.
     root.physics.velocity = still(launchVelocity(linkset)) ? null : { ...ZERO_VECTOR }
     if (before.moving) raiseMoving(root, 'moving_end', linkset.clock.now)
     return
@@ -257,8 +227,7 @@ export function setVelocity(linkset: Linkset, velocity: Vector): void {
   root.physics.velocity = { ...velocity }
   if (still(velocity)) { settleLater(linkset, state); return }
   dropRelease(linkset)
-  state.settle?.()
-  state.settle = undefined
+  cancelSettle(state)
   if (!state.moving) {
     state.moving = true
     raiseMoving(root, 'moving_start', linkset.clock.now)
@@ -266,20 +235,13 @@ export function setVelocity(linkset: Linkset, velocity: Vector): void {
 }
 
 /**
- * A push, an impulse or a move target sets a physical object at rest moving; it comes to rest
- * when the test sets its velocity to zero. In-world: llApplyImpulse and llPushObject lifting a
- * physical box resting on the platform gave moving_start 0.04 to 0.07 s after the call, and
- * moving_end as it landed 0.47 to 0.51 s later; a box another box pushed got moving_start within
- * 0.1 s and moving_end 0.64 to 1.07 s later. An impulse of ZERO_VECTOR gave moving_start too, and
- * a few start and end pairs as the box settled. llMoveToTarget 0.5 m up gave moving_start, and
- * moving_end 2 s later as the box hung at the target; to where the box rested, moving_start and
- * moving_end 0.35 s later. None of them gave an event for a box that was not physical.
+ * Mark a resting physical object as moving from an impulse (~0.04-0.07 s start, ~0.47-0.51 s land),
+ * push (~0.1 s start, ~0.64-1.07 s rest), or move target; ignored on non-physical prims.
  */
 export function setMoving(linkset: Linkset, target = false): void {
   const root = linkset.prims[0]
   if (!root || !(root.statusFlags & STATUS_PHYSICS)) return
-  // In-world: an impulse or a push on a box the viewer held selected did nothing, and a move
-  // target waited until the viewer let go of it.
+  // An impulse/push on a selected object is ignored; a move target waits for release.
   const selection = releases.get(linkset)
   if (selection) {
     selection.target ||= target
@@ -288,30 +250,22 @@ export function setMoving(linkset: Linkset, target = false): void {
   const state = motionOf(linkset)
   physicalMotion.set(linkset, state)
   dropRelease(linkset)
-  state.settle?.()
-  state.settle = undefined
+  cancelSettle(state)
   if (state.moving) return
   state.moving = true
   raiseMoving(root, 'moving_start', linkset.clock.now)
 }
 
 /**
- * Call once `object` is rezzed and its on_rez queued. In-world: a box a script rezzed physical,
- * with REZ_FLAG_PHYSICAL or from a physical item, got on_rez, moving_start straight after it,
- * and moving_end as it came to rest on the platform 0.84 to 1.27 s later; rezzed in contact with
- * the platform, 0.88 to 0.93 s after on_rez (FIRST_PHYSICS_SETTLE_MS later here, unless it was
- * rezzed with a velocity). The viewer rezzing a physical item onto the platform gave on_rez only,
- * 13 runs; one it rezzed above the platform had fallen before on_rez ran, and the next switch to
- * physical of such a box took a later switch's 0.8 s. A box a script rezzed not physical with
- * llRezObject, llRezAtRoot or llRezObjectWithParams got on_rez, moving_start and moving_end,
- * seven runs; one the viewer rezzed got neither.
+ * Emit rez motion events once `object` is rezzed (after on_rez). Physical objects rezzed by script start moving
+ * and settle at FIRST_PHYSICS_SETTLE_MS (~0.88-0.93 s); viewer rezzes emit on_rez only; non-physical script
+ * rezzes (not playing KFM) emit moving_start and moving_end together.
  */
 export function rezzedMoving(object: Linkset, byScript: boolean): void {
   const root = object.prims[0]
   if (!root) return
   if (!(root.statusFlags & STATUS_PHYSICS)) {
-    // In-world: a box whose keyframed motion a script derezzed playing, rezzed again, got on_rez
-    // only and moved on.
+    // Non-physical KFM objects re-rezzed while playing emit on_rez only and keep moving.
     if (!byScript || root.keyframedMotion?.playing) return
     raiseMoving(root, 'moving_start', object.clock.now, true)
     raiseMoving(root, 'moving_end', object.clock.now, true)
@@ -354,16 +308,11 @@ export function heldBySelection(linkset: Linkset): boolean {
   return releases.has(linkset)
 }
 
-/**
- * In-world: a box an edit selected on its way to a move target got moving_end at the selection
- * and stood still; when the viewer let go it got moving_start, went on to the target and got
- * moving_end as it arrived, two runs. A box hanging at its target got no event at the selection
- * or the release, three runs (Aditi, SLua Tideland, 2026-11-24).
- */
+/** Resume physical motion when the viewer releases a selected object (in-flight move targets continue on release; resting ones stay silent). */
 function releaseLater(linkset: Linkset, state: PhysicalMotion, ms: number, moving: boolean): void {
   const root = linkset.prims[0]!
   const selection: Selection = { cancel: () => {}, target: false, moving }
-  selection.cancel = linkset.clock.scheduleTask({ get dead() { return linkset.dead || linkset.prims[0] !== root } }, linkset.clock.now + ms, () => {
+  selection.cancel = linkset.clock.scheduleTask(rootWatch(linkset, root), linkset.clock.now + ms, () => {
     releases.delete(linkset)
     if (!(root.statusFlags & STATUS_PHYSICS) || physicalMotion.get(linkset) !== state) return
     // A move target moves the object on from the release, and its rest is the test's to set.
@@ -377,13 +326,13 @@ function releaseLater(linkset: Linkset, state: PhysicalMotion, ms: number, movin
 }
 
 /**
- * The viewer selects a physical object at rest or settling to edit, Duplicate or take it, which
- * stops it until the viewer lets go `ms` later. In-world: a box switched physical just
- * before a Duplicate got moving_end as it was selected; the original, settling or at rest, got
- * moving_start 0.53 to 0.69 s after the copy appeared and moving_end 0.64 to 0.76 s after that
- * (5 runs). An edit and a Take Copy gave the same, with moving_end 0.51 to 0.76 s after the
- * release (Aditi, SLua Tideland, 2026-11-24). Call before any copy is made; returns whether the
- * object was physical and at rest or settling.
+ * Pause a resting or settling physical object during viewer selection (edit, Duplicate, or Take Copy):
+ * emits `moving_end` immediately if settling, then on release `ms` later an untargeted object gets
+ * `moving_start` and `moving_end` after `RELEASE_SETTLE_MS` (measured: original `moving_start`
+ * ~0.53-0.69 s after Duplicate copy appears and `moving_end` ~0.64-0.76 s later; edit and Take Copy
+ * follow the same sequence, with `moving_end` ~0.51-0.76 s after release; active move targets follow
+ * `releaseLater`). Call before any copy is made; returns whether the object was physical and at rest
+ * or settling.
  */
 export function selectPhysical(linkset: Linkset, ms: number = SELECTION_MS.copy): boolean {
   const root = linkset.prims[0]
@@ -391,8 +340,7 @@ export function selectPhysical(linkset: Linkset, ms: number = SELECTION_MS.copy)
   if (releases.has(linkset)) return true
   const state = motionOf(linkset)
   physicalMotion.set(linkset, state)
-  state.settle?.()
-  state.settle = undefined
+  cancelSettle(state)
   const moving = state.moving
   if (moving) {
     state.moving = false
@@ -403,14 +351,12 @@ export function selectPhysical(linkset: Linkset, ms: number = SELECTION_MS.copy)
 }
 
 /**
- * A Duplicate's copy of a physical object at rest or settling starts as a new object, is stopped
- * by the viewer's selection, and starts and settles again when the viewer lets go. In-world, 19
- * copies: moving_start 0.01 to 0.08 s after the copy appeared, moving_end 0.15 to 0.35 s in,
- * moving_start 0.44 to 0.79 s in and moving_end 0.57 to 0.76 s after that. Copies made 0.14 to
- * 0.29 s into the original's settle gave the same as copies of a box at rest: the copy keeps
- * none of the settle left to the original. A copy of a box that was not physical got no events.
- * `selected` says whether `selectPhysical` selected the original. A physical copy has been
- * physical either way.
+ * Handle a Duplicate's copy of a physical object. Records physical copies in `physicalBefore` and
+ * returns early when `selected` is false (from `selectPhysical`). When selected, raises `moving_start`
+ * immediately, stops the copy with `moving_end` after `DUPLICATE_HELD_MS` while still selected, and
+ * schedules release at `SELECTION_MS.copy` via `releaseLater` without inheriting the original's
+ * remaining settle (measured: `moving_start` ~0.01-0.08 s, `moving_end` ~0.15-0.35 s, post-release
+ * `moving_start` ~0.44-0.79 s, and `moving_end` ~0.57-0.76 s later).
  */
 export function duplicatedPhysical(copy: Linkset, selected: boolean): void {
   const root = copy.prims[0]!
@@ -420,7 +366,7 @@ export function duplicatedPhysical(copy: Linkset, selected: boolean): void {
   const state: PhysicalMotion = { moving: true }
   physicalMotion.set(copy, state)
   raiseMoving(root, 'moving_start', copy.clock.now)
-  state.settle = copy.clock.scheduleTask({ get dead() { return copy.dead || copy.prims[0] !== root } }, copy.clock.now + DUPLICATE_HELD_MS, () => {
+  state.settle = copy.clock.scheduleTask(rootWatch(copy, root), copy.clock.now + DUPLICATE_HELD_MS, () => {
     state.settle = undefined
     state.moving = false
     raiseMoving(root, 'moving_end', copy.clock.now)
@@ -428,21 +374,12 @@ export function duplicatedPhysical(copy: Linkset, selected: boolean): void {
   releaseLater(copy, state, SELECTION_MS.copy, true)
 }
 
-/**
- * How long the viewer holds an object selected. In-world the moving_start came 0.31 to 0.47 s
- * after an edit or an inspect selected the object (five runs), and 0.54 to 0.86 s after a
- * Duplicate (three runs) or a Take Copy (one run).
- */
+/** Duration the viewer holds an object selected (0.31-0.47 s edit/inspect, 0.54-0.86 s Duplicate/Take Copy). */
 export const SELECTION_MS = { edit: 400, copy: 700 } as const
 
 /**
- * The viewer selects an object to edit, Duplicate or Take it, which pauses its keyframed motion
- * until the viewer lets go of it. In-world: a looping motion gave moving_end at the selection and
- * moving_start again when the viewer let go, where the object stayed. A script that paused the
- * motion in its moving_end handler got the moving_start all the same; one that stopped it got
- * nothing more, and the motion stayed stopped. The copy, and the object
- * rezzed from a Take or Take Copy item, stood still with no event, and KFM_CMD_PLAY started its
- * motion again (Aditi, SLua Tideland, 2026-11-23).
+ * Pause keyframed motion while selected (emitting moving_end, then moving_start on release even if paused in moving_end
+ * unless stopped). Taken/copied items stand still on rez until KFM_CMD_PLAY.
  */
 export function selectMotion(linkset: Linkset, ms: number): boolean {
   const motion = linkset.prims[0]?.keyframedMotion
@@ -459,13 +396,7 @@ export function selectMotion(linkset: Linkset, ms: number): boolean {
   return true
 }
 
-/**
- * Run the moving_end a Take's selection raised before the object is saved. In-world: a looping
- * box taken into inventory ran its moving_end, and the box rezzed from the item had counted it,
- * as had the box rezzed from a Take Copy (two runs); a moving_end handler that slept 1 s was cut
- * off by the Take, and the rezzed box finished it before its on_rez (Aditi, SLua Tideland,
- * 2026-11-24).
- */
+/** Deliver any due moving_end before Take captures script state (sleeping moving_end handlers pause at Take and finish before on_rez). */
 export function endBeforeTake(linkset: Linkset): void {
   const clock = linkset.clock
   for (const script of linkset.allScripts()) {
@@ -478,15 +409,7 @@ export function endBeforeTake(linkset: Linkset): void {
   }
 }
 
-/**
- * Motion a viewer selection has paused and not let go of yet, with the stop count it plays again
- * at when the viewer lets go. A KFM_CMD_PLAY while the selection holds it waits for that.
- * In-world: a script's KFM_CMD_PLAY in the moving_end of an edit selection gave moving_start as
- * late as without it, and one in the moving_end of a Take Copy's selection gave moving_start only
- * as the viewer let go, 0.8 s and 9.4 s later, with the copy still. A KFM_CMD_STOP and then a
- * KFM_CMD_PLAY did the same at an edit (two runs) and a Take Copy (Aditi, SLua Tideland,
- * 2026-11-24).
- */
+/** Active viewer selections holding KFM paused by stop count; KFM_CMD_PLAY while selected waits for release. */
 const selecting = new WeakMap<KeyframedMotion, { linkset: Linkset; stops: number }>()
 
 /** The selection holding `motion`, while its object is still the one the viewer selected. */
@@ -500,12 +423,7 @@ function selection(motion: KeyframedMotion, prim: Prim) {
   return held
 }
 
-/**
- * A copy taken of a selected object holds its motion paused and has been told of no motion:
- * in-world the object rezzed from the item got on_rez only. A script asleep in a handler at the
- * Take or Take Copy keeps the moving_end it was not told yet: the rezzed object finished the
- * handler, got on_rez and then moving_end (Aditi, SLua Tideland, 2026-11-24).
- */
+/** Clear queued moving events on a copied/taken KFM object; preserve held moving_end while asleep. */
 export function stillCopy(copy: Linkset): void {
   for (const script of copy.allScripts()) {
     copy.clock.purgeWhere((e) => e.target === script && (e.event === 'moving_start' || e.event === 'moving_end'))
@@ -542,6 +460,10 @@ export class KeyframedMotion {
     return {position:{...this.prim.params.position},rotation:normalize(this.prim.params.rotation)}
   }
 
+  private get repeating(): boolean {
+    return this.mode===KFM_LOOP || this.mode===KFM_PING_PONG
+  }
+
   private rebuild(): void {
     let current=this.transform()
     this.segments=[]
@@ -551,7 +473,7 @@ export class KeyframedMotion {
       const reverse=this.mode===KFM_REVERSE
       const delta=reverse ? {x:-frame.translation.x,y:-frame.translation.y,z:-frame.translation.z} : frame.translation
       const rotation=reverse ? conjugate(frame.rotation) : frame.rotation
-      const next={position:add(current.position,delta),rotation:normalize(mulRotation(rotation,current.rotation))}
+      const next={position:addVec(current.position,delta),rotation:normalize(mulRotation(rotation,current.rotation))}
       this.segments.push({from:current,to:next,duration:frame.duration})
       current=next
     }
@@ -566,7 +488,7 @@ export class KeyframedMotion {
     const stop=this.clock.onAdvance(now=>this.update(now))
     // The clock stops where a one-way motion ends, so its moving_end comes then.
     const prim=this.prim
-    const repeating=this.mode===KFM_LOOP || this.mode===KFM_PING_PONG
+    const repeating=this.repeating
     this.endsAt=repeating ? Infinity : this.startedAt+this.duration-this.elapsed
     const end=repeating ? undefined
       : this.clock.scheduleTask({get dead() { return !!prim.linkset?.dead }},this.endsAt,()=>this.update(this.clock.now))
@@ -574,9 +496,9 @@ export class KeyframedMotion {
   }
 
   private shift(segments: Segment[], held: Transform): Segment[] {
-    const current=this.transform(),delta=subtract(current.position,held.position)
+    const current=this.transform(),delta=subVec(current.position,held.position)
     const rotation=mulRotation(conjugate(held.rotation),current.rotation)
-    const shifted=(t: Transform): Transform=>({position:add(t.position,delta),rotation:normalize(mulRotation(t.rotation,rotation))})
+    const shifted=(t: Transform): Transform=>({position:addVec(t.position,delta),rotation:normalize(mulRotation(t.rotation,rotation))})
     return segments.map(s=>({...s,from:shifted(s.from),to:shifted(s.to)}))
   }
 
@@ -587,11 +509,10 @@ export class KeyframedMotion {
       current:this.restored?.segments,mode:this.mode,playing:this.playing,
       elapsed:this.playing ? this.elapsed+this.clock.now-this.startedAt : 0,pose:this.transform()})
     const copy=new KeyframedMotion(prim,clock,saved.frames,saved.mode)
-    // In-world: controlled-snapshot.py and controlled-paused.log (Aditi, SLua Tideland,
-    // 2026-11-01) -> active progress survives; paused playback restarts full frames on play.
+    // Active progress survives copy; paused playback restarts full frames on play.
     const first=saved.playing ? saved.current ?? saved.segments : copy.segments
     copy.segments=saved.segments
-    copy.elapsed=this.mode===KFM_LOOP || this.mode===KFM_PING_PONG ? saved.elapsed%copy.duration : saved.elapsed
+    copy.elapsed=this.repeating ? saved.elapsed%copy.duration : saved.elapsed
     copy.held=saved.pose
     copy.restored={segments:first}
     if (saved.playing) {
@@ -611,9 +532,8 @@ export class KeyframedMotion {
       delete this.restored.anchor
     }
     let elapsed=this.elapsed+now-this.startedAt
-    const repeating=this.mode===KFM_LOOP || this.mode===KFM_PING_PONG
-    // In-world: cycle-snapshot.py/loop-snapshot.py -> after the restored partial cycle,
-    // both repeating modes return to the original region path (Aditi, SLua Tideland, 2026-11-01).
+    const repeating=this.repeating
+    // Repeating modes return to the original region path after a restored partial cycle.
     if (repeating && elapsed>=this.duration) this.restored=undefined
     if (repeating) elapsed%=this.duration
     else if (elapsed>=this.duration || now>=this.endsAt) {
@@ -629,8 +549,7 @@ export class KeyframedMotion {
       const s=segments[i]!
       if (elapsed>s.duration && i<segments.length-1) { elapsed-=s.duration;continue }
       const t=Math.min(1,elapsed/s.duration)
-      this.prim.params.position={x:s.from.position.x+(s.to.position.x-s.from.position.x)*t,
-        y:s.from.position.y+(s.to.position.y-s.from.position.y)*t,z:s.from.position.z+(s.to.position.z-s.from.position.z)*t}
+      this.prim.params.position=approach(s.from.position,s.to.position,t)
       this.prim.params.rotation=interpolate(s.from.rotation,s.to.rotation,t)
       return
     }
@@ -642,7 +561,7 @@ export class KeyframedMotion {
       this.update(this.clock.now)
       if (this.playing) {
         this.elapsed+=this.clock.now-this.startedAt
-        if (this.mode===KFM_LOOP || this.mode===KFM_PING_PONG) this.elapsed%=this.duration
+        if (this.repeating) this.elapsed%=this.duration
       }
       if (this.playing) raiseMoving(this.prim,'moving_end',this.clock.now)
       this.playing=false
@@ -729,13 +648,13 @@ export const llSetKeyframedMotion: BuiltinImpl = (ctx,args) => {
   if (!moving) raiseMoving(root,'moving_start',ctx.state.clock.now)
 }
 
-// In-world: in a worn root or child, llSetRegionPos returned 0 and moved nothing, even to where it was.
+// Worn objects cannot llSetRegionPos.
 export const llSetRegionPos: BuiltinImpl = (ctx,args) => {
   const target=args[0] as Vector,root=ctx.linkset.prims[0]!
   if (ctx.linkset.attachment || !vector(target) || target.x < -10 || target.x>266 || target.y < -10 || target.y>266 || target.z<0 || target.z>4096
     || root.statusFlags&STATUS_PHYSICS || root.keyframedMotion?.playing) return 0
   const from=ctx.prim.regionPosition()
-  const ground=Number(llGround(ctx,[subtract(target,from)]))
+  const ground=Number(llGround(ctx,[subVec(target,from)]))
   const before=root.params.position
   root.params.position={...target,z:Math.max(target.z,ground)}
   const after=root.params.position
@@ -758,34 +677,30 @@ interface LookRequest {
 }
 export interface TargetMotionState { move: MoveRequest | null; look: LookRequest | null }
 
-// In-world: tau-bound/rot-bound probes accepted .044444 and rejected .044.
+// Minimum tau/strength accepted in-world (.044 rejected, .044444 accepted).
 const MIN_RESPONSE = Math.fround(.044444)
-function owner(ctx: CallContext): TargetOwner {
-  return { prim: ctx.prim.key, script: ctx.script.instanceId }
-}
+const owner = (ctx: CallContext): TargetOwner => ({ prim: ctx.prim.key, script: ctx.script.instanceId })
+const scriptOwner = (script: Script): TargetOwner => ({ prim: script.host.key, script: script.instanceId })
+const ownedBy = (request: { owner: TargetOwner } | null, caller: TargetOwner): boolean =>
+  !!request && request.owner.prim === caller.prim && request.owner.script === caller.script
 
 function stopTargetMotion(prim: Prim, kind: 'move' | 'look', caller: TargetOwner): void {
-  const request = prim.targetMotion[kind]
-  if (request?.owner.prim === caller.prim && request.owner.script === caller.script) prim.targetMotion[kind] = null
+  if (ownedBy(prim.targetMotion[kind], caller)) prim.targetMotion[kind] = null
 }
 
-/**
- * Let go of, or take up again, the move and look targets `script` owns. In-world: a physical box
- * dropped within about 2 s of its targeting script being set not running, and went back to its
- * target once the script was started.
- */
+/** Release or re-engage move/look targets owned by `script` when stopped or started. */
 export function slackenTargetMotion(script: Script, slack: boolean): void {
   if (editing.has(script)) return
   const root = script.linkset.prims[0]!, move = root.targetMotion.move, wasSlack = !!move?.slack
+  const caller = scriptOwner(script)
   for (const request of [move, root.targetMotion.look]) {
-    if (request?.owner.prim === script.host.key && request.owner.script === script.instanceId) {
-      if (slack) request.slack = true
-      else delete request.slack
+    if (ownedBy(request, caller)) {
+      if (slack) request!.slack = true
+      else delete request!.slack
     }
   }
-  if (move?.owner.prim !== script.host.key || move.owner.script !== script.instanceId || wasSlack === slack) return
-  // In-world: setting the script that held one of two worn targets not running left a wearer at rest
-  // where it was until a walk; setting it running again took the wearer back at once.
+  if (!ownedBy(move, caller) || wasSlack === slack) return
+  // Stopping holds the wearer; starting wakes every held worn target.
   if (slack) holdWearer(script.linkset)
   else wakeWearer(script.linkset)
 }
@@ -797,23 +712,19 @@ export function whileEditing(script: Script, edit: () => void): void {
   try { edit() } finally { editing.delete(script) }
 }
 
-// In-world: a sibling's new target, set while the script that owns the target was stopped, did
-// nothing until that script was started.
+// A sibling's new target set while the owning script is stopped stays slack until the owner script starts.
 const slackOf = (request: { slack?: boolean } | null) => request?.slack ? { slack: true } : {}
 
 const acting = <T extends { slack?: boolean }>(request: T | null) => request?.slack ? null : request
 
 /** The initiating script retains stop/reset ownership even when a sibling retargets it. */
 export function clearTargetMotion(script: Script): void {
-  const root = script.linkset.prims[0]!, caller = { prim: script.host.key, script: script.instanceId }
+  const root = script.linkset.prims[0]!, caller = scriptOwner(script)
   stopTargetMotion(root, 'move', caller)
   stopTargetMotion(root, 'look', caller)
 }
 
-/**
- * Clear the targets of a script that resets. In-world: resetting the script that held one of two
- * worn targets left the wearer where it was until a walk took it to the other target.
- */
+/** Clear targets owned by a resetting script; holds the wearer if a target cleared while resting. */
 export function resetTargetMotion(script: Script): void {
   const root = script.linkset.prims[0]!, before = acting(root.targetMotion.move)
   clearTargetMotion(script)
@@ -821,7 +732,7 @@ export function resetTargetMotion(script: Script): void {
 }
 
 function lookRotation(position: Vector, target: Vector): Rotation {
-  const delta = subtract(target, position), length = Math.hypot(delta.x, delta.y, delta.z)
+  const delta = subVec(target, position), length = Math.hypot(delta.x, delta.y, delta.z)
   const dir = length ? [delta.x / length, delta.y / length, delta.z / length] : [0, 0, 0]
   const [x, y, z] = dir as [number, number, number]
   // Second Life leaves left = Z x dir unnormalised, so the turn about the aim drifts with elevation.
@@ -889,9 +800,6 @@ export class TargetMotionStepper {
   }
 }
 
-const approach = (from: Vector, to: Vector, t: number): Vector =>
-  ({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, z: from.z + (to.z - from.z) * t })
-
 /** Nominal exponential kinematics. No gravity, angular wobble, contacts or inertia. */
 function advanceTargetMotion(prim: Prim, seconds: number): void {
   if (!(prim.statusFlags & STATUS_PHYSICS)) return
@@ -914,28 +822,14 @@ function raiseWorn(world: World, avatar: WorldAvatar, event: MovingEvent, jump =
   for (const linkset of wornBy(world, avatar)) raiseMoving(linkset.prims[0]!, event, linkset.clock.now, jump)
 }
 
-/**
- * How far worn move targets have taken a wearer, whether they move it, whether they hold off, and
- * the check that ends the move.
- */
 interface WearerPull { target: Vector, rate: number }
 interface WearerMotion { at: number; moving: boolean; dormant: boolean; pull?: WearerPull; settle?: (() => void) | undefined }
 const wearerMotion = new WeakMap<WorldAvatar, WearerMotion>()
-function wearerMotionOf(avatar: WorldAvatar): WearerMotion {
-  let state = wearerMotion.get(avatar)
-  if (!state) wearerMotion.set(avatar, state = { at: -Infinity, moving: false, dormant: false })
-  return state
-}
+const wearerMotionOf = (avatar: WorldAvatar): WearerMotion =>
+  getOrInit(wearerMotion, avatar, () => ({ at: -Infinity, moving: false, dormant: false }))
 let wearerQuiet = false
 
-/**
- * Call when something other than a worn move target puts a standing avatar somewhere else or
- * turns it. In-world: walking, turning in place, a teleport within the region and standing up
- * each gave moving_start and then moving_end in every prim of every object the avatar wore;
- * sitting down, on an object or on the ground, gave neither (Aditi, SLua Tideland, 2026-11-24).
- * The wearer is taken to have stopped at once, unless worn move targets are moving it. A worn
- * move target held off by a stop acts again.
- */
+/** Notify worn scripts of external avatar movement (walk, turn, same-region TP, stand; not sits) unless active worn targets pull. */
 export function wearerMoved(world: World, avatar: WorldAvatar): void {
   if (wearerQuiet) return
   // A wearer the worn targets move is still on its way; it gets there later or sooner.
@@ -950,8 +844,7 @@ function interruptWearer(avatar: WorldAvatar): void {
   const state = wearerMotionOf(avatar)
   state.dormant = false
   state.moving = false
-  state.settle?.()
-  state.settle = undefined
+  cancelSettle(state)
 }
 
 /** Run `move` without telling the wearer's objects; the caller tells them. */
@@ -962,11 +855,9 @@ function quietWearer(move: () => void): void {
 }
 
 /**
- * Teleport a wearer with `relocate` and tell its objects with `report`. In-world, within the
- * region: moving_start, then changed(CHANGED_TELEPORT) 21 ms later, then moving_end. Into another
- * region, landing standing: changed(CHANGED_TELEPORT | CHANGED_REGION) alone, five runs. A worn
- * move target kept its region coordinates there and took the wearer to them, with moving_start
- * before the change and moving_end at the target.
+ * Teleport wearer via `relocate` and run `report`: in-region teleports emit moving_start,
+ * CHANGED_TELEPORT (~21 ms in SL), then moving_end; cross-region teleports emit only
+ * CHANGED_TELEPORT | CHANGED_REGION (unless pulled back by a worn move target).
  */
 export function wearerTeleported(world: World, avatar: WorldAvatar, crossing: boolean, relocate: () => void, report: () => void): void {
   quietWearer(relocate)
@@ -978,8 +869,7 @@ export function wearerTeleported(world: World, avatar: WorldAvatar, crossing: bo
 }
 
 function settleWearer(world: World, avatar: WorldAvatar, state: WearerMotion): void {
-  state.settle?.()
-  state.settle = undefined
+  cancelSettle(state)
   if (!state.moving) return
   state.moving = false
   raiseWorn(world, avatar, 'moving_end')
@@ -1022,10 +912,7 @@ function arrival(position: Vector, target: Vector, rate: number): number {
   return seconds
 }
 
-/**
- * Whether a worn move target pulls the avatar. In-world: with a worn target holding the wearer
- * where it stood, a ground sit 3 m away that the viewer walked it to failed after 3.4 s.
- */
+/** Whether any active worn move target pulls `avatar` (suppresses conflicting viewer ground sits, e.g. failing after ~3.4 s). */
 export function wornTargetPulls(world: World, avatar: WorldAvatar): boolean {
   return !!wearerPull(world, avatar)
 }
@@ -1054,13 +941,9 @@ function pullWearer(world: World, wearer: WorldAvatar): void {
 }
 
 /**
- * The move targets of every object the avatar wears pull it together, each in proportion to
- * 1 / tau, toward their average weighted that way. In-world: targets 1 m apart with the same tau,
- * one in the chest object and one in the hand, left the wearer halfway between them; tau 0.3 and
- * 0.9 left it at the average weighted 3 : 1. A seated wearer stays where it sits. A wearer the
- * targets move gets moving_start as it sets off, and moving_end once it is at the target to single
- * precision, at the time the pull takes to get there (in-world it came 3.2 to 7 s after a 2 m move with tau 0.3 to 1.5, up to 2 cm short).
- * There the wearer fell when the last target stopped; here it stays.
+ * Pull a standing wearer toward the 1/tau-weighted average of active worn move targets (ignored while seated);
+ * emits moving_start on departure and moving_end at single-precision target (~3.2-7 s for 2 m with tau 0.3-1.5).
+ * Second Life drops the wearer when the last worn move target stops; this VM leaves them in place.
  */
 function advanceWearer(world: World, wearer: WorldAvatar, from: number, now: number): void {
   const state = wearerMotionOf(wearer)
@@ -1081,16 +964,15 @@ export const llMoveToTarget: BuiltinImpl = (ctx, args) => {
   const held = root.targetMotion.move, initiator = held?.owner ?? owner(ctx)
   stopTargetMotion(root, 'move', owner(ctx))
   if (!vector(target) || !Number.isFinite(tau) || tau < MIN_RESPONSE) return
-  const delta = subtract(target, root.regionPosition())
-  // In-world: edge-64 moved, edge-64.01 and distance-64.9 did not.
+  const delta = subVec(target, root.regionPosition())
+  // Targets past 64.0 m (e.g. 64.01 or 64.9 m) are ignored.
   if (Math.hypot(delta.x, delta.y, delta.z) > 64) return
   root.targetMotion.move = { owner: initiator, target: { ...target }, tau, ...slackOf(held) }
-  // In-world: a new target from either worn object made every held target pull again.
+  // A new target from either worn object wakes all held worn targets.
   wakeWearer(ctx.linkset)
   setMoving(ctx.linkset, true)
 }
-// In-world: llStopMoveToTarget gave moving_start when the box fell from the target, and nothing
-// when it rested where it was; the fall is left to the test.
+// Stopping leaves the object where it rests; gravity falls are test-driven.
 export const llStopMoveToTarget: BuiltinImpl = ctx => {
   const root = ctx.linkset.prims[0]!, before = acting(root.targetMotion.move)
   stopTargetMotion(root, 'move', owner(ctx))
@@ -1098,9 +980,8 @@ export const llStopMoveToTarget: BuiltinImpl = ctx => {
 }
 
 /**
- * A worn target has stopped acting. In-world: when one of two worn targets stopped with the wearer
- * at rest, the wearer stayed where it was, short of the other target, until a walk moved it or a
- * new target was set. When it stopped on the way, the other target took the wearer on to it.
+ * Handle a worn target stopping: mid-pull lets remaining worn targets continue; at rest leaves
+ * other targets dormant until external movement or a new target sets.
  */
 function holdWearer(linkset: Linkset): void {
   const wearer = linkset.wearer, world = linkset.world
@@ -1139,7 +1020,6 @@ export const llLookAt: BuiltinImpl = (ctx, args) => {
 export const llRotLookAt: BuiltinImpl = (ctx, args) => {
   const target = args[0] as Rotation
   if (![target.x, target.y, target.z, target.s].every(Number.isFinite)) return
-  const magnitude = Math.hypot(target.x, target.y, target.z, target.s)
-  setLook(ctx, { rotation: magnitude ? normalize(target) : { ...ZERO_ROTATION } }, Number(args[1]), Number(args[2]))
+  setLook(ctx, { rotation: normalizeQuat(target) }, Number(args[1]), Number(args[2]))
 }
 export const llStopLookAt: BuiltinImpl = ctx => { stopTargetMotion(ctx.linkset.prims[0]!, 'look', owner(ctx)) }

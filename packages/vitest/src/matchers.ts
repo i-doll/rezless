@@ -1,13 +1,5 @@
 import { expect } from 'vitest'
-import type { Script } from '@rezless/vm'
-
-/**
- * Custom Vitest matchers for the LSL Script handle.
- *
- * Each matcher checks one observable on the Script and returns a Vitest
- * MatcherResult; pass `.not.` to invert. Failure messages include the actual
- * captured state to make debugging quick.
- */
+import { NULL_KEY, type Script } from '@rezless/vm'
 
 interface MatcherResult {
   pass: boolean
@@ -26,53 +18,44 @@ function isScript(value: unknown): value is Script {
   )
 }
 
+function scriptMatcher<A extends unknown[]>(
+  fn: (script: Script, ...args: A) => MatcherResult,
+): (received: unknown, ...args: A) => MatcherResult {
+  return (received, ...args) =>
+    isScript(received)
+      ? fn(received, ...args)
+      : { pass: false, message: () => `expected a Script, received ${typeof received}` }
+}
+
 expect.extend({
-  toHaveSaid(received: unknown, channel: number, text: string): MatcherResult {
-    if (!isScript(received)) {
-      return {
-        pass: false,
-        message: () => `expected a Script, received ${typeof received}`,
-      }
-    }
-    const matched = received.chat.some((c) => c.channel === channel && c.text === text)
+  toHaveSaid: scriptMatcher((script, channel: number, text: string) => {
+    const matched = script.chat.some((c) => c.channel === channel && c.text === text)
     return {
       pass: matched,
       message: () =>
         matched
           ? `expected script not to have said ${JSON.stringify(text)} on channel ${channel}`
-          : `expected script to have said ${JSON.stringify(text)} on channel ${channel}\n  actual chat: ${JSON.stringify(received.chat, null, 2)}`,
-      actual: received.chat,
+          : `expected script to have said ${JSON.stringify(text)} on channel ${channel}\n  actual chat: ${JSON.stringify(script.chat, null, 2)}`,
+      actual: script.chat,
       expected: { channel, text },
     }
-  },
+  }),
 
-  toBeInState(received: unknown, name: string): MatcherResult {
-    if (!isScript(received)) {
-      return {
-        pass: false,
-        message: () => `expected a Script, received ${typeof received}`,
-      }
-    }
-    const pass = received.currentState === name
+  toBeInState: scriptMatcher((script, name: string) => {
+    const pass = script.currentState === name
     return {
       pass,
       message: () =>
         pass
           ? `expected script not to be in state '${name}'`
-          : `expected script to be in state '${name}', actual: '${received.currentState}'`,
-      actual: received.currentState,
+          : `expected script to be in state '${name}', actual: '${script.currentState}'`,
+      actual: script.currentState,
       expected: name,
     }
-  },
+  }),
 
-  toHaveCalledFunction(received: unknown, name: string, ...args: unknown[]): MatcherResult {
-    if (!isScript(received)) {
-      return {
-        pass: false,
-        message: () => `expected a Script, received ${typeof received}`,
-      }
-    }
-    const calls = received.callsOf(name)
+  toHaveCalledFunction: scriptMatcher((script, name: string, ...args: unknown[]) => {
+    const calls = script.callsOf(name)
     if (calls.length === 0) {
       return {
         pass: false,
@@ -99,19 +82,10 @@ expect.extend({
       actual: calls,
       expected: { name, args },
     }
-  },
+  }),
 
-  toHaveSentHTTP(
-    received: unknown,
-    expected: { url?: string; method?: string; body?: string },
-  ): MatcherResult {
-    if (!isScript(received)) {
-      return {
-        pass: false,
-        message: () => `expected a Script, received ${typeof received}`,
-      }
-    }
-    const reqs = received.httpRequests
+  toHaveSentHTTP: scriptMatcher((script, expected: { url?: string; method?: string; body?: string }) => {
+    const reqs = script.httpRequests
     const matched = reqs.some(
       (r) =>
         (expected.url === undefined || r.url === expected.url) &&
@@ -127,40 +101,31 @@ expect.extend({
       actual: reqs,
       expected,
     }
-  },
+  }),
 
-  toHaveListened(
-    received: unknown,
-    channel: number,
-    filter?: { name?: string; key?: string; message?: string },
-  ): MatcherResult {
-    if (!isScript(received)) {
+  toHaveListened: scriptMatcher(
+    (script, channel: number, filter?: { name?: string; key?: string; message?: string }) => {
+      const matched = script.listens.some(
+        (l) =>
+          l.active &&
+          l.channel === channel &&
+          (filter?.name === undefined || l.name === filter.name) &&
+          (filter?.key === undefined ||
+            l.key === filter.key ||
+            (filter.key === '' && (l.key === '' || l.key === NULL_KEY))) &&
+          (filter?.message === undefined || l.message === filter.message),
+      )
       return {
-        pass: false,
-        message: () => `expected a Script, received ${typeof received}`,
+        pass: matched,
+        message: () =>
+          matched
+            ? `expected script not to have listened on channel ${channel}`
+            : `expected script to have listened on channel ${channel}${filter ? ` with filter ${JSON.stringify(filter)}` : ''}\n  actual listens: ${JSON.stringify(script.listens, null, 2)}`,
+        actual: script.listens,
+        expected: { channel, filter },
       }
-    }
-    const NULL_KEY = '00000000-0000-0000-0000-000000000000'
-    const matched = received.listens.some(
-      (l) =>
-        l.active &&
-        l.channel === channel &&
-        (filter?.name === undefined || l.name === filter.name) &&
-        (filter?.key === undefined ||
-          l.key === filter.key ||
-          (filter.key === '' && (l.key === '' || l.key === NULL_KEY))) &&
-        (filter?.message === undefined || l.message === filter.message),
-    )
-    return {
-      pass: matched,
-      message: () =>
-        matched
-          ? `expected script not to have listened on channel ${channel}`
-          : `expected script to have listened on channel ${channel}${filter ? ` with filter ${JSON.stringify(filter)}` : ''}\n  actual listens: ${JSON.stringify(received.listens, null, 2)}`,
-      actual: received.listens,
-      expected: { channel, filter },
-    }
-  },
+    },
+  ),
 })
 
 interface CustomMatchers<R = unknown> {

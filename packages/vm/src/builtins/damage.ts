@@ -7,6 +7,7 @@ import type { LinksetClock } from '../clock.js'
 import type { DetectedEntry } from './detected.js'
 import { findObjectPrim } from './object-reads.js'
 import { sayError } from './debug.js'
+import { getOrInit } from './helpers.js'
 import { NULL_KEY, ZERO_VECTOR } from '../values/types.js'
 
 /** An avatar supplied by a test; scripts represent its attachments. */
@@ -18,11 +19,8 @@ export interface CombatAvatar {
 
 interface RegisteredCombatAvatar extends CombatAvatar { readonly region: string | undefined }
 const avatars = new WeakMap<LinksetClock, Map<string, RegisteredCombatAvatar>>()
-export function combatAvatars(script: Script): Map<string, RegisteredCombatAvatar> {
-  let result = avatars.get(script.linkset.clock)
-  if (!result) avatars.set(script.linkset.clock, result = new Map())
-  return result
-}
+export const combatAvatars = (script: Script): Map<string, RegisteredCombatAvatar> =>
+  getOrInit(avatars, script.linkset.clock, () => new Map())
 
 /** When each avatar's health last caught up with regeneration, and what it was then. */
 const regeneratedAt = new WeakMap<object, { at: number, health: number }>()
@@ -197,8 +195,7 @@ function askToAdjust(damage: Damage, groups: readonly (readonly [readonly Script
   const adjusters = damage.adjust
     ? groups.flatMap(([scripts, entries]) => scripts.filter((s) => live(s) && s.handles('on_damage')).map((s) => [s, entries] as const))
     : []
-  let pending = deliveries.get(damage.clock)
-  if (!pending) deliveries.set(damage.clock, pending = new Set())
+  const pending = getOrInit(deliveries, damage.clock, () => new Set())
   let remaining = adjusters.length
   damage.pending = adjusters.map(([script, entries]) => {
     const payload: Record<string, unknown> = { num_detected: entries.length, detected: entries }
@@ -255,8 +252,7 @@ function applyToAvatar(clock: LinksetClock, avatar: Combatant, amount: number): 
   const after = Math.max(0, Math.min(100, before - amount))
   avatar.setHealth(after)
   if (before <= 0 || after > 0) return
-  // In-world (main grid, 2026-11-23): at zero health the worn scripts heard on_death, health was
-  // 100 again at once, and final_damage came after on_death.
+  // At zero health, worn scripts receive on_death, health immediately resets to 100, and final_damage follows.
   avatar.setHealth(100)
   for (const s of avatar.attachments) {
     if (!live(s) || !s.handles('on_death')) continue
@@ -276,8 +272,7 @@ const finals = new WeakMap<Script, Map<unknown, { readonly payload: Record<strin
  */
 function queueFinal(clock: LinksetClock, script: Script, entries: readonly DetectedEntry[], damage: Damage): void {
   if (!live(script) || !script.handles('final_damage')) return
-  let byTarget = finals.get(script)
-  if (!byTarget) finals.set(script, byTarget = new Map())
+  const byTarget = getOrInit(finals, script, () => new Map())
   const waiting = byTarget.get(damage.key)
   if (waiting?.hitAt === damage.at && clock.pendingEvents().some((e) => e.payload === waiting.payload && e.at === clock.now && e.target === script)) {
     const detected = waiting.payload['detected'] as DetectedEntry[]
@@ -302,13 +297,10 @@ function joinable(damage: Damage | undefined, clock: LinksetClock): damage is Da
 
 function start(ctx: CallContext, key: unknown, entry: DetectedEntry, seat: Linkset | undefined, riders: readonly Combatant[], adjust: boolean): void {
   const clock = ctx.linkset.clock
-  let byTarget = inFlight.get(clock)
-  if (!byTarget) inFlight.set(clock, byTarget = new Map())
+  const byTarget = getOrInit(inFlight, clock, () => new Map())
   const current = byTarget.get(key)
   if (joinable(current, clock)) {
-    // In-world (main grid, 2026-11-23): three llDamage calls in one handler, or hits from eight
-    // objects in one moment, reached the target as one on_damage with num_detected 3 or 8.
-    // A seat without on_damage handlers passes the hit straight on to what the avatar wears.
+    // Hits in the same moment coalesce into a single on_damage per phase; seatless handlers forward straight to riders.
     if (current.seat) current.seatEntries.push(entry)
     if (current.phase === 'riders') for (const entries of current.riderEntries) entries.push(current.seat ? forRiders(entry) : entry)
     for (const d of current.pending) d.payload['num_detected'] = (d.payload['detected'] as DetectedEntry[]).length
@@ -347,13 +339,12 @@ export const llSetDamage: BuiltinImpl = (ctx, args) => {
 
 export const llAdjustDamage: BuiltinImpl = (ctx, args) => {
   const context = ctx.state.detectedStack.at(-1)
-  // In-world (main grid, 2026-11-23): each call outside on_damage said this, also from
-  // final_damage, on_death, state_exit and state_entry, and the script went on. Aditi was silent.
+  // Warns owner and continues if called outside on_damage (including final_damage, on_death, state_exit, state_entry).
   if (context?.event !== 'on_damage') {
     sayError(ctx, 'llAdjustDamage may only be called from the on_damage() event handler')
     return undefined
   }
-  // Inside on_damage a negative or out-of-range index does nothing, silently.
+  // Negative or out-of-range indices inside on_damage are ignored silently.
   const damage = context.entries[args[0] as number]?.damage
   if (damage) damage.amount = args[1] as number
   return undefined
@@ -363,16 +354,14 @@ export const llDamage: BuiltinImpl = (ctx, args) => {
   if (!ctx.linkset.damageEnabled) return undefined
   const id = (args[0] as string).toLowerCase()
   const prim = findObjectPrim(ctx, id)
-  // In-world (main grid, 2026-11-23): damage aimed at a child prim's key or at a worn object's key
-  // reached nobody. Only an object's root takes damage.
+  // Only an object's non-worn root takes damage (child or attachment keys are ignored).
   if (prim && (prim !== prim.linkset!.prims[0] || prim.linkset!.attachment)) return undefined
   const avatar = prim ? undefined : combatant(ctx, id)
   if (prim) {
     if (!prim.linkset!.damageEnabled) return undefined
   } else if (!avatar?.damageEnabled || avatar.region !== ctx.linkset.region) return undefined
   const amount = args[1] as number
-  // In-world (main grid, 2026-11-23): no hit was refused or throttled: 42 hits on one object in
-  // 8 seconds, and 13 separate hits on an avatar within a second, from objects of either owner.
+  // Hits are not refused or rate-throttled regardless of sender owner.
   const entry: DetectedEntry = {
     key: ctx.prim.key,
     name: ctx.prim.name,
@@ -389,8 +378,7 @@ export const llDamage: BuiltinImpl = (ctx, args) => {
   const adjustAllowed = ctx.linkset.world?.region(ctx.linkset.region).env?.['allow_damage_adjust'] !== '0'
   if (prim) {
     const target = prim.linkset!
-    // In-world (main grid, 2026-11-23): damage aimed at a seat reached the seat's scripts, then
-    // the sitter's worn scripts, and the sitter lost health.
+    // Seat damage reaches seat scripts first, then riders' worn scripts.
     const sitters = (ctx.linkset.world?.avatars ?? [])
       .filter((a) => a.sittingOn?.linkset === target)
       .map((a) => combatant(ctx, a.key.toLowerCase()))
@@ -398,14 +386,12 @@ export const llDamage: BuiltinImpl = (ctx, args) => {
     start(ctx, target, entry, target, sitters, adjustAllowed)
     return undefined
   }
-  // In-world (main grid, 2026-11-23): damage from the avatar's own attachment skipped on_damage,
-  // also on a seat, and took the health inside the llDamage call; the seat heard nothing.
+  // Damage from an avatar's own attachment skips on_damage (including on any seat).
   const own = ctx.linkset.attachment?.avatar.toLowerCase() === id
     || avatar!.attachments.some((s) => s.linkset === ctx.linkset)
-  // In-world (main grid, 2026-11-23): damage to a seated avatar reached the seat's scripts first,
-  // unless the seat itself dealt it; then the avatar's worn scripts.
+  // Seated avatar damage goes to seat scripts first (unless dealt by the seat itself), then to worn scripts.
   const seat = own || avatar!.seat === ctx.linkset ? undefined : avatar!.seat
-  // Hits that take different paths are kept apart: the avatar's own, ones the seat skips, and the rest.
+  // Keep direct, seat-bypassed, and own-attachment damage paths distinct.
   start(ctx, `${own ? 'own' : seat ? 'seated' : 'avatar'}:${id}`, entry, seat, [avatar!], adjustAllowed && !own)
   return undefined
 }

@@ -15,7 +15,7 @@ import { touchThroughInventory, type DetectedEntry } from './builtins/detected.j
 import { rememberNotecardAsset } from './builtins/notecard-search.js'
 import type { ChatType } from './runtime.js'
 import type { World, WorldAvatar } from './world.js'
-import { NULL_KEY, ZERO_VECTOR, type Vector } from './values/types.js'
+import { NULL_KEY, ZERO_VECTOR, type Rotation, type Vector } from './values/types.js'
 import { conjugate, mulRotation, rotateVector } from './values/ops.js'
 import type { InventoryItem } from './inventory.js'
 import {
@@ -36,9 +36,6 @@ import {
   STATUS_ROTATE_Y,
   STATUS_ROTATE_Z,
 } from './generated/constants.js'
-
-// Re-export so `import { LINK_* } from '@rezless/vm'` keeps working.
-export { LINK_ROOT, LINK_SET, LINK_ALL_OTHERS, LINK_ALL_CHILDREN, LINK_THIS }
 
 /** A link of an object: one of its prims, or an avatar seated on it. */
 export type Link = Prim | WorldAvatar
@@ -127,12 +124,7 @@ function scheduleTouch(s: Script, event: string, detected: ReadonlyArray<Detecte
   s.linkset.clock.scheduleTouch(s, event, { num_detected: detected.length, detected, ...(extra?.late && { [LATE_TOUCH_START]: extra.late }) }, extra?.held)
 }
 
-/**
- * Whether touch events carried through a take or a detach wait for `s`, none of which a new click
- * merges into. In-world, SLua ran fivebot's click on the worn object last to first after i doll's
- * carried click from before the spin, 11 runs of 11, and i doll's own second click the same way,
- * 2 runs of 2.
- */
+/** Whether touch events carried through take/detach await `s` and reject merges from new clicks. */
 const carriedOnly = (s: Script) => {
   const carried = s.linkset.clock.pendingEvents().filter((e) => e.target === s && !!e.carried)
   return carried.length > 0 && carried.every((e) => !e.carried!.takesIn)
@@ -205,47 +197,25 @@ function armTouches(clock: LinksetClock): void {
   })
 }
 
-/** In-world: an SLua script got touch every simulator frame, an LSL script in the same prim every second. */
+/** SLua emits `touch` every simulator frame (~0.022 s); LSL emits every second frame (~0.044 s). */
 const repeatMs = (s: Script) => s.language === 'slua' ? TOUCH_REPEAT_MS / 2 : TOUCH_REPEAT_MS
 
 /**
- * Raise `touch` for each held click that is due. In-world: held for 1.5 s, a click raised
- * touch 0.022 s after touch_start and then every 0.044 s in LSL, every 0.022 s in SLua. Under
- * llMinEventDelay(1.0) the first touch still came 0.022 s after touch_start, the next 1.0 s
- * after touch_start, and each after that a second after the touch before it, whatever the
- * timer did; the ones in between merged into the waiting one.
+ * Raise `touch` for each due held click: first at ~0.022 s after touch_start, then every
+ * ~0.044 s in LSL (~0.022 s in SLua); under llMinEventDelay the first still triggers at
+ * 0.022 s and subsequent repeats coalesce until each delay interval.
  */
 function raiseHeldTouches(clock: LinksetClock): void {
   for (const s of repeater(clock).scripts) {
     if (!raising(s)) continue
-    // In-world: while i doll and fivebot both held a click, each touch listed both, i doll first,
-    // in LSL and SLua.
     let raised: { detected: DetectedEntry[]; plain: boolean } | undefined
     const starts: QueuedEvent[] = []
     let ahead: string | undefined
     for (const [by, click] of s.heldClicks) {
       if (!click.repeating || click.dueAt > clock.now + 1e-6) continue
       click.dueAt += repeatMs(s)
-      // In-world: a held click raised no touch while the touch handler ran on, asleep, busy or
-      // in a call's delay, so a release then left only touch_end; touch_start's or a timer's
-      // sleep kept one.
       if (!s.handles('touch') || s.handlerEvent === 'touch') continue
-      // In-world: while another handler slept or spun, fivebot's held click raised no touch of
-      // its own when i doll's touch waited. In LSL, i doll's touch listed fivebot too when it
-      // came up a frame or more after the handler started (5 of 13 runs with a timer that slept
-      // 3 s), and listed i doll alone when it came up in the handler's first frame (the other
-      // 8; with a listen that slept, 8 of 10 and 2 of 10; in llInstantMessage's delay, 4 of 5
-      // and 1 of 5). When i doll's touch came up while the handler spun it listed i doll alone,
-      // whatever frame it came up in: 13 runs with a listen, 4 with touch_end, and 5 with a
-      // listen that spun 1.5 s and then slept 1.5 s while fivebot's click was held into the
-      // sleep, or clicked in the sleep, 8 runs, and 6 with a timer that spun. A listen that slept
-      // first and then spun followed the frame rule, 5 runs, but listed i doll alone when
-      // fivebot clicked in the spin, 6 runs of 6. A listen that slept 1 s, spun 1 s and slept
-      // 1.5 s listed i doll alone when fivebot pressed in the spin and held into the second
-      // sleep, 6 runs of 6, and when fivebot clicked only in the second sleep, 6 runs of 6. So
-      // once the handler has spun, the touch that came up before the spin takes no one else.
-      // SLua raises a held click's touch every frame, so it came up in the first frame and
-      // listed i doll alone, 4 runs of 4.
+      // Other avatars join a waiting touch only if it rose after frame 0 of an unspun handler.
       const running = s.handlerEvent !== undefined
       // A touch still waiting for its frame takes the place of a new one, and lists this click too.
       if (!running) {
@@ -265,14 +235,9 @@ function raiseHeldTouches(clock: LinksetClock): void {
       if (waiting || running && raised) {
         const listed = waiting ? detectedIn(waiting) : raised!.detected
         const came = waiting ? cameUp(waiting) : clock.now
-        // In-world: i doll's second click, in the sleep after its first click in the spin, joined
-        // the touch of fivebot's click from the sleep, though i doll's touch from the spin waited,
-        // LSL and SLua 3 runs of 3 each. When i doll and then fivebot clicked in the spin and
-        // fivebot again in the sleep, i doll's later press joined fivebot's touch from the spin,
-        // LSL and SLua 2 runs of 2 each.
-        const inSpin = (k: string | undefined) => pressedInSpin(s, k)
+        // In-spin second clicks can join an existing touch pressed later when no prior press was busy.
         const idle = (k: string) => idlePresses.get(s)?.get(k) ?? -Infinity
-        const again = !!waiting && inSpin(by) && listed.every((d) => {
+        const again = !!waiting && pressedInSpin(s, by) && listed.every((d) => {
           const k = d.key?.toLowerCase()
           const c = k === undefined ? undefined : s.heldClicks.get(k)
           return k !== undefined && (!c || !c.cut && c.pressedBusy === undefined) && pressedAgain(s, k) && pressedLater(s, k, by) && idle(k) < idle(by)
@@ -283,39 +248,24 @@ function raiseHeldTouches(clock: LinksetClock): void {
             waiting.payload['num_detected'] = listed.length + click.detected.length
           } else raised!.detected.push(...click.detected)
           click.lastTouch = click.detected
-          // In-world: fivebot's click in an LSL touch_end sleep joined i doll's touch that waited
-          // through it, and its touch_start ran ahead of that touch, 4 runs of 4.
+          // In an LSL touch_end sleep, the joining click's touch_start runs ahead of the joined touch.
           const start = waitingTouches(s, 'touch_start', by).own
           if (start?.held) starts.push(start)
           click.touched = true
           continue
         }
-        // In-world: fivebot's second click in a listen's spin, or in its sleep after a spin, while
-        // i doll held a click and fivebot's first touch_end waited, raised a touch of its own
-        // listing both, after its touch_start (9 runs of 9). Its only click on a copy rezzed in
-        // the sleep raised none, as a first click does (2 runs of 2).
-        // In-world: when the avatars that touch listed had let go before this click, as with a
-        // click by fivebot and then one by i doll in a listen's spin, the click kept a touch of
-        // its own, LSL 4 runs of 4 and SLua 5 of 5. When i doll still held on at fivebot's click in
-        // the sleep and let go first, fivebot's click got no touch, LSL and SLua 3 runs of 3 each.
+        // After a spin (or carried touch), a second click from an avatar raises its own touch if all listed holders already released.
         const alone = !!waiting && !(click.afterSpin && click.touched) && (s.spunSince(came) || !!waiting.carried) && !listed.some((d) => { const c = s.heldClicks.get(d.key!.toLowerCase()); return !!c && !c.cut })
         if (!alone && (touches.own || !s.spunSince(came) || !waitingTouches(s, 'touch_end', by).own)) {
           click.touched = true
           continue
         }
-        // In-world: in SLua that touch ran ahead of the click's touch_start, after a spin (2 runs
-        // of 2) and in the sleep after a spin (2 runs of 2).
         if (!alone && s.language === 'slua') ahead = by
       }
-      // In-world: a held click's touch from a sleep in touch_start, or a spin in listen, after
-      // its touch_start ran, came ahead of a listen that came up later; its touch_end waited
-      // behind that listen.
       const plain = running && !waitingTouches(s, 'touch_start', by).own
       // A touch already waiting with this click's data stays as it is, in its place among the
       // avatars it lists; a new click by the same avatar replaces it in the held merge.
       if (touches.own && (plain || detectedIn(touches.own).some((d) => click.detected.includes(d) || !!click.lastTouch?.includes(d)))) continue
-      // In-world: a map call in the first touch of a held click showed nothing after one in
-      // touch_start, and one in a later touch showed the map again.
       // A touch raised before the last one ran merges into it and keeps its data.
       const last = click.lastTouch
       const detected = !last ? click.detected : deliveredTouches.get(s)?.has(last[0]!) ? fresh(click.detected) : last
@@ -332,18 +282,14 @@ function raiseHeldTouches(clock: LinksetClock): void {
   }
 }
 
-/**
- * In-world: after a held click's touch handler slept, the next touch came 0.044 to 0.045 s
- * after the wake in LSL and 0.022 to 0.023 s after it in SLua, for sleeps of 0.5, 1 and
- * 1.01 s: one repeat after the handler ended.
- */
+/** Schedule next held `touch` repeat after handler exit (~0.044-0.045 s in LSL, ~0.022-0.023 s in SLua). */
 export function touchHandlerEnded(s: Script): void {
   if (!s.heldClicks.size) return
   for (const click of s.heldClicks.values()) click.dueAt = s.linkset.clock.now + repeatMs(s)
   armTouches(s.linkset.clock)
 }
 
-/** In-world: a script started again during a hold, or after it, got touch 0.022 s later. */
+/** Re-arm held `touch` repeats 0.022 s after a script starts or resumes during a hold. */
 export function resumeHeldTouches(s: Script): void {
   if (!s.heldClicks.size) return
   for (const click of s.heldClicks.values()) click.dueAt = s.linkset.clock.now + TOUCH_REPEAT_MS / 2
@@ -352,11 +298,9 @@ export function resumeHeldTouches(s: Script): void {
 }
 
 /**
- * In-world: after llResetScript, or a state change, a held click raised no more touch events,
- * and its release still raised touch_end. A reset also forgot a stuck click, whether its button
- * came up while the script was stopped or it was held through a detach and wear, or one that a
- * link break had ended, so the next click was a normal one; after a state change that next
- * click still raised no touch_start.
+ * Stop repeating held `touch` on reset or state change (`touch_end` still fires on release).
+ * Reset also clears stuck clicks (released while stopped/detached or cut by link break), whereas
+ * a state change leaves them blocking the avatar's next `touch_start`.
  */
 export function forgetHeldTouches(s: Script, reset: boolean): void {
   for (const [by, click] of s.heldClicks) {
@@ -367,13 +311,9 @@ export function forgetHeldTouches(s: Script, reset: boolean): void {
 }
 
 /**
- * In-world: llBreakLink and llBreakAllLinks, called from the root or a child, and llBreakLink(1)
- * on the root itself, ended every click the root's scripts held, whether the button was still
- * down or the click was stuck, with touch_end reading the click's link number, and their touch
- * events stopped. Clicks held in the children ran on. llCreateLink ended none. Unlink and Link
- * in the viewer's build tools did the same. A root script still counted such a click as held
- * until a release reached it: when the release went elsewhere, that avatar's next click raised
- * no touch_start there.
+ * End held/stuck clicks in root scripts with `touch_end` when unlinking (llBreakLink, llBreakAllLinks,
+ * or llBreakLink(1)); child script clicks and llCreateLink are unaffected, while root scripts still
+ * consider the click held until release arrives elsewhere.
  */
 function cutRootClicks(root: Prim): void {
   for (const s of root.scripts) {
@@ -497,25 +437,26 @@ export class Linkset {
 
   /** `from` is the linkset this one breaks off; outside a world, they share a clock. */
   constructor(opts: LinksetOptions = {}, from?: Linkset) {
-    this.owner = opts.owner ?? NULL_KEY
-    this.rezRegion = opts.region
-    this.startParameter = opts.startParameter ?? 0
-    this.startString = opts.startString ?? ''
-    this.animesh = opts.animesh ?? false
-    if (opts.world) {
-      opts.world.corner(opts.region)
-      this.world = opts.world
-      this.clock = opts.world.clock
-      this.peers = opts.world.linksets
+    const { owner, region, startParameter, startString, animesh, world, startUnixTime } = opts
+    this.owner = owner ?? NULL_KEY
+    this.rezRegion = region
+    this.startParameter = startParameter ?? 0
+    this.startString = startString ?? ''
+    this.animesh = animesh ?? false
+    if (world) {
+      world.corner(region)
+      this.world = world
+      this.clock = world.clock
+      this.peers = world.linksets
     } else if (from) {
       this.clock = from.clock
       this.peers = from.peers
     } else {
-      this.clock = new LinksetClock(opts.startUnixTime)
+      this.clock = new LinksetClock(startUnixTime)
       this.peers = []
     }
     this.damageEnabled = from?.damageEnabled
-      ?? (((opts.world?.region(opts.region).flags ?? 0) & REGION_FLAG_ALLOW_DAMAGE) !== 0)
+      ?? (((world?.region(region).flags ?? 0) & REGION_FLAG_ALLOW_DAMAGE) !== 0)
     this.peers.push(this)
   }
 
@@ -557,8 +498,7 @@ export class Linkset {
     this.lastAttachmentPoint = point
     this.attachment = { avatar, point, temporary, order }
     for (const script of this.allScripts()) {
-      // In-world: a script that was stopped when its object was stored, even by a sibling's
-      // attach(NULL_KEY) during the detach, came back reset. One started there came back as it was.
+      // Scripts stopped at detach (even by a sibling's attach(NULL_KEY)) reset on wear; started ones resume intact.
       if (script.clockView.inInventory) script.resetIntoInventory()
       // Viewer recovery may already have queued this inventory rez.
       if (fromInventory && !script.rezQueued) script.queueRez()
@@ -586,31 +526,22 @@ export class Linkset {
     if (!this.attachment) return
     retainRlvAttachment(this)
     for (const avatar of this.world?.avatars ?? []) avatar.viewer.session.detached(this)
-    // In-world: a detach put the camera back on the avatar, though the script had reset since it locked it.
+    // Detaching resets camera control even if the locking script already reset.
     for (const prim of this.prims) prim.scriptedCameras.clear()
     this.deleteAfterDetach = this.attachment.temporary
     this.attachment = null
-    for (const item of this.prims.flatMap((prim) => prim.inventory)) rememberNotecardAsset(this.peers, item)
-    const index = this.peers.indexOf(this)
-    if (index >= 0) this.peers.splice(index, 1)
-    // A detached object leaves region queries and recurring timers. The final
-    // attach event still runs from the shared clock's explicit event queue.
+    this.leavePeers()
+    // A detached object leaves region queries and recurring timers; attach runs from the shared queue.
     for (const script of this.allScripts()) {
       script.clockView.pauseForInventory()
       script.detached()
       pauseSensors(script)
       pauseTargets(script)
-      // In-world: a chat line waiting for a handler that was asleep, or busy in a loop, at the
-      // detach ran when the object was worn again, after on_rez and before the two attach events.
+      // Chat waiting on an interrupted handler replays on re-wear; asleep scripts drop waiting game_control.
       if (script.handling) script.detachedInHandler = true
       else if (script.wakeAt === undefined) this.clock.purgeTarget(script)
-      // In-world: a game_control waiting for a script asleep at the detach never ran.
       if (script.wakeAt !== undefined) this.clock.purgeWhere((e) => e.target === script && e.event === 'game_control')
-    }
-    // In-world: a click held across a detach and a wear kept raising touch, reading face -1. A
-    // click still held at the detach stayed stuck: its release raised no touch_end, and another
-    // avatar's first click on the worn object raised touch_start (LSL and SLua 2 runs of 2 each).
-    for (const script of this.allScripts()) {
+      // Held clicks stay stuck across detach/wear (reading face -1 and raising no touch_end on release).
       for (const click of script.heldClicks.values()) {
         click.detected = touchThroughInventory(click.detected)
         click.released = true
@@ -638,7 +569,7 @@ export class Linkset {
    * object that is sat on stands its sitter up first, as taking it or a copy of it does.
    */
   copy(opts: LinksetOptions = {}, from?: Linkset): Linkset {
-    // In-world: taking an object, or a copy of it, stood up the avatar sitting on it.
+    // Taking an object (or a copy into inventory) stands seated avatars first.
     const sitters = opts.world ? [] : this.world?.avatars.filter(avatar => avatar.sittingOn?.linkset === this) ?? []
     // Taken before the stand: the copy's scripts get the stand's event from `unseated`.
     const waiting = this.clock.pendingEvents()
@@ -674,15 +605,13 @@ export class Linkset {
     const region = this.region
     const copy = new Linkset({ owner: this.owner, animesh: this.animesh, ...(this.world ? { world: this.world } : {}),
       ...(region === undefined ? {} : { region }) }, this.world ? undefined : this)
-    // In-world: the copy of a stopped script was stopped too. Started, it ran state_entry.
+    // Stopped scripts duplicate as stopped (running state_entry once started).
     this.fill(copy, (script, prim) => Object.assign(script.copyTo(prim, { fresh: true }), { running: script.runsWhenDuplicated }))
-    // In-world: the copy of a box hanging at its move target fell to the platform at once, and
-    // the copy of a box turning to its look target stopped turning.
+    // Duplicated copies clear active move and look targets (falling/stopping immediately).
     copy.prims[0]!.targetMotion = { move: null, look: null }
     const root = copy.prims[0]!.params
     root.position = { x: root.position.x + offset.x, y: root.position.y + offset.y, z: root.position.z + offset.z }
-    // In-world: a copy of a box whose one script was counted read 0.5, and a copy of a box whose
-    // two scripts were both counted read 0.75: the region leaves out the copy's last script.
+    // Region script accounting excludes the duplicated copy's last script (e.g. 1 script -> 0 counted, 2 -> 1).
     copy.countedScripts = Math.max(0, copy.allScripts().length - 1)
     for (const script of copy.allScripts()) {
       if (startScripts) script.queueStart()
@@ -702,7 +631,7 @@ export class Linkset {
   dropFromAvatar(position?: Vector): void {
     const attached = this.attachment
     if (!attached || attached.temporary || this.dead) return
-    const wearer = this.world?.avatars.find(avatar => avatar.key.toLowerCase() === attached.avatar.toLowerCase())
+    const wearer = this.wearer
     if (wearer) {
       this.rezRegion = wearer.region
       wearer.viewer.inventory.forgetAttachment(this)
@@ -710,8 +639,7 @@ export class Linkset {
     const at = position ?? wearer?.position
     if (at) this.prims[0]!.params.position = { ...at }
     this.attachment = null
-    // In-world: the dropped box's script already read llGetPermissions without
-    // PERMISSION_TAKE_CONTROLS and PERMISSION_CONTROL_CAMERA in attach(NULL_KEY).
+    // Dropped scripts already reflect cleared controls and camera permissions inside attach(NULL_KEY).
     for (const script of this.allScripts()) script.droppedFromAvatar()
     this.recountScripts()
     this.broadcastAttach(NULL_KEY)
@@ -727,7 +655,7 @@ export class Linkset {
       }
       // A prim keeps its maker when another avatar gets the copy; an object in a prim's contents has no owner yet.
       if (this.owner !== NULL_KEY && copy.owner !== this.owner) prim.madeBy ??= source.creator
-      // In-world: scripted derez retains motion; copy only its data, never live callbacks.
+      // Copy KFM state only (never live clock subscriptions), retaining frames for scripted derez.
       prim.keyframedMotion = source.keyframedMotion?.copyTo(prim, copy.clock) ?? null
       for (const item of source.inventory) {
         if (item.script) {
@@ -751,10 +679,14 @@ export class Linkset {
       script.markDead()
       this.clock.purgeTarget(script)
     }
+    this.leavePeers()
+    this.world?.sensorProperties.delete(this)
+  }
+
+  private leavePeers(): void {
     for (const item of this.prims.flatMap((prim) => prim.inventory)) rememberNotecardAsset(this.peers, item)
     const index = this.peers.indexOf(this)
     if (index >= 0) this.peers.splice(index, 1)
-    this.world?.sensorProperties.delete(this)
   }
 
   /** Temporary status belongs to the whole object; repeated TRUE keeps its deadline. */
@@ -801,10 +733,9 @@ export class Linkset {
    */
   absorb(other: Linkset): void {
     if (other !== this) {
-      // In-world: linking a mover as a child stops it but retains frames for play after unlink.
+      // Linking a moving child stops KFM while keeping frames for playback after unlink.
       other.prims[0]?.keyframedMotion?.command(KFM_CMD_STOP)
-      // In-world: a box linked as a child into an object playing keyframed motion got
-      // moving_start at the link, ahead of changed, and moving_end with the object.
+      // Linking a child into a playing KFM root queues moving_start ahead of CHANGED_LINK.
       if (this.prims[0]?.keyframedMotion?.playing) {
         for (const script of other.allScripts()) queueMoving(this.clock, script, 'moving_start', this.clock.now)
       }
@@ -856,8 +787,7 @@ export class Linkset {
 
   /** Unlinking a prim stands everyone seated on the object. */
   private standSitters(caller?: Script): void {
-    // In-world, the stand's changed(32) came with the link change, a frame late, in LSL and, after
-    // a sleep and with a sitter wearing few attached prims, in SLua.
+    // Stand's changed(CHANGED_LINK) arrives one frame late in LSL and after a frame-spanning handler in SLua.
     const late = caller && (caller.language !== 'slua' || caller.handlerWentOn)
     for (const avatar of this.sitters()) {
       if (late) this.world!.unsitFrom(avatar)
@@ -867,14 +797,13 @@ export class Linkset {
 
   /** Move `prims` into a new linkset in this one's world and region, with no linkset data. */
   private splitOff(prims: Prim[]): void {
-    const opts: { -readonly [K in keyof LinksetOptions]: LinksetOptions[K] } = {
+    new Linkset({
       owner: this.owner,
       startParameter: this.startParameter,
       startString: this.startString,
-    }
-    if (this.world) opts.world = this.world
-    if (this.region !== undefined) opts.region = this.region
-    new Linkset(opts, this).place(prims)
+      ...(this.world && { world: this.world }),
+      ...(this.region !== undefined && { region: this.region }),
+    }, this).place(prims)
   }
 
   /**
@@ -883,11 +812,9 @@ export class Linkset {
    */
   private place(prims: Prim[]): void {
     const first = prims[0]!
-    // In-world: a prim unlinked from an object keeps its physics and phantom
-    // status, and its other STATUS_* flags go back to a new object's.
+    // A newly split root preserves physics/phantom and resets other status flags; it also keeps volumeDetect.
     const status = first.linkset?.prims[0] === first ? undefined
       : first.statusFlags & (STATUS_PHYSICS | STATUS_PHANTOM) | STATUS_ROTATE_X | STATUS_ROTATE_Y | STATUS_ROTATE_Z
-    // In-world, a prim unlinked from an object that detects volume still does.
     const volumeDetect = first.volumeDetect
     const placed = prims.map((p) => ({ p, pos: p.framePosition(), rot: p.frameRotation() }))
     // A sitter stays where it is in the region when its object gets another root.
@@ -898,21 +825,15 @@ export class Linkset {
     this.prims.splice(0, this.prims.length, ...prims)
     const root = placed[0]!
     const inverse = conjugate(root.rot)
+    const toLocal = (pos: Vector, rot: Rotation) => ({
+      position: rotateVector({ x: pos.x - root.pos.x, y: pos.y - root.pos.y, z: pos.z - root.pos.z }, inverse),
+      rotation: mulRotation(rot, inverse),
+    })
     for (const { p, pos, rot } of placed) {
       p.linkset = this
-      if (p === root.p) {
-        p.params.position = pos
-        p.params.rotation = rot
-      } else {
-        const offset = { x: pos.x - root.pos.x, y: pos.y - root.pos.y, z: pos.z - root.pos.z }
-        p.params.position = rotateVector(offset, inverse)
-        p.params.rotation = mulRotation(rot, inverse)
-      }
+      Object.assign(p.params, p === root.p ? { position: pos, rotation: rot } : toLocal(pos, rot))
     }
-    for (const { a, pos, rot } of seated) {
-      const offset = { x: pos.x - root.pos.x, y: pos.y - root.pos.y, z: pos.z - root.pos.z }
-      a.sitPlacement = { position: rotateVector(offset, inverse), rotation: mulRotation(rot, inverse) }
-    }
+    for (const { a, pos, rot } of seated) a.sitPlacement = toLocal(pos, rot)
     if (status !== undefined) {
       first.statusFlags = status
       first.volumeDetect = volumeDetect
@@ -921,13 +842,7 @@ export class Linkset {
     this.recountScripts()
   }
 
-  /**
-   * Queue changed(CHANGED_LINK) on every script in `prims`. As in Second
-   * Life, a stopped script never gets it, and a script skips it while one
-   * queued since it last started or woke is still waiting, or while two are. In-world it came
-   * a simulator frame after llBreakLink or llBreakAllLinks, behind a link message sent straight
-   * after it.
-   */
+  /** Queue changed(CHANGED_LINK) on every running script in `prims` a frame later (coalescing past two). */
   private raiseLinkChanged(prims: ReadonlyArray<Prim>): void {
     const pending = this.clock
       .pendingEvents()
@@ -944,11 +859,7 @@ export class Linkset {
 
   /** Flat list of every script in every prim, in prim/inventory order. */
   allScripts(): Script[] {
-    const out: Script[] = []
-    for (const p of this.prims) {
-      for (const s of p.scripts) out.push(s)
-    }
-    return out
+    return this.prims.flatMap((p) => p.scripts)
   }
 
   /** Locate the prim containing `script`, or undefined. */
@@ -1020,8 +931,8 @@ export class Linkset {
   }
 
   /**
-   * The prims and seated avatars a link call reaches. In-world, the three group
-   * flags take every sitter as well, and a link number naming an avatar takes that avatar.
+   * Prims and seated avatars a link call reaches (group flags LINK_SET, LINK_ALL_OTHERS,
+   * and LINK_ALL_CHILDREN include every sitter; avatar link numbers select that sitter).
    */
   linksWithSitters(from: Prim, link: number) {
     const { prims, sitter } = this.linksFrom(from, link)
@@ -1108,12 +1019,7 @@ export class Linkset {
 
   /** Queue a say by `avatar` on the listens of every prim within 20 m of it and of what it wears. */
   routeAvatarSay(avatar: WorldAvatar, channel: number, message: string): void {
-    const corner = this.world!.corner(avatar.region)
-    const origin = { x: corner.x + avatar.position.x, y: corner.y + avatar.position.y, z: avatar.position.z }
-    const range = CHAT_RANGE.say!
-    this.broadcast((linkset, p) => linkset.attachment?.avatar.toLowerCase() === avatar.key.toLowerCase() ||
-      distanceSquared(origin, linkset.globalPosition(p)) <= range * range,
-      { channel, name: avatar.name, key: avatar.key, message })
+    this.routeViewerReply(avatar, channel, message, 'say')
   }
 
   /**
@@ -1243,45 +1149,24 @@ export class Linkset {
     const clicks = new Map<Script, HeldTouch>()
     const firstAt = this.clock.now + firstTouchMs
     for (const s of receivers.filter(live)) {
-      // In-world: a script still holding this avatar's earlier click raised no touch_start. Nor
-      // did an LSL script for an avatar's first click while another avatar's click was held,
-      // whether its handlers were idle (6 runs of 6) or its touch, touch_start, timer or listen
-      // handler slept or spun; SLua raised it. A click pressed while the LSL touch_end handler
-      // slept raised it (4 runs of 4, each the avatar's second click in the hold; a first click
-      // there needs a third avatar). The avatar's later clicks in that hold raised it, idle
-      // (2 runs of 2) or in a listen that slept or spun (8 runs of 8), and its first click in
-      // the other avatar's next hold did not (2 runs of 2). An avatar already holding when the
-      // other pressed counted as having clicked: its next click raised it (2 runs of 2).
+      // LSL suppresses a first click while another avatar holds one (except inside touch_end sleep); SLua still fires it.
       const held = [...s.heldClicks].some(([k, c]) => k !== by && !c.released && !c.cut)
       const seen = held ? overlapping.get(s) : undefined
-      // In-world: i doll's click in a listen's spin, and a second click in the sleep pressed while
-      // fivebot held one, joined fivebot's touch_start in SLua, 2 runs of 2, and raised none in
-      // LSL, 3 runs of 3.
       const started = s.handlerStartedAt
-      const inSpin = (k: string) => pressedInSpin(s, k)
-      // In-world: when i doll and then fivebot clicked in the spin and fivebot pressed again in
-      // the sleep, i doll's press while fivebot held on joined fivebot's touch_start in SLua,
-      // 2 runs of 2, and raised none in LSL, 2 runs of 2.
-      const others = [...s.heldClicks.keys()].filter((k) => k !== by && inSpin(k))
-      const joinsSpin = s.language === 'slua' && !s.busy && inSpin(by) && others.every((k) => s.heldClicks.get(k)!.pressedBusy === undefined && pressedAgain(s, k) && pressedLater(s, k, by))
+      const others = [...s.heldClicks.keys()].filter((k) => k !== by && pressedInSpin(s, k))
+      const joinsSpin = s.language === 'slua' && !s.busy && pressedInSpin(s, by) && others.every((k) => s.heldClicks.get(k)!.pressedBusy === undefined && pressedAgain(s, k) && pressedLater(s, k, by))
       const first = held && !seen?.has(by) && !joinsSpin
       const crowded = s.language !== 'slua' && s.handlerEvent !== 'touch_end' && first
       if (seen) seen.add(by)
       else overlapping.set(s, new Set([by]))
-      // In-world: fivebot's click in a touch_start sleep, while i doll held a click or i doll's
-      // touch_end waited, raised its touch_start behind that touch_end, in LSL and SLua.
-      // In-world: in SLua, the touch_start of fivebot's first click while i doll held one, in the
-      // spin of a listen or a timer callback or the sleep after it, ran behind the touch_end their
-      // releases merged into (SLua 8 runs of 8). In a timer that only slept, after a spin in an
-      // earlier listen, it ran ahead of that touch_end (2 runs of 2).
+      // Route touch_start behind a waiting/merged touch_end when clicked during touch_start sleep or SLua spin.
       const late = s.handlerEvent === 'touch_start' && (held || waitingTouches(s, 'touch_end', by).other !== undefined) ||
         s.language === 'slua' && !s.heldClicks.size && carriedOnly(s) ||
         (s.language === 'slua' && first && started !== undefined && !s.handlerEvent?.startsWith('touch') && s.spunSince(started) ? 'merged' : false)
       if (!s.heldClicks.has(by) && !crowded) {
         scheduleTouch(s, 'touch_start', detected, late ? { late } : undefined)
       }
-      // In-world: fivebot's touches came on the frames of i doll's held click, merged with them,
-      // also when i doll's click was stuck from a detach (LSL 2 runs of 2, SLua 1 run).
+      // Align held-click repeat cadence with any existing live holder.
       const beat = [...s.heldClicks].find(([k, c]) => k !== by && c.repeating && !c.cut)?.[1].dueAt
       const dueAt = beat === undefined ? firstAt : beat > this.clock.now + 1e-6 ? beat : beat + repeatMs(s)
       const presses = s.busy ? busyPresses : idlePresses
@@ -1299,16 +1184,7 @@ export class Linkset {
   /** Release a pressed click and return the scripts it reached. */
   private releaseClick({ prim, by, detected, receivers, clicks, at }: PressedClick): Script[] {
     const held = this.clock.now > at
-    // In-world: the release went where a click would have gone at that moment, whatever the
-    // pass setting at the click, and its touch_end read the prim's link number then. A click passed to
-    // the root while the child's touch scripts had not started, or were stopped, ended in the
-    // child once one of them ran; the root got no touch_end and kept getting touch. A click
-    // taken by the child's only touch script, stopped or moved to a state with no touch
-    // handler before the release, raised touch_end in the root. A child that set PASS_NEVER
-    // during a passed click kept the release from the root. A script reached only by the
-    // release got touch_end alone, which also ended a click it was still holding.
-    // In-world: a map call in touch_end showed the map again after one in touch_start when the
-    // click was held, and not when it was a quick click.
+    // Releases follow the current pass routing and link number; newly reached scripts get only touch_end.
     const now = (d: ReadonlyArray<DetectedEntry>) =>
       held || d.some((e) => e.linkNumber !== prim.linkNumber) ? d.map((e) => ({ ...e, linkNumber: prim.linkNumber })) : d
     const released = touchRoute(prim)
@@ -1324,8 +1200,7 @@ export class Linkset {
         continue
       }
       if (s.heldClicks.get(by) === click) s.heldClicks.delete(by)
-      // In-world: every click, however short, raised one touch, unless touch_start changed state
-      // or the click came and went while the touch handler ran on.
+      // Every click emits at least one `touch` unless touch_start changed state or `touch` was already running.
       if (!click.touched && click.repeating && s.handlerEvent !== 'touch') scheduleTouch(s, 'touch', click.detected)
       scheduleTouch(s, 'touch_end', now(click.detected))
     }

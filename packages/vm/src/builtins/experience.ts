@@ -58,7 +58,6 @@ const MAX_KEYS_RESPONSE_BYTES = 4097
 
 const bytes = (s: string): number => Buffer.byteLength(s, 'utf8')
 
-/** llGetExperienceErrorMessage(integer error) — the text for an XP_ERROR_* code. */
 export const llGetExperienceErrorMessage: BuiltinImpl = (_ctx, args) =>
   experienceErrorMessage((args[0] as number | undefined) ?? 0)
 
@@ -78,7 +77,6 @@ export const llGetExperienceDetails: BuiltinImpl = (ctx, args) => {
   )
 }
 
-/** llAgentInExperience(key agent) — TRUE once the agent accepted the experience, where the land allows it. */
 export const llAgentInExperience: BuiltinImpl = (ctx, args) => {
   const xp = ctx.state.experience
   const agent = (args[0] as string | undefined) ?? NULL_KEY
@@ -163,7 +161,6 @@ function write(store: Map<string, string>, quota: number, k: string, v: string):
   return v
 }
 
-/** llCreateKeyValue(string k, string v) — adds a key that doesn't exist yet. */
 export const llCreateKeyValue: BuiltinImpl = (ctx, args) => {
   const k = (args[0] as string | undefined) ?? ''
   const v = (args[1] as string | undefined) ?? ''
@@ -174,7 +171,6 @@ export const llCreateKeyValue: BuiltinImpl = (ctx, args) => {
   })
 }
 
-/** llReadKeyValue(string k) — the stored value. */
 export const llReadKeyValue: BuiltinImpl = (ctx, args) => {
   const k = (args[0] as string | undefined) ?? ''
   return keyValueRequest(ctx, 'read_key_value', [k], (store) => {
@@ -183,11 +179,6 @@ export const llReadKeyValue: BuiltinImpl = (ctx, args) => {
   })
 }
 
-/**
- * llUpdateKeyValue(string k, string v, integer checked, string original_value)
- * — sets the key, creating it unless `checked`; a checked update needs the
- * key to hold `original_value`.
- */
 export const llUpdateKeyValue: BuiltinImpl = (ctx, args) => {
   const k = (args[0] as string | undefined) ?? ''
   const v = (args[1] as string | undefined) ?? ''
@@ -201,7 +192,6 @@ export const llUpdateKeyValue: BuiltinImpl = (ctx, args) => {
   })
 }
 
-/** llDeleteKeyValue(string k) — removes the key; answers "1,delete". */
 export const llDeleteKeyValue: BuiltinImpl = (ctx, args) => {
   const k = (args[0] as string | undefined) ?? ''
   return keyValueRequest(ctx, 'delete_key_value', [k], (store) => {
@@ -210,16 +200,10 @@ export const llDeleteKeyValue: BuiltinImpl = (ctx, args) => {
   })
 }
 
-/** llKeyCountKeyValue() — the number of keys in the store. */
 export const llKeyCountKeyValue: BuiltinImpl = (ctx) =>
   keyValueRequest(ctx, 'key_count_key_value', [], (store) => String(store.size))
 
-/**
- * llKeysKeyValue(integer first, integer count) — `count` keys from index
- * `first` in the order they were added, comma-separated; a count of 0
- * lists every key from `first`. The listing stops before the first key that
- * would take the answer past 4097 UTF-8 bytes.
- */
+/** Comma-separated slice of up to `count` keys (0 = all) starting at `first`, capped at 4097 bytes. */
 export const llKeysKeyValue: BuiltinImpl = (ctx, args) => {
   const first = (args[0] as number | undefined) ?? 0
   const count = (args[1] as number | undefined) ?? 0
@@ -239,6 +223,5 @@ export const llKeysKeyValue: BuiltinImpl = (ctx, args) => {
   })
 }
 
-/** llDataSizeKeyValue() — "used,quota" in bytes. */
 export const llDataSizeKeyValue: BuiltinImpl = (ctx) =>
   keyValueRequest(ctx, 'data_size_key_value', [], (store, quota) => `${used(store)},${quota}`)

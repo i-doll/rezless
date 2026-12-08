@@ -1,23 +1,62 @@
-import { avatarPayLog, avatarBuyLog, type AvatarPayAction, type AvatarPayOptions, type AvatarBuyAction } from '@rezless/vm'
-import { avatarMovementLog, type AvatarMovement, type AvatarMovementAction } from '@rezless/vm'
-import { avatarDropLog, avatarDuplicateLog, avatarEditLog, avatarRezLog, avatarTakeLog, type AvatarDropAction, type AvatarDuplicateAction, type AvatarEditAction, type AvatarRezAction, type AvatarTakeAction, type AvatarTakeOptions } from '@rezless/vm'
-import { teleportRequestLog, type AvatarTeleportRequest, teleportOfferLog, type TeleportOffer, type TeleportOfferDecision } from '@rezless/vm'
-import { userTeleportLog, type UserTeleportAction } from '@rezless/vm'
-import { avatarTouchLog, type AvatarTouchAction, type AvatarTouchOptions } from '@rezless/vm'
-import { avatarGestureLog, type AvatarGesture, type AvatarGestureAction } from '@rezless/vm'
-import { avatarIMLog, type AvatarIMAction } from '@rezless/vm'
-import { receivedChatLog, receivedIMLog, type ReceivedChat, type ReceivedIM } from '@rezless/vm'
-import { attemptRlvWearable, attemptViewerDetach, type Linkset, type RlvDetachOutcome, type RlvCommandRecord, type RlvTeleportAction, World, avatarChatLog, type AvatarChatAction, type AvatarChatVolume, type RlvInventoryConfig, type RlvProfile, type Script, type Prim, type Vector, type WorldAvatar, type ViewerConfig } from '@rezless/vm'
+import {
+  attemptRlvWearable,
+  attemptViewerDetach,
+  avatarBuyLog,
+  avatarChatLog,
+  avatarDropLog,
+  avatarDuplicateLog,
+  avatarEditLog,
+  avatarGestureLog,
+  avatarIMLog,
+  avatarMovementLog,
+  avatarPayLog,
+  avatarRezLog,
+  avatarTakeLog,
+  avatarTouchLog,
+  receivedChatLog,
+  receivedIMLog,
+  teleportOfferLog,
+  teleportRequestLog,
+  userTeleportLog,
+  World,
+  type AvatarBuyAction,
+  type AvatarChatAction,
+  type AvatarChatVolume,
+  type AvatarDropAction,
+  type AvatarDuplicateAction,
+  type AvatarEditAction,
+  type AvatarGesture,
+  type AvatarGestureAction,
+  type AvatarIMAction,
+  type AvatarMovement,
+  type AvatarMovementAction,
+  type AvatarPayAction,
+  type AvatarPayOptions,
+  type AvatarRezAction,
+  type AvatarTakeAction,
+  type AvatarTakeOptions,
+  type AvatarTeleportRequest,
+  type AvatarTouchAction,
+  type AvatarTouchOptions,
+  type Linkset,
+  type Prim,
+  type ReceivedChat,
+  type ReceivedIM,
+  type RlvCommandRecord,
+  type RlvDetachOutcome,
+  type RlvInventoryConfig,
+  type RlvProfile,
+  type RlvTeleportAction,
+  type RlvWearableActionOutcome,
+  type Script,
+  type TeleportOffer,
+  type TeleportOfferDecision,
+  type UserTeleportAction,
+  type Vector,
+  type ViewerConfig,
+  type WorldAvatar,
+} from '@rezless/vm'
 import { loadLinkset } from './loadLinkset.js'
-
-export { attemptViewerAttach } from '@rezless/vm'
-
-/** Attempt a user lens change in radians, returning the enforced FOV. */
-export { changeRlvFov } from '@rezless/vm'
-
-/** Accept or decline a captured folder offer for its original recipient. */
-export { respondRlvInventoryOffer } from '@rezless/vm'
-export type { RlvInventoryOfferDecision, RlvInventoryOfferResult } from '@rezless/vm'
 
 export interface RlvFixture {
   readonly payActions: readonly AvatarPayAction[]
@@ -60,7 +99,7 @@ export interface RlvFixture {
   playGesture(gesture: AvatarGesture): AvatarGestureAction
   readonly chatActions: readonly AvatarChatAction[]
   readonly teleportActions: readonly (RlvTeleportAction & RlvCommandRecord)[]
-  attemptWearable(itemId: string, wear: boolean): import('@rezless/vm').RlvWearableActionOutcome
+  attemptWearable(itemId: string, wear: boolean): RlvWearableActionOutcome
   userSit(prim: Prim, offset?: Vector): boolean
   userStand(): boolean
   userChangeGroup(key: string): boolean
@@ -164,8 +203,3 @@ export function resetRlvViewerSession(avatar: WorldAvatar): void {
 export function setRlvObjectAvailable(avatar: WorldAvatar, sourcePrim: string, available: boolean): void {
   avatar.viewer.session.setObjectAvailable(sourcePrim, available)
 }
-
-export { getRlvCameraPosition, getRlvCameraLimits, setRlvCameraOrigins } from '@rezless/vm'
-export type { RlvCameraLimits } from '@rezless/vm'
-
-export type { RlvEnvironmentConfig, RlvEnvironmentSky, RlvEnvironmentPreset } from '@rezless/vm'

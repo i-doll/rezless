@@ -1,18 +1,16 @@
 import type { WorldAvatar } from '../world.js'
 import type { Prim } from '../prim.js'
-import { rlvIntegerPrefix, type RlvParsedCommand } from './classifier.js'
-import { dispatchRestrictionCommand } from './restrictions.js'
-import type { ViewerState } from './profiles.js'
-import type { ViewerProfile } from './profiles.js'
-import type { RlvRestriction } from './restrictions.js'
-import { cameraAngle } from './camera.js'
+import { rlvIntegerPrefix, type RlvParsedCommand } from './parser.js'
+import { dispatchRestrictionCommand, type RlvRestriction } from './restrictions.js'
+import type { ViewerProfile, ViewerState } from './profiles.js'
+import { rlvFloat } from './numbers.js'
+import { isRlvUuid } from './common.js'
 
 const simple = ['showinv', 'showloc', 'showminimap', 'showworldmap', 'shownearby',
   'showhovertextall', 'showhovertexthud', 'showhovertextworld', 'viewnote', 'viewscript', 'viewtexture']
 const rlvaOnly = ['showself', 'showselfhead', 'viewtransparent', 'viewwireframe']
 const names = ['shownames', 'shownames_sec', 'shownametags', 'shownametags_sec']
 const behaviours = [...simple, 'shownames', 'shownametags', 'showhovertext', ...rlvaOnly]
-const uuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 
 export interface RlvViewerContext {
   /** Avatar or exact hover-text prim UUID. Omit to query policy without a target exception. */
@@ -39,9 +37,9 @@ export function viewStateSupport(profile: ViewerProfile, behaviour: string, opti
   if (![...simple, ...rlvaOnly, ...names, 'showhovertext'].includes(behaviour)) return undefined
   if (profile === 'disabled' || profile === 'rlv' && (rlvaOnly.includes(behaviour) || behaviour === 'shownametags_sec')) return 'unsupported'
   if (simple.includes(behaviour) || rlvaOnly.includes(behaviour)) return option ? 'unsupported' : 'enforced'
-  if (behaviour === 'showhovertext') return uuid(option) ? 'enforced' : 'unsupported'
-  if (!option || uuid(option)) return 'enforced'
-  return profile === 'rlva' && behaviour.startsWith('shownametags') && cameraAngle(profile, option) !== undefined
+  if (behaviour === 'showhovertext') return isRlvUuid(option) ? 'enforced' : 'unsupported'
+  if (!option || isRlvUuid(option)) return 'enforced'
+  return profile === 'rlva' && behaviour.startsWith('shownametags') && rlvFloat(profile, option) !== undefined
     ? 'enforced' : 'unsupported'
 }
 
@@ -72,8 +70,8 @@ export function getRlvViewerState(avatar: WorldAvatar, context: RlvViewerContext
           restricted = family.length > 0 && !rules.some(matching)
         }
       } else {
-        const blocks = family.filter(rule => !rule.option || !uuid(rule.option))
-        const exceptions = family.filter(rule => uuid(rule.option) && matching(rule))
+        const blocks = family.filter(rule => !rule.option || !isRlvUuid(rule.option))
+        const exceptions = family.filter(rule => isRlvUuid(rule.option) && matching(rule))
         const strict = has('permissive')
         const strictBlocks = blocks.filter(rule => strict || rule.behaviour.endsWith('_sec'))
         const exempt = self || (exceptions.length > 0 && strictBlocks.every(rule =>
@@ -81,7 +79,7 @@ export function getRlvViewerState(avatar: WorldAvatar, context: RlvViewerContext
         restricted = blocks.length > 0 && !exempt
         if (restricted && behaviour === 'shownametags') {
           // An unoptioned restriction contributes the default distance zero.
-          const distances = blocks.map(rule => rule.option ? cameraAngle(profile, rule.option)! : 0)
+          const distances = blocks.map(rule => rule.option ? rlvFloat(profile, rule.option)! : 0)
           const distance = Math.min(...distances)
           if (context.distance !== undefined && distance !== 0 && context.distance ** 2 < distance ** 2) restricted = false
         }
@@ -118,7 +116,7 @@ const overlayDefaults = (): Parameters => ({ alpha: 1, texture: null, tint: [1, 
 const fieldOf = (name: string) => name.slice(name.indexOf('_') + 1)
 
 export function renderSupport(profile: ViewerProfile, behaviour: string, option: string): RlvRestriction['support'] | undefined {
-  if (textureNames.includes(behaviour)) return profile === 'disabled' || profile === 'rlva' && !!option && !uuid(option) ? 'unsupported' : 'enforced'
+  if (textureNames.includes(behaviour)) return profile === 'disabled' || profile === 'rlva' && !!option && !isRlvUuid(option) ? 'unsupported' : 'enforced'
   if (behaviour === 'setsphere') return profile === 'rlv' || profile === 'rlva' && !option ? 'enforced' : 'unsupported'
   if (behaviour === 'setoverlay' || behaviour === 'setoverlay_touch') return profile === 'rlva' && !option ? 'enforced' : 'unsupported'
   if (behaviour.startsWith('setsphere_') && sphereFields.includes(fieldOf(behaviour)) && fieldOf(behaviour) !== 'color')
@@ -126,22 +124,17 @@ export function renderSupport(profile: ViewerProfile, behaviour: string, option:
   return undefined
 }
 
-function renderFloat(profile: ViewerProfile, option: string): number | undefined {
-  // Floating modifiers accept explicit non-finite values.
-  return cameraAngle(profile === 'rlva' && /^[\t\n\v\f\r ]*[+-]?(?:inf|nan)/i.test(option) ? 'rlv' : profile, option)
-}
-
 function modifierValue(profile: ViewerProfile, field: string, option: string): Value | undefined {
-  if (field === 'texture') return uuid(option) ? option : undefined
+  if (field === 'texture') return isRlvUuid(option) ? option : undefined
   const count = field === 'param' ? 4 : field === 'color' || field === 'tint' ? 3 : 0
   if (count) {
     const parts = option.split(profile === 'rlv' ? /[;/]/ : '/')
     if (profile === 'rlva' && parts.length < count) return undefined
-    const values = Array.from({ length: count }, (_, i) => renderFloat(profile, parts[i] ?? ''))
+    const values = Array.from({ length: count }, (_, i) => rlvFloat(profile, parts[i] ?? ''))
     return values.every(v => v !== undefined) ? values as number[] : undefined
   }
   const value = ['mode', 'origin', 'distextend'].includes(field)
-    ? rlvIntegerPrefix(option) ?? (profile === 'rlv' ? 0 : undefined) : renderFloat(profile, option)
+    ? rlvIntegerPrefix(option) ?? (profile === 'rlv' ? 0 : undefined) : rlvFloat(profile, option)
   return profile === 'rlv' && value !== undefined ? Math.max(0, value) : value
 }
 
@@ -169,7 +162,7 @@ class RenderState {
     if (this.viewer.profile === 'rlv') for (const rule of [...removed, ...added]) {
       if (textureNames.includes(rule.behaviour)) {
         if (!rule.option) this.texture = DEFAULT_TEXTURE
-        else if (uuid(rule.option)) this.texture = rule.option
+        else if (isRlvUuid(rule.option)) this.texture = rule.option
       }
     }
     const overlays = [...this.local.keys()].filter(r => r.behaviour === 'setoverlay')

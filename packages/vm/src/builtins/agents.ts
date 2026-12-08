@@ -5,9 +5,9 @@ import { ruleElementType, typedList, uniformList } from '../values/list-types.js
 import { nextDataserverKey } from './dataserver.js'
 import { findObjectPrim, lingeringAvatar } from './object-reads.js'
 import { sayError } from './debug.js'
+import { getOrInit, sameKey } from './helpers.js'
 import { WindowThrottle } from '../throttle.js'
 
-const sameKey = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const localAvatars = (ctx: CallContext): WorldAvatar[] =>
   (ctx.linkset.world?.avatars ?? []).filter(a => ctx.linkset.world!.avatarInRegion(a, ctx.linkset.region))
 const avatar = (ctx: CallContext, key: string): WorldAvatar | undefined =>
@@ -68,15 +68,11 @@ export const llName2Key: BuiltinImpl = (ctx, args) => {
 
 const userKeyThrottles = new WeakMap<object, Map<string, WindowThrottle>>()
 
-// In-world the limit is 20 lookups per owner and region, counted over 10 s periods
-// by a sliding window, and a lookup past it shuts lookups until the end of the next
-// period. Refused lookups count too.
+// Limit: 20 lookups per owner and region over 10 s sliding periods; overflowing shuts lookups until the next period ends (refused lookups count too).
 function userKeyThrottled(ctx: CallContext): boolean {
-  let byOwner = userKeyThrottles.get(ctx.linkset.clock)
-  if (!byOwner) userKeyThrottles.set(ctx.linkset.clock, byOwner = new Map())
+  const byOwner = getOrInit(userKeyThrottles, ctx.linkset.clock, () => new Map())
   const id = `${ctx.linkset.region ?? ''}\n${ctx.linkset.owner.toLowerCase()}`
-  let throttle = byOwner.get(id)
-  if (!throttle) byOwner.set(id, throttle = new WindowThrottle(10_000, 20))
+  const throttle = getOrInit(byOwner, id, () => new WindowThrottle(10_000, 20))
   return throttle.take(ctx.state.clock.now) !== 'open'
 }
 

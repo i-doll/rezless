@@ -82,9 +82,9 @@ export class Env {
 
   /** Get a variable's current value. Walks up the parent chain. */
   get(name: string): EvalResult {
-    const slot = this.findSlot(name)
-    if (!slot) throw new Error(`undefined variable '${name}'`)
-    return slot.value
+    const found = this.find(name)
+    if (!found) throw new Error(`undefined variable '${name}'`)
+    return found[1].value
   }
 
   /**
@@ -94,23 +94,20 @@ export class Env {
    * the stored value.
    */
   set(name: string, value: EvalResult): EvalResult {
-    const slot = this.slots.get(name)
-    if (!slot) {
-      if (!this.parent) throw new Error(`undefined variable '${name}'`)
-      return this.parent.set(name, value)
-    }
+    const found = this.find(name)
+    if (!found) throw new Error(`undefined variable '${name}'`)
+    const [env, slot] = found
     const coerced = coerce(value, slot.type)
-    this.store(slot, stored(coerced))
-    return this.global ? slot.value : coerced
+    env.store(slot, stored(coerced))
+    return env.global ? slot.value : coerced
   }
 
   /** Whether `name` is a global, a parameter or a local, or undefined if it isn't declared. */
   scopeOf(name: string): 'global' | 'param' | 'local' | undefined {
-    for (let env: Env | null = this; env; env = env.parent) {
-      const slot = env.slots.get(name)
-      if (slot) return env.global ? 'global' : slot.param ? 'param' : 'local'
-    }
-    return undefined
+    const found = this.find(name)
+    if (!found) return undefined
+    const [env, slot] = found
+    return env.global ? 'global' : slot.param ? 'param' : 'local'
   }
 
   hasOwn(name: string): boolean {
@@ -149,12 +146,10 @@ export class Env {
     return value.type === 'list' ? listBytes(value.value as ReadonlyArray<LslValue>) : 0
   }
 
-  private findSlot(name: string): Slot | null {
-    let env: Env | null = this
-    while (env) {
-      const s = env.slots.get(name)
-      if (s) return s
-      env = env.parent
+  private find(name: string): [Env, Slot] | null {
+    for (let env: Env | null = this; env; env = env.parent) {
+      const slot = env.slots.get(name)
+      if (slot) return [env, slot]
     }
     return null
   }

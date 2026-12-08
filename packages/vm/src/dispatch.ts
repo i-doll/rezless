@@ -76,7 +76,7 @@ export function invokeBuiltin(
   args: ReadonlyArray<LslValue>,
 ): { result: LslValue | undefined; delayMs: number | null; busyMs: number | null } {
   const spec = specFor(name)
-  const impl = dctx.mocks[name] ?? own(REAL_BUILTINS, name) ?? makeStub(dctx.script, name)
+  const impl = dctx.mocks[name] ?? own(REAL_BUILTINS, name) ?? makeStub(dctx.script, name, spec)
   let sleptMs: number | null = null
   let busyMs: number | null = null
   const ctx: CallContext = {
@@ -104,8 +104,7 @@ export function invokeBuiltin(
   return { result, delayMs: sleptMs === null && delayMs === 0 ? null : waitFrames(dctx.state.clock.now + (busyMs ?? 0), dctx.script.runningSince ?? dctx.state.clock.now, (sleptMs ?? 0) + delayMs), busyMs }
 }
 
-function makeStub(script: Script, name: string): BuiltinImpl {
-  const spec = specFor(name)
+function makeStub(script: Script, name: string, spec: BuiltinSpec | undefined): BuiltinImpl {
   if (!spec) {
     return () => {
       throw new Error(`LSL function '${name}' has no implementation (not in the LSL definitions; use script.mock to provide it)`)

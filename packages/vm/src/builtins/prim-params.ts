@@ -158,41 +158,27 @@ function walkGet(ctx: CallContext, start: Link | undefined, rules: ReadonlyArray
   return markLuaResult(typedList(out, types), kinds)
 }
 
-/** llSetPrimitiveParams(list rules) — caller's prim only (until PRIM_LINK_TARGET redirects). */
+function setLinkParams(ctx: CallContext, args: ReadonlyArray<LslValue>): undefined {
+  const link = ((args[0] as number | undefined) ?? 0) | 0
+  const rules = (args[1] as ReadonlyArray<LslValue> | undefined) ?? []
+  const { prims, sitter } = ctx.linkset.linksFrom(ctx.prim, link)
+  walkSet(ctx, prims, rules, sitter)
+  return undefined
+}
+
 export const llSetPrimitiveParams: BuiltinImpl = (ctx, args) => {
-  const rules = (args[0] as ReadonlyArray<LslValue> | undefined) ?? []
-  walkSet(ctx, [ctx.prim], rules)
+  walkSet(ctx, [ctx.prim], (args[0] as ReadonlyArray<LslValue> | undefined) ?? [])
   return undefined
 }
 
-/** llSetLinkPrimitiveParams(integer link, list rules) — spec delay applied by dispatcher. */
-export const llSetLinkPrimitiveParams: BuiltinImpl = (ctx, args) => {
-  const link = ((args[0] as number | undefined) ?? 0) | 0
-  const rules = (args[1] as ReadonlyArray<LslValue> | undefined) ?? []
-  const { prims, sitter } = ctx.linkset.linksFrom(ctx.prim, link)
-  walkSet(ctx, prims, rules, sitter)
-  return undefined
-}
+export const llSetLinkPrimitiveParams: BuiltinImpl = (ctx, args) => setLinkParams(ctx, args)
+export const llSetLinkPrimitiveParamsFast: BuiltinImpl = (ctx, args) => setLinkParams(ctx, args)
 
-/** llSetLinkPrimitiveParamsFast — same as the slow variant minus the delay. */
-export const llSetLinkPrimitiveParamsFast: BuiltinImpl = (ctx, args) => {
-  const link = ((args[0] as number | undefined) ?? 0) | 0
-  const rules = (args[1] as ReadonlyArray<LslValue> | undefined) ?? []
-  const { prims, sitter } = ctx.linkset.linksFrom(ctx.prim, link)
-  walkSet(ctx, prims, rules, sitter)
-  return undefined
-}
+export const llGetPrimitiveParams: BuiltinImpl = (ctx, args) =>
+  walkGet(ctx, ctx.prim, (args[0] as ReadonlyArray<LslValue> | undefined) ?? [])
 
-/** llGetPrimitiveParams(list params) — caller's prim. */
-export const llGetPrimitiveParams: BuiltinImpl = (ctx, args) => {
-  const rules = (args[0] as ReadonlyArray<LslValue> | undefined) ?? []
-  return walkGet(ctx, ctx.prim, rules)
-}
-
-/** llGetLinkPrimitiveParams(integer link, list params). The group flags return []. */
 export const llGetLinkPrimitiveParams: BuiltinImpl = (ctx, args) => {
   const link = ((args[0] as number | undefined) ?? 0) | 0
   if (link === LINK_SET || link === LINK_ALL_OTHERS || link === LINK_ALL_CHILDREN) return []
-  const rules = (args[1] as ReadonlyArray<LslValue> | undefined) ?? []
-  return walkGet(ctx, ctx.linkset.oneLink(ctx.prim, link), rules)
+  return walkGet(ctx, ctx.linkset.oneLink(ctx.prim, link), (args[1] as ReadonlyArray<LslValue> | undefined) ?? [])
 }

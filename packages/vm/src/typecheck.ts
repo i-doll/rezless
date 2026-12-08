@@ -116,18 +116,9 @@ function binaryType(op: BinaryOp, l: Ty, r: Ty): Ty | null {
     case '==':
     case '!=':
       return (isNum(l) && isNum(r)) || (isText(l) && isText(r)) || l === r ? 'integer' : null
-    case '<':
-    case '>':
-    case '<=':
-    case '>=':
+    case '<': case '>': case '<=': case '>=':
       return numeric() ? 'integer' : null
-    case '<<':
-    case '>>':
-    case '&':
-    case '|':
-    case '^':
-    case '&&':
-    case '||':
+    case '<<': case '>>': case '&': case '|': case '^': case '&&': case '||':
       return l === 'integer' && r === 'integer' ? 'integer' : null
   }
 }
@@ -161,7 +152,6 @@ class Checker {
   private inFunction = false
   /** Labels visible from the current block: its own and every enclosing block's. */
   private labelScopes: Array<Set<string>> = []
-  /** Every label in the current function or handler; Mono rejects duplicates. */
   /** The function or handler being checked. */
   private owner: Node | null = null
   /** The expression of a statement, `for` init or update, whose value nothing uses. */
@@ -379,14 +369,17 @@ class Checker {
     if (this.expr(e) === 'void') this.mismatch(e, 'condition has no value')
   }
 
-  // ---- Expressions ----
-
-  private isVariable(name: string): boolean {
+  private findBinding(name: string): Ty | 'label' | undefined {
     for (let i = this.scopes.length - 1; i >= 0; i--) {
       const t = this.scopes[i]!.get(name)
-      if (t) return t !== 'label'
+      if (t) return t
     }
-    return this.globals.has(name)
+    return this.globals.get(name)
+  }
+
+  private isVariable(name: string): boolean {
+    const t = this.findBinding(name)
+    return t !== undefined && t !== 'label'
   }
 
   /** A constant not hidden by a variable of the same name. */
@@ -396,11 +389,8 @@ class Checker {
 
   /** Type of a variable or constant; a label in scope hides outer names. */
   private lookup(name: string): Ty | undefined {
-    for (let i = this.scopes.length - 1; i >= 0; i--) {
-      const t = this.scopes[i]!.get(name)
-      if (t) return t === 'label' ? undefined : t
-    }
-    return this.globals.get(name) ?? (own(CONSTANT_TABLE, name)?.type as TypeName | undefined)
+    const t = this.findBinding(name)
+    return t === 'label' ? undefined : (t ?? (own(CONSTANT_TABLE, name)?.type as TypeName | undefined))
   }
 
   private expr(e: Expression): Ty {

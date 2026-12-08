@@ -1,10 +1,10 @@
 import { AGENT_ALWAYS_RUN, AGENT_FLYING, AGENT_SITTING } from '../generated/constants.js'
 import type { World, WorldAvatar } from '../world.js'
 import type { Prim } from '../prim.js'
-import type { RlvParsedCommand } from './classifier.js'
-import { rlvIntegerPrefix } from './classifier.js'
+import { rlvIntegerPrefix, type RlvParsedCommand } from './parser.js'
 import type { ViewerProfile } from './profiles.js'
 import type { RlvRestriction } from './restrictions.js'
+import { createAvatarLog } from './common.js'
 
 export interface AvatarMovementState {
   alwaysRun: boolean
@@ -23,10 +23,8 @@ export interface AvatarMovementAction {
   readonly reason?: 'restriction' | 'seated' | 'avatar'
   readonly restrictions: readonly RlvRestriction[]
 }
-const logs = new WeakMap<WorldAvatar, AvatarMovementAction[]>()
-export function avatarMovementLog(avatar: WorldAvatar): readonly AvatarMovementAction[] {
-  return Object.freeze([...(logs.get(avatar) ?? [])])
-}
+const logs = createAvatarLog<AvatarMovementAction>()
+export const avatarMovementLog = logs.get
 export function getAvatarMovementState(avatar: WorldAvatar): AvatarMovementState {
   return avatar.movement ??= { alwaysRun: !!(avatar.info & AGENT_ALWAYS_RUN), tempRun: false, hoverOffset: 0, hoverEnabled: true }
 }
@@ -56,10 +54,7 @@ export function attemptAvatarMovement(world: World, avatar: WorldAvatar, action:
     if (action === 'walk') { state.alwaysRun = false; state.tempRun = false }
     if (['alwaysrun', 'temprun', 'walk'].includes(action)) syncRunInfo(avatar, state)
   }
-  let log = logs.get(avatar)
-  if (!log) logs.set(avatar, log = [])
-  log.push(result)
-  return result
+  return logs.append(avatar, result)
 }
 
 /** Restriction transitions can stop modes, but releasing a lock never restores them. */

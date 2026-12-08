@@ -1,4 +1,4 @@
-import { rlvAtof, rlvStof } from './numbers.js'
+import { rlvFloat } from './numbers.js'
 import { AGENT_FLYING, AGENT_SITTING, SIT_FLAG_SCRIPTED_ONLY } from '../generated/constants.js'
 import { NULL_KEY, ZERO_VECTOR, type Vector } from '../values/types.js'
 import { rotateVector } from '../values/ops.js'
@@ -7,9 +7,10 @@ import { SIM_FRAME_MS } from '../clock.js'
 import type { World, WorldAvatar } from '../world.js'
 import type { Linkset } from '../linkset.js'
 import type { Prim } from '../prim.js'
-import type { RlvParsedCommand } from './classifier.js'
+import type { RlvParsedCommand } from './parser.js'
 import type { RlvCommandRecord, ViewerProfile } from './profiles.js'
 import { dispatchRestrictionCommand } from './restrictions.js'
+import { syncSortedModifiers, type SortedModifierState } from './common.js'
 
 /** Both profiles report the object root; RLVa reports the avatar on the ground. */
 export function getRlvSitId(avatar: WorldAvatar): string {
@@ -264,14 +265,10 @@ export function leaveRegionSeatRequests(avatar: WorldAvatar): void {
 
 /** Both viewers use float prefixes; only RLVa rejects conversion range errors. */
 export function seatingDistance(profile: 'rlv' | 'rlva', option: string): number | undefined {
-  return !option ? 1.5 : profile === 'rlv' ? rlvAtof(option) : rlvStof(option)
+  return !option ? 1.5 : rlvFloat(profile, option)
 }
 
-interface DistanceModifiers {
-  previous: readonly import('./restrictions.js').RlvRestriction[]
-  values: { issuer: string; value: number }[]
-}
-const distanceModifiers = new WeakMap<object, Map<string, DistanceModifiers>>()
+const distanceModifiers = new WeakMap<object, Map<string, SortedModifierState>>()
 
 /** Match the modifier list's lower_bound ordering and float-value removal. */
 export function seatingLimit(avatar: WorldAvatar, behaviour: string, cap = Infinity): number {
@@ -290,23 +287,7 @@ export function seatingLimit(avatar: WorldAvatar, behaviour: string, cap = Infin
   if (!families) distanceModifiers.set(lifetime, families = new Map())
   let state = families.get(behaviour)
   if (!state) families.set(behaviour, state = { previous: [], values: [] })
-  for (const rule of state.previous.filter(rule => !rules.includes(rule))) {
-    const value = seatingDistance(profile, rule.option)!
-    const index = state.values.findIndex(entry => entry.issuer === rule.sourcePrim && entry.value === value)
-    if (index >= 0) state.values.splice(index, 1)
-  }
-  for (const rule of rules.filter(rule => !state.previous.includes(rule))) {
-    const value = seatingDistance(profile, rule.option)!
-    let low = 0, high = state.values.length
-    while (low < high) {
-      const middle = (low + high) >>> 1
-      if (state.values[middle]!.value < value) low = middle + 1
-      else high = middle
-    }
-    state.values.splice(low, 0, { issuer: rule.sourcePrim, value })
-  }
-  state.previous = rules
-  const value = state.values[0]?.value ?? 1.5
+  const value = syncSortedModifiers(state, rules, option => seatingDistance(profile, option)) ?? 1.5
   return cap === Infinity ? value : value < cap ? value : cap
 }
 

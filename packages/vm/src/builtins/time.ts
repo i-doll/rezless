@@ -3,42 +3,18 @@ import { toInt32 } from '../values/types.js'
 import { isNegativeNaN } from '../values/nan.js'
 import { SIM_FRAME_MS } from '../clock.js'
 
-/**
- * Time and timer built-ins. All operate on the virtual clock; no real
- * wall-clock time is read.
- */
-
-/** llSetTimerEvent(float sec) — `sec <= 0` cancels; otherwise (re)arms. */
 export const llSetTimerEvent: BuiltinImpl = (ctx, args) => {
-  const seconds = (args[0] as number | undefined) ?? 0
-  ctx.state.clock.setTimer(seconds * 1000)
+  ctx.state.clock.setTimer(((args[0] as number | undefined) ?? 0) * 1000)
   return undefined
 }
 
-/**
- * llMinEventDelay(float delay) — timer, sensor, no_sensor and touch_start
- * events start at least `delay` seconds apart, counted from the call and then
- * from the start of each of them. A held click's touch events after the first
- * keep their own beat of `delay` from touch_start. Both round the delay up to
- * whole simulator frames. A reset clears it; a state change keeps it.
- */
+/** Timer, sensor, no_sensor and touch_start start at least `delay` s apart; touch repeats keep their own beat. */
 export const llMinEventDelay: BuiltinImpl = (ctx, args) => {
   ctx.state.clock.setMinEventDelay(((args[0] as number | undefined) ?? 0) * 1000)
   return undefined
 }
 
-/**
- * llSleep(float sec) — suspends the script on the virtual clock.
- *
- * Per LSL:
- *   - `sec <= 0` (or a negative NaN) is a no-op; the script does not sleep at all.
- *   - For positive `sec`, the script wakes on the first server frame (1/45 s)
- *     on or after `sec` has passed, so `llSleep(0.001)` waits one frame and
- *     `llSleep(0.25)` twelve.
- *
- * Other scripts keep running while it sleeps. Events that arrive for the
- * sleeping script queue up and fire after its current handler returns.
- */
+/** Suspends on the virtual clock; `sec <= 0` or negative NaN is a no-op, positive NaN sleeps 1 frame. */
 export const llSleep: BuiltinImpl = (ctx, args) => {
   const seconds = (args[0] as number | undefined) ?? 0
   if (seconds <= 0 || isNegativeNaN(seconds)) return undefined
@@ -46,45 +22,33 @@ export const llSleep: BuiltinImpl = (ctx, args) => {
   return undefined
 }
 
-/** llGetTime() — seconds since script start (or last llResetTime). */
-export const llGetTime: BuiltinImpl = (ctx) => {
-  return ctx.state.clock.elapsedSeconds()
-}
+export const llGetTime: BuiltinImpl = (ctx) => ctx.state.clock.elapsedSeconds()
 
-/** llGetAndResetTime() — returns elapsed and resets in one atomic step. */
 export const llGetAndResetTime: BuiltinImpl = (ctx) => {
   const elapsed = ctx.state.clock.elapsedSeconds()
   ctx.state.clock.resetReference()
   return elapsed
 }
 
-/** llResetTime() — snapshot now as the new reference for llGetTime. */
 export const llResetTime: BuiltinImpl = (ctx) => {
   ctx.state.clock.resetReference()
   return undefined
 }
 
-/** llGetUnixTime() — whole seconds since the Unix epoch, wrapped to 32 bits. */
-export const llGetUnixTime: BuiltinImpl = (ctx) => {
-  return toInt32(Math.floor(ctx.state.clock.unixMicros() / 1e6))
-}
+export const llGetUnixTime: BuiltinImpl = (ctx) => toInt32(Math.floor(ctx.state.clock.unixMicros() / 1e6))
 
-/** llGetTimestamp() — UTC time as `YYYY-MM-DDThh:mm:ss.ffffffZ`. */
 export const llGetTimestamp: BuiltinImpl = (ctx) => formatTimestamp(ctx.state.clock.unixMicros())
 
-/** Microseconds since the Unix epoch as `YYYY-MM-DDThh:mm:ss.ffffffZ`. */
+/** Microseconds since Unix epoch as `YYYY-MM-DDThh:mm:ss.ffffffZ`. */
 export function formatTimestamp(micros: number): string {
   const ms = Math.floor(micros / 1000)
   const fraction = String(micros - Math.floor(micros / 1e6) * 1e6).padStart(6, '0')
   return `${new Date(ms).toISOString().slice(0, 19)}.${fraction}Z`
 }
 
-/** llGetDate() — UTC date as `YYYY-MM-DD`. */
-export const llGetDate: BuiltinImpl = (ctx) => {
-  return new Date(Math.floor(ctx.state.clock.unixMicros() / 1000)).toISOString().slice(0, 10)
-}
+export const llGetDate: BuiltinImpl = (ctx) =>
+  new Date(Math.floor(ctx.state.clock.unixMicros() / 1000)).toISOString().slice(0, 10)
 
-/** llGetRegionTimeDilation() — 1.0, a region running at full speed. */
 export const llGetRegionTimeDilation: BuiltinImpl = () => 1
 
 const DAY_SECONDS = 86_400
@@ -97,12 +61,8 @@ const PACIFIC = new Intl.DateTimeFormat('en-US', {
   second: 'numeric',
 })
 
-/** llGetGMTclock() — whole seconds since midnight UTC. */
-export const llGetGMTclock: BuiltinImpl = (ctx) => {
-  return Math.floor(ctx.state.clock.unixMicros() / 1e6) % DAY_SECONDS
-}
+export const llGetGMTclock: BuiltinImpl = (ctx) => Math.floor(ctx.state.clock.unixMicros() / 1e6) % DAY_SECONDS
 
-/** llGetWallclock() — whole seconds since midnight US Pacific time, following daylight time. */
 export const llGetWallclock: BuiltinImpl = (ctx) => {
   const parts = PACIFIC.formatToParts(Math.floor(ctx.state.clock.unixMicros() / 1000))
   const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)!.value)

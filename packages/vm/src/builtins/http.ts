@@ -472,5 +472,3 @@ function incomingBody(body: string, contentType: string): string {
   const split = cut.length < text.length && Buffer.byteLength(cut, 'utf8') < MAX_INCOMING_BODY_BYTES
   return split ? cut + '?' : cut
 }
-
-export { NULL_KEY as HTTP_NULL_KEY }

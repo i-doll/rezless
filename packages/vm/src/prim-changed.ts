@@ -12,38 +12,21 @@ const PRIM_CHANGES = CHANGED_COLOR | CHANGED_MEDIA | CHANGED_RENDER_MATERIAL | C
 const MERGED_CHANGES = PRIM_CHANGES | CHANGED_INVENTORY
 
 /**
- * Queue a prim setter's changes, merging bits within each script's pending events. In-world,
- * a script's llSetColor, llSetLinkColor, llSetAlpha, llSetScale, PRIM_COLOR or llSetLinkMedia
- * raised changed a simulator frame after the call, in every script of the changed prim, behind
- * a link message sent straight after it. A colour, alpha, shape, media or render material change
- * of a child whose scripts had no changed handler reached the root's scripts instead.
+ * Queue prim setter changes for the next frame, merging bits across waiting changed events
+ * (falling back to the root prim if no child script handles `changed`).
  */
 export function raisePrimChanged(prim: Prim, changes: number): void {
   for (const script of prim.changeListeners()) raiseChanged(script, changes)
 }
 
-/**
- * Queue an inventory change for `script` a simulator frame from now, merged into a change still
- * waiting for it. In-world, gifts into a prim of the giver's linkset and colour changes made in
- * one handler gave every script in that prim one changed, in any order, whether it was the
- * giver, idle, or in another prim.
- */
+/** Queue an inventory change for `script` on the next frame, merging into waiting changes. */
 export function raiseInventoryChanged(script: Script): void {
   raiseChanged(script, CHANGED_INVENTORY)
 }
 
 /**
- * Queue a CHANGED_ALLOWED_DROP for `script` now, from a gift into an object its owner could not
- * modify, merged into a drop change raised for it this frame that it has not run yet, and for a
- * gift from inside the linkset into a prim change too. `giver` is the script that gave from inside
- * the linkset; a gift from another object has none.
- *
- * In-world, drops landing in one frame gave one changed(64) to each script that had not yet run one:
- * two gifts in one handler, a gift from inside and one from another object in either order, and two
- * gifts from other objects. A script that ran the first change before the next gift got a second.
- * The giving script got a second change when the other object's drop came before its handler.
- * A recolour then a gift from inside gave one changed(66), and one changed(66) still when another
- * object's gift came first; a gift then a recolour gave changed(64), then changed(2).
+ * Queue CHANGED_ALLOWED_DROP for `script` immediately, merging same-frame drops (and for
+ * in-linkset gifts from `giver`, any queued same-frame prim change).
  */
 export function raiseDropChanged(script: Script, giver?: Script): void {
   const clock = script.linkset.clock
@@ -72,10 +55,7 @@ function raiseChanged(script: Script, changes: number): void {
   const clock = script.linkset.clock
   const waiting = clock.pendingEvents().filter(e => e.target === script && e.event === 'changed'
     && ((e.payload['changes'] as number) & MERGED_CHANGES) !== 0)
-  // A busy handler gets what the clock gives any event that comes up while it is busy, but
-  // changes made in one frame are one change. In-world, a script busy in another handler got
-  // one changed for two or four recolours of its prim in one frame, and two for two recolours
-  // 0.1 s apart.
+  // Busy handlers coalesce changes per frame, leaving separate frames distinct.
   const merge = script.busy ? waiting.find(e => e.raisedAt === clock.now)
     : waiting.find(e => cameUp(e) >= script.resumedAt) ?? (waiting.length >= 2 ? waiting.at(-1) : undefined)
   if (merge) merge.payload['changes'] = (merge.payload['changes'] as number) | changes

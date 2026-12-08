@@ -1,11 +1,13 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
 import type { LslValue, Vector } from '../values/types.js'
 import { truncateUtf8 } from '../values/utf8.js'
-import { NULL_KEY } from '../values/types.js'
 import type { Linkset } from '../linkset.js'
 import type { EnvironmentAsset } from '../world.js'
 import { sayError } from './debug.js'
+import { getOrInit, isKey, isNonNullKey, sameKey } from './helpers.js'
 import { WindowThrottle } from '../throttle.js'
+
+export { isKey }
 
 /** Requests made by the script. Floater requests include the simulator's rejection code. */
 export type ViewerRequest =
@@ -13,35 +15,26 @@ export type ViewerRequest =
   | { readonly kind: 'mapDestination'; readonly agent: string; readonly region: string; readonly position: Vector; readonly lookAt: Vector }
   | { readonly kind: 'mapBeacon'; readonly agent: string; readonly region: string; readonly position: Vector; readonly options: ReadonlyArray<LslValue> }
   | { readonly kind: 'openFloater'; readonly agent: string; readonly floater: string; readonly url: string; readonly params: ReadonlyArray<LslValue>; readonly result: number }
-  /** llSetAgentEnvironment: rules with texture names resolved to keys; [] clears. */
   | { readonly kind: 'agentEnvironment'; readonly agent: string; readonly transition: number; readonly params: ReadonlyArray<LslValue> }
-  /** llReplaceAgentEnvironment: the settings key, NULL_KEY to clear, and the item's settings if it is in inventory. */
   | { readonly kind: 'replaceAgentEnvironment'; readonly agent: string; readonly transition: number; readonly environment: string; readonly asset?: EnvironmentAsset }
 
 const regions = new WeakMap<object, Map<string | undefined, Map<string, boolean>>>()
 
 /** Region-presence overrides supplied by tests, shared by scripts in that region. */
 export function agentPresence(linkset: Linkset): Map<string, boolean> {
-  let regionsForClock = regions.get(linkset.clock)
-  if (!regionsForClock) regions.set(linkset.clock, regionsForClock = new Map())
-  let agents = regionsForClock.get(linkset.region)
-  if (!agents) regionsForClock.set(linkset.region, agents = new Map())
-  return agents
+  const regionsForClock = getOrInit(regions, linkset.clock, () => new Map())
+  return getOrInit(regionsForClock, linkset.region, () => new Map())
 }
 
 export function isAgentInRegion(ctx: CallContext, agent: string): boolean {
   agent = agent.toLowerCase()
-  if (agent === NULL_KEY || !isKey(agent)) return false
+  if (!isNonNullKey(agent)) return false
   const explicit = ctx.state.agentPresence.get(agent)
   if (explicit !== undefined) return explicit
-  const avatar = ctx.linkset.world?.avatars.find(a => a.key.toLowerCase() === agent.toLowerCase())
+  const avatar = ctx.linkset.world?.avatars.find(a => sameKey(a.key, agent))
   if (avatar) return avatar.region === ctx.linkset.region
   if (agent === ctx.linkset.owner.toLowerCase()) return true
-  return ctx.state.detectedStack.at(-1)?.entries.some(e => e.key.toLowerCase() === agent && ((e.type ?? 1) & 1) !== 0) ?? false
-}
-
-export function isKey(key: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key)
+  return ctx.state.detectedStack.at(-1)?.entries.some(e => sameKey(e.key, agent) && ((e.type ?? 1) & 1) !== 0) ?? false
 }
 
 export const llLoadURL: BuiltinImpl = (ctx, args) => {
@@ -56,11 +49,7 @@ export const llLoadURL: BuiltinImpl = (ctx, args) => {
 
 const mapClicks = new WeakMap<object, WeakSet<object>>()
 
-// An attachment shows the map or beacon to its owner, unless someone else clicked it.
-// A rezzed object shows it only to whoever clicked it, once per script for each touch data
-// the click sends, and llMapDestination and llMapBeacon share that once. A quick click sends
-// one for its touch_start, touch and touch_end; a held click sends new data for each later
-// touch and for its touch_end.
+// Attachments target the owner unless someone else clicked; rezzed objects target the clicker once per touch event data.
 function mapAgent(ctx: CallContext): string | undefined {
   const owner = ctx.linkset.owner.toLowerCase()
   const detected = ctx.state.detectedStack.at(-1)
@@ -68,8 +57,7 @@ function mapAgent(ctx: CallContext): string | undefined {
   const toucher = touch && (touch.entries[0]?.key ?? owner).toLowerCase()
   if (ctx.linkset.attachment) return toucher === undefined || toucher === owner ? owner : undefined
   if (!touch) return undefined
-  let shown = mapClicks.get(ctx.state)
-  if (!shown) mapClicks.set(ctx.state, shown = new WeakSet())
+  const shown = getOrInit(mapClicks, ctx.state, () => new WeakSet())
   const data = touch.entries[0]
   if (!data || shown.has(data)) return undefined
   shown.add(data)
@@ -79,23 +67,15 @@ function mapAgent(ctx: CallContext): string | undefined {
 const MAP_THROTTLED = 'Too many llMapDestination() function calls; halted until average falls.'
 const mapThrottles = new WeakMap<object, Map<string, WindowThrottle>>()
 
-// In-world the limit is 4 maps and beacons for each avatar shown them, whoever owns the
-// objects, counted over 4 s periods by a sliding window, and a call past it shuts them
-// until the end of the next period. Refused calls count. A call that would show nobody
-// isn't counted, but a refused call uses up the click's one showing. Each region keeps its
-// own count: an avatar refused maps got 4 more as soon as it arrived in another region.
-// A clicker who left the region before the call still got the map in its new region, counted
-// in the object's region; one who logged out got nothing, and the calls said nothing.
+// Limit: 4 maps/beacons per avatar per region over 4 s sliding windows (refused calls consume the click's slot;
+// per-region budgets reset on arrival; clickers who leave the region still get maps in their new region).
 function mapShown(ctx: CallContext): string | undefined {
   const agent = mapAgent(ctx)
   if (agent === undefined) return undefined
-  const online = ctx.linkset.world?.avatars.some(a => a.key.toLowerCase() === agent) || isAgentInRegion(ctx, agent)
+  const online = ctx.linkset.world?.avatars.some(a => sameKey(a.key, agent)) || isAgentInRegion(ctx, agent)
   if (!online) return undefined
-  let byAgent = mapThrottles.get(ctx.linkset.clock)
-  if (!byAgent) mapThrottles.set(ctx.linkset.clock, byAgent = new Map())
-  const id = `${ctx.linkset.region ?? ''}\n${agent}`
-  let throttle = byAgent.get(id)
-  if (!throttle) byAgent.set(id, throttle = new WindowThrottle(4_000, 4))
+  const byAgent = getOrInit(mapThrottles, ctx.linkset.clock, () => new Map())
+  const throttle = getOrInit(byAgent, `${ctx.linkset.region ?? ''}\n${agent}`, () => new WindowThrottle(4_000, 4))
   if (throttle.take(ctx.state.clock.now) === 'open') return agent
   sayError(ctx, MAP_THROTTLED)
   return undefined

@@ -4,6 +4,7 @@ import { RLV_ATTACHMENT_POINTS } from './attachments.js'
 import { isRlvFolderWearLocked, getRlvInventoryFolder, RLV_WEARABLE_TYPES, type RlvInventory, type RlvInventoryEntry } from './inventory.js'
 import type { WorldAvatar } from '../world.js'
 import type { RlvProfile, ViewerProfile, ViewerState } from './profiles.js'
+import { wornAttachments } from './common.js'
 
 export interface RlvOutfitReply { readonly text: string; readonly failedOption?: boolean }
 type Counts = { total: number; worn: number }
@@ -27,8 +28,7 @@ export function getRlvOutfitReply(profile: RlvProfile, inventory: RlvInventory, 
   const folder = entries.find(entry => entry.id === id)!
   const mappings = inventory.attachmentMappings()
   const objects = new Set(mappings.map(mapping => mapping.itemId))
-  const liveRoots = new Set(linkset.peers.filter(peer => !peer.dead &&
-    peer.attachment?.avatar.toLowerCase() === avatar.toLowerCase()).map(peer => peer.prims[0]!.key.toLowerCase()))
+  const liveRoots = new Set(wornAttachments(linkset.peers, avatar).map(peer => peer.prims[0]!.key.toLowerCase()))
   for (const mapping of mappings) if (liveRoots.has(mapping.rootKey)) worn.add(mapping.itemId)
   const isObject = (entry: RlvInventoryEntry) => entry.assetType === 'object' || objects.has(entry.id)
   const children = (parentId: string) => entries.filter(entry => entry.kind === 'folder' && entry.parentId === parentId)
@@ -179,7 +179,7 @@ function inventoryWearLocked(avatar: WorldAvatar, entry: RlvInventoryEntry, wear
 export type RlvWearableActionOutcome = 'allowed' | 'blocked' | 'no-op'
 
 /** Explicit clothing add/remove actions; seeding inventory remains unrestricted. */
-export function attemptRlvWearable(avatar: import('../world.js').WorldAvatar, itemId: string,
+export function attemptRlvWearable(avatar: WorldAvatar, itemId: string,
   wear: boolean): RlvWearableActionOutcome {
   const viewer = avatar.viewer
   const source = viewer.inventory.snapshot().find(entry => entry.id === itemId)

@@ -5,7 +5,8 @@ import type { PrimShape } from '../prim-params.js'
 import type { Script } from '../script.js'
 import { NULL_KEY, ZERO_ROTATION, ZERO_VECTOR, type LslType, type LslValue, type Vector } from '../values/types.js'
 import { rotateVector } from '../values/ops.js'
-import { markLuaResult, ruleElementType, typedList, type LuaResultKind } from '../values/list-types.js'
+import { markLuaResult, typedList, type LuaResultKind } from '../values/list-types.js'
+import { isRuleInt } from './helpers.js'
 import { objectDetailLuaKind } from './slua-result-kinds.js'
 import { formatTimestamp } from './time.js'
 import { worldAvatarHealth } from './damage.js'
@@ -309,13 +310,14 @@ function timestamp(prim: Prim): string {
 }
 
 /** The entries one OBJECT_* flag gives for `prim`, or undefined for a number that is not a flag. */
+const int = (v: number): Entry[] => [[v, 'integer']]
+const float = (v: number): Entry[] => [[v, 'float']]
+const primText = (prim: Prim) => prim.getPrimParam(PRIM_TEXT, [], 0)?.values ?? ['', ZERO_VECTOR, 1]
+
 function detail(prim: Prim, flag: number): Entry[] | undefined {
   const root = rootOf(prim)
   const owner = prim.linkset?.owner ?? NULL_KEY
   const count = primsOf(prim).length
-  const text = prim.getPrimParam(PRIM_TEXT, [], 0)?.values ?? ['', ZERO_VECTOR, 1]
-  const int = (v: number): Entry[] => [[v, 'integer']]
-  const float = (v: number): Entry[] => [[v, 'float']]
   switch (flag) {
     case OBJECT_NAME:
       return [[prim.name, 'string']]
@@ -406,11 +408,11 @@ function detail(prim: Prim, flag: number): Entry[] | undefined {
     case OBJECT_REZ_TIME:
       return [[timestamp(prim), 'string']]
     case OBJECT_TEXT:
-      return [[text[0]!, 'string']]
+      return [[primText(prim)[0]!, 'string']]
     case OBJECT_TEXT_COLOR:
-      return [[text[1]!, 'vector']]
+      return [[primText(prim)[1]!, 'vector']]
     case OBJECT_TEXT_ALPHA:
-      return float(text[2] as number)
+      return float(primText(prim)[2] as number)
     case OBJECT_SCALE:
       return [[prim.params.size, 'vector']]
     case OBJECT_PERMS:
@@ -420,6 +422,26 @@ function detail(prim: Prim, flag: number): Entry[] | undefined {
     default:
       return undefined
   }
+}
+
+type AvatarStatKey =
+  | 'runningScriptCount' | 'totalScriptCount' | 'scriptMemory' | 'scriptTime' | 'streamingCost'
+  | 'primCount' | 'totalInventoryCount' | 'renderWeight' | 'attachedSlotsAvailable'
+  | 'animatedCount' | 'animatedSlotsAvailable' | 'accountLevel'
+
+const AVATAR_STAT_DETAILS: Record<number, readonly [AvatarStatKey, 'integer' | 'float', number]> = {
+  [OBJECT_RUNNING_SCRIPT_COUNT]: ['runningScriptCount', 'integer', 0],
+  [OBJECT_TOTAL_SCRIPT_COUNT]: ['totalScriptCount', 'integer', 0],
+  [OBJECT_SCRIPT_MEMORY]: ['scriptMemory', 'integer', 0],
+  [OBJECT_SCRIPT_TIME]: ['scriptTime', 'float', 0],
+  [OBJECT_STREAMING_COST]: ['streamingCost', 'float', 0],
+  [OBJECT_PRIM_COUNT]: ['primCount', 'integer', 0],
+  [OBJECT_TOTAL_INVENTORY_COUNT]: ['totalInventoryCount', 'integer', 0],
+  [OBJECT_RENDER_WEIGHT]: ['renderWeight', 'integer', -1],
+  [OBJECT_ATTACHED_SLOTS_AVAILABLE]: ['attachedSlotsAvailable', 'integer', 38],
+  [OBJECT_ANIMATED_COUNT]: ['animatedCount', 'integer', 0],
+  [OBJECT_ANIMATED_SLOTS_AVAILABLE]: ['animatedSlotsAvailable', 'integer', 3],
+  [OBJECT_ACCOUNT_LEVEL]: ['accountLevel', 'integer', 0],
 }
 
 /** Avatar details use the live placement and explicit resource totals. */
@@ -439,18 +461,16 @@ function avatarDetail(ctx: CallContext, avatar: WorldAvatar, flag: number, left?
       case OBJECT_TOTAL_SCRIPT_COUNT:
       case OBJECT_SCRIPT_MEMORY:
       case OBJECT_PRIM_COUNT:
-      case OBJECT_TOTAL_INVENTORY_COUNT: return [[0, 'integer']]
-      case OBJECT_STREAMING_COST: return [[0, 'float']]
-      case OBJECT_MASS: return [[1, 'float']]
-      case OBJECT_ATTACHED_SLOTS_AVAILABLE: return [[38, 'integer']]
-      case OBJECT_ACCOUNT_LEVEL: return [[-1, 'integer']]
+      case OBJECT_TOTAL_INVENTORY_COUNT: return int(0)
+      case OBJECT_STREAMING_COST: return float(0)
+      case OBJECT_MASS: return float(1)
+      case OBJECT_ATTACHED_SLOTS_AVAILABLE: return int(38)
+      case OBJECT_ACCOUNT_LEVEL: return int(-1)
     }
   }
   const stats = avatar.objectDetails
   const seat = avatar.sittingOn
   const root = seat && rootOf(seat)
-  const int = (value: number): Entry[] => [[value, 'integer']]
-  const float = (value: number): Entry[] => [[value, 'float']]
   switch (flag) {
     case OBJECT_NAME: return [[avatar.name, 'string']]
     case OBJECT_DESC:
@@ -470,18 +490,6 @@ function avatarDetail(ctx: CallContext, avatar: WorldAvatar, flag: number, left?
     case OBJECT_GROUP:
     case OBJECT_LAST_OWNER_ID: return [[NULL_KEY, 'key']]
     case OBJECT_ROOT: return [[root?.key ?? avatar.key, 'key']]
-    case OBJECT_RUNNING_SCRIPT_COUNT: return int(stats.runningScriptCount ?? 0)
-    case OBJECT_TOTAL_SCRIPT_COUNT: return int(stats.totalScriptCount ?? 0)
-    case OBJECT_SCRIPT_MEMORY: return int(stats.scriptMemory ?? 0)
-    case OBJECT_SCRIPT_TIME: return float(stats.scriptTime ?? 0)
-    case OBJECT_STREAMING_COST: return float(stats.streamingCost ?? 0)
-    case OBJECT_PRIM_COUNT: return int(stats.primCount ?? 0)
-    case OBJECT_TOTAL_INVENTORY_COUNT: return int(stats.totalInventoryCount ?? 0)
-    case OBJECT_RENDER_WEIGHT: return int(stats.renderWeight ?? -1)
-    case OBJECT_ATTACHED_SLOTS_AVAILABLE: return int(stats.attachedSlotsAvailable ?? 38)
-    case OBJECT_ANIMATED_COUNT: return int(stats.animatedCount ?? 0)
-    case OBJECT_ANIMATED_SLOTS_AVAILABLE: return int(stats.animatedSlotsAvailable ?? 3)
-    case OBJECT_ACCOUNT_LEVEL: return int(stats.accountLevel ?? 0)
     case OBJECT_MASS: return float((stats.mass ?? 0) + (root ? linksetMass(root) : 0))
     case OBJECT_HEALTH: return float(worldAvatarHealth(avatar, ctx.linkset.clock.now))
     case OBJECT_HOVER_HEIGHT: return float(avatar.movement?.hoverOffset ?? 0)
@@ -512,17 +520,13 @@ function avatarDetail(ctx: CallContext, avatar: WorldAvatar, flag: number, left?
     case OBJECT_VOLUME_DETECT: return int(0)
     case OBJECT_PERMS:
     case OBJECT_PERMS_COMBINED: return [PERM_ALL, PERM_ALL, 0, 0, 0].map(value => [value, 'integer'])
-    default: return undefined
+    default: {
+      const stat = AVATAR_STAT_DETAILS[flag]
+      return stat ? [[stats[stat[0]] ?? stat[2], stat[1]]] : undefined
+    }
   }
 }
 
-/**
- * llGetObjectDetails(key id, list params) — the entries for each OBJECT_*
- * flag (five masks for OBJECT_PERMS), and OBJECT_UNKNOWN_DETAIL for a number
- * that is not a flag. An entry that is not an integer is dropped and turns
- * the last entry so far into OBJECT_UNKNOWN_DETAIL. A key with no prim or
- * avatar in the region gives [].
- */
 /**
  * llGetObjectPermMask(integer category) — one of the object's five masks,
  * ANDed with its contents' masks when MASK_COMBINED is set. Only the low five
@@ -534,6 +538,11 @@ export const llGetObjectPermMask: BuiltinImpl = (ctx, args) => {
   return masks[category & ~MASK_COMBINED] ?? 0
 }
 
+/**
+ * llGetObjectDetails(key id, list params) — entries for each OBJECT_* flag,
+ * or OBJECT_UNKNOWN_DETAIL for unknown numbers. Non-integers drop and overwrite
+ * the prior entry with OBJECT_UNKNOWN_DETAIL; missing keys return [].
+ */
 export const llGetObjectDetails: BuiltinImpl = (ctx, args) => {
   const id = keyArg(args)
   // A detached object still reads its own prims while its attach event runs.
@@ -544,12 +553,11 @@ export const llGetObjectDetails: BuiltinImpl = (ctx, args) => {
   if (!prim && !avatar) return []
   const flags = (args[1] as LslValue[] | undefined) ?? []
   // In-world: when the region had not seen where the avatar went, any list asking for its position read [].
-  if (left && !left.position && flags.some((flag, i) => flag === OBJECT_POS && (ruleElementType(flags, i) ?? 'integer') === 'integer')) return []
+  if (left && !left.position && flags.some((flag, i) => flag === OBJECT_POS && isRuleInt(flags, i))) return []
   const out: Entry[] = []
   const kinds: LuaResultKind[] = []
   flags.forEach((flag, i) => {
-    const type = ruleElementType(flags, i) ?? (typeof flag === 'number' && Number.isInteger(flag) ? 'integer' : undefined)
-    if (type !== 'integer') {
+    if (!isRuleInt(flags, i)) {
       if (out.length > 0) {
         out[out.length - 1] = [OBJECT_UNKNOWN_DETAIL, 'integer']
         kinds[out.length - 1] = undefined

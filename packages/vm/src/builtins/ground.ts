@@ -4,10 +4,10 @@ import type { LslValue, Vector } from '../values/types.js'
 import { NULL_KEY, isVector, toFloat32, vec } from '../values/types.js'
 import { terrainHeights } from '../world.js'
 import { InventoryType } from '../inventory.js'
-import { ruleElementType } from '../values/list-types.js'
 import { sayError } from './debug.js'
+import { isKey, isRuleInt, vecOf } from './helpers.js'
 import { estateManager, owns } from './land.js'
-import { isAgentInRegion, isKey } from './viewer.js'
+import { isAgentInRegion } from './viewer.js'
 import { LAND_LEVEL, LAND_REVERT, REGION_FLAG_BLOCK_TERRAFORM } from '../generated/constants.js'
 
 // Measured in SLua Tombolo and SLua Tideland on Aditi (2026-10-31).
@@ -21,13 +21,8 @@ function settings(ctx: CallContext): RegionSettings {
   return world ? world.region(region) : {}
 }
 
-/**
- * The region x and y the call reads: the prim's position plus the offset's x
- * and y, held between -1 and 256. The terrain grid has a line of heights
- * just outside the west and south edges, and one along the east and north.
- */
 function point(ctx: CallContext, args: readonly LslValue[]): [number, number] {
-  const offset = (args[0] as Vector | undefined) ?? { x: 0, y: 0, z: 0 }
+  const offset = vecOf(args[0])
   const pos = ctx.prim.regionPosition()
   return [clamp(pos.x + offset.x), clamp(pos.y + offset.y)]
 }
@@ -72,25 +67,20 @@ function normal(ctx: CallContext, args: readonly LslValue[]): Vector {
   return vec(h(fx, ry) - h(fx + 1, ry) + 0, h(rx, fy) - h(rx, fy + 1) + 0, 1)
 }
 
-/** llGroundNormal(vector offset) */
 export const llGroundNormal: BuiltinImpl = (ctx, args) => normal(ctx, args)
 
-/** llGroundSlope(vector offset) — the normal's x and y, with z -(x² + y²). */
 export const llGroundSlope: BuiltinImpl = (ctx, args) => {
   const n = normal(ctx, args)
   return vec(n.x, n.y, -(n.x * n.x + n.y * n.y) + 0)
 }
 
-/** llGroundContour(vector offset) — the slope turned a quarter left, flat. */
 export const llGroundContour: BuiltinImpl = (ctx, args) => {
   const n = normal(ctx, args)
   return vec(-n.y + 0, n.x, 0)
 }
 
-/** llWater(vector offset) — one water height for the whole region. */
 export const llWater: BuiltinImpl = (ctx) => settings(ctx).water ?? DEFAULT_WATER
 
-/** llWind(vector offset) */
 export const llWind: BuiltinImpl = (ctx, args) => {
   const wind = settings(ctx).wind ?? DEFAULT_WIND
   if (typeof wind !== 'function') return vec(wind.x, wind.y, wind.z)
@@ -164,8 +154,7 @@ export const llSetGroundTexture: BuiltinImpl = (ctx, args) => {
   const parsed: [number, LslValue[]][] = []
   for (let i = 0; i < changes.length;) {
     const rule = changes[i++]
-    const shape = typeof rule === 'number' && (ruleElementType(changes, i - 1) ?? 'integer') === 'integer'
-      ? groundTextureRule(rule) : undefined
+    const shape = isRuleInt(changes, i - 1) ? groundTextureRule(rule as number) : undefined
     if (!shape) return 0
     const values: LslValue[] = []
     for (const type of shape) {

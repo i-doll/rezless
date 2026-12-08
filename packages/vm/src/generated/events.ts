@@ -68,171 +68,20 @@ export const EVENT_SPECS = {
 
 export type EventName = keyof typeof EVENT_SPECS
 
-/** Typed payload for each event. Used by Script.fire() so callers get IDE help. */
-export interface EventPayloads {
-  at_rot_target: {
-    readonly handle: number
-    readonly targetrot: Rotation
-    readonly ourrot: Rotation
-  }
-  at_target: {
-    readonly tnum: number
-    readonly targetpos: Vector
-    readonly ourpos: Vector
-  }
-  attach: {
-    readonly avatar: string
-  }
-  changed: {
-    readonly changes: number
-  }
-  collision: {
-    readonly num_detected: number
-  }
-  collision_end: {
-    readonly num_detected: number
-  }
-  collision_start: {
-    readonly num_detected: number
-  }
-  control: {
-    readonly id: string
-    readonly level: number
-    readonly edge: number
-  }
-  dataserver: {
-    readonly queryid: string
-    readonly data: string
-  }
-  email: {
-    readonly time: string
-    readonly address: string
-    readonly subject: string
-    readonly msg: string
-    readonly num_left: number
-  }
-  experience_permissions: {
-    readonly agent_id: string
-  }
-  experience_permissions_denied: {
-    readonly agent_id: string
-    readonly reason: number
-  }
-  final_damage: {
-    readonly num_detected: number
-  }
-  game_control: {
-    readonly id: string
-    readonly button_levels: number
-    readonly axes: ReadonlyArray<unknown>
-  }
-  http_request: {
-    readonly request_id: string
-    readonly method: string
-    readonly body: string
-  }
-  http_response: {
-    readonly request_id: string
-    readonly status: number
-    readonly metadata: ReadonlyArray<unknown>
-    readonly body: string
-  }
-  land_collision: {
-    readonly pos: Vector
-  }
-  land_collision_end: {
-    readonly pos: Vector
-  }
-  land_collision_start: {
-    readonly pos: Vector
-  }
-  link_message: {
-    readonly sender_num: number
-    readonly num: number
-    readonly str: string
-    readonly id: string
-  }
-  linkset_data: {
-    readonly action: number
-    readonly name: string
-    readonly value: string
-  }
-  listen: {
-    readonly channel: number
-    readonly name: string
-    readonly id: string
-    readonly msg: string
-  }
-  money: {
-    readonly id: string
-    readonly amount: number
-  }
-  moving_end: {
-
-  }
-  moving_start: {
-
-  }
-  no_sensor: {
-
-  }
-  not_at_rot_target: {
-
-  }
-  not_at_target: {
-
-  }
-  object_rez: {
-    readonly id: string
-  }
-  on_damage: {
-    readonly num_detected: number
-  }
-  on_death: {
-
-  }
-  on_rez: {
-    readonly start_param: number
-  }
-  path_update: {
-    readonly type: number
-    readonly reserved: ReadonlyArray<unknown>
-  }
-  remote_data: {
-    readonly event_type: number
-    readonly channel: string
-    readonly message_id: string
-    readonly sender: string
-    readonly idata: number
-    readonly sdata: string
-  }
-  run_time_permissions: {
-    readonly perm: number
-  }
-  sensor: {
-    readonly num_detected: number
-  }
-  state_entry: {
-
-  }
-  state_exit: {
-
-  }
-  timer: {
-
-  }
-  touch: {
-    readonly num_detected: number
-  }
-  touch_end: {
-    readonly num_detected: number
-  }
-  touch_start: {
-    readonly num_detected: number
-  }
-  transaction_result: {
-    readonly id: string
-    readonly success: number
-    readonly data: string
+type GeneratedEventPayloads = {
+  [E in EventName]: {
+    readonly [P in (typeof EVENT_SPECS)[E]['params'][number] as P['name']]: {
+      integer: number
+      float: number
+      string: string
+      key: string
+      vector: Vector
+      rotation: Rotation
+      list: ReadonlyArray<unknown>
+      void: unknown
+    }[P['type']]
   }
 }
+
+/** Typed payload for each event. Used by Script.fire() so callers get IDE help. */
+export interface EventPayloads extends GeneratedEventPayloads {}

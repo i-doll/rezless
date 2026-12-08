@@ -10,13 +10,10 @@ import type { Memory } from './memory.js'
 
 /** Script-identity values exposed via llGetOwner / llGetKey / etc. */
 export interface ScriptIdentity {
-  /** Linkset owner key. */
   readonly owner: string
-  /** Prim key (delegated to host prim). */
   readonly objectKey: string
-  /** Prim name; mutated by llSetObjectName. */
+  /** Mutated by llSetObjectName. */
   objectName: string
-  /** Script's inventory name. */
   readonly scriptName: string
 }
 
@@ -55,54 +52,33 @@ export interface CallEntry {
  * `ctx.state.appearance` keep working unchanged across multi-script setups.
  */
 export interface ScriptState {
-  /** Current LSL state name. Starts at "default". */
   currentState: string
   readonly chat: ChatEntry[]
   readonly calls: CallEntry[]
   readonly clock: ScriptClockView
   readonly httpRequests: import('./builtins/http.js').HttpRequestEntry[]
-  /** Monotonic counter feeding deterministic HTTP request keys. */
   httpKeyCounter: number
   /** URLs held from llRequestURL / llRequestSecureURL, oldest first. Cleared on reset. */
   readonly urls: string[]
-  /** Whether llRequestURL is granted or denied; set by script.grantUrls / denyUrls. */
   urlPolicy: 'grant' | 'deny'
-  /** Monotonic counter feeding deterministic URL keys. */
   urlCounter: number
-  /** Requests tests sent to this script's URLs, oldest first. */
+  /** Incoming requests to this script's URLs, oldest first. */
   readonly incomingHttp: import('./builtins/http.js').IncomingHttpRequest[]
-  /** Monotonic counter feeding deterministic incoming request keys. */
   httpInCounter: number
-  /** Mail sent with llEmail, oldest first. */
   readonly emails: import('./builtins/email.js').SentEmail[]
-  /** Mail sent with llTargetedEmail, oldest first. */
   readonly targetedEmails: import('./builtins/email.js').SentTargetedEmail[]
   readonly listens: import('./builtins/listen.js').ListenEntry[]
-  /** Monotonic counter for llListen handles. */
   listenHandleCounter: number
   readonly random: Mulberry32
   identity: ScriptIdentity
-  /** Per-script capture of llMessageLinked invocations from this script. */
   readonly linkedMessages: import('./builtins/linked.js').LinkedMessageEntry[]
   readonly dataserverRequests: import('./builtins/dataserver.js').DataserverRequestEntry[]
-  /** Monotonic counter for dataserver request keys. */
   dataserverKeyCounter: number
-  /**
-   * Stack of detected contexts pushed during touch / sensor / collision
-   * handler invocation. Top-of-stack is the active context for llDetected*.
-   */
+  /** Active detected context stack for llDetected* (top-of-stack is active). */
   readonly detectedStack: import('./builtins/detected.js').DetectedContext[]
-  /**
-   * Linkset Data store — aliased to `linkset.linksetData`. Survives
-   * llResetScript (the LSD store is owned by the linkset). `password === ''`
-   * means the entry is unprotected. Map insertion order matches the LSL
-   * contract that llLinksetDataListKeys returns keys in write order.
-   */
+  /** Aliased to `linkset.linksetData` (survives llResetScript, ordered by write). `password === ''` is unprotected. */
   readonly linksetData: Map<string, import('./builtins/linksetdata.js').LinksetDataEntry>
-  /**
-   * Prim appearance — aliased to `prim.appearance`. Set by llSetText /
-   * llSetObjectDesc / etc.
-   */
+  /** Aliased to `prim.appearance`. */
   appearance: {
     text: { text: string; color: { x: number; y: number; z: number }; alpha: number } | null
     description: string

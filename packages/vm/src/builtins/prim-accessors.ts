@@ -1,78 +1,40 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
-import type { LslValue, Vector, Rotation } from '../values/types.js'
-import { NULL_KEY, ZERO_VECTOR, ZERO_ROTATION } from '../values/types.js'
+import type { LslValue } from '../values/types.js'
+import { NULL_KEY, ZERO_VECTOR } from '../values/types.js'
 import { faceIndices, numberOfSides, rejectGltfOverrides, renderMaterialKey, setGltfOverrides, textureKey, textureName, materialName, sitFlagsOf } from '../prim-params.js'
 import { sayError, sayOwnerError } from './debug.js'
+import { num, rotOf, str, vecOf } from './helpers.js'
 import { physicsSwitched } from './motion.js'
 import { raisePrimChanged, setPrimParamWithChanged } from '../prim-changed.js'
 import { uniformList } from '../values/list-types.js'
 import type { Prim } from '../prim.js'
 import { isPrim, type Linkset } from '../linkset.js'
 import {
-  ALL_SIDES,
-  CHANGED_COLOR,
-  CHANGED_SCALE,
-  DENSITY,
-  FRICTION,
-  GRAVITY_MULTIPLIER,
-  LINK_ROOT,
-  LINK_THIS,
-  PRIM_CLICK_ACTION,
-  PRIM_OMEGA,
-  PRIM_POSITION,
-  PRIM_RENDER_MATERIAL,
-  PRIM_ROTATION,
-  PRIM_ROT_LOCAL,
-  PRIM_SIT_FLAGS,
-  PRIM_SIT_TARGET,
-  PRIM_SIZE,
-  RESTITUTION,
-  STATUS_BLOCK_GRAB,
-  STATUS_BLOCK_GRAB_OBJECT,
-  STATUS_DIE_AT_EDGE,
-  STATUS_DIE_AT_NO_ENTRY,
-  STATUS_PHANTOM,
-  STATUS_PHYSICS,
-  STATUS_RETURN_AT_EDGE,
-  STATUS_ROTATE_X,
-  STATUS_ROTATE_Y,
-  STATUS_ROTATE_Z,
-  STATUS_SANDBOX,
+  ALL_SIDES, CHANGED_COLOR, CHANGED_SCALE, DENSITY, FRICTION, GRAVITY_MULTIPLIER,
+  LINK_ROOT, LINK_THIS, PRIM_CLICK_ACTION, PRIM_OMEGA, PRIM_POSITION, PRIM_RENDER_MATERIAL,
+  PRIM_ROTATION, PRIM_ROT_LOCAL, PRIM_SIT_FLAGS, PRIM_SIT_TARGET, PRIM_SIZE, RESTITUTION,
+  STATUS_BLOCK_GRAB, STATUS_BLOCK_GRAB_OBJECT, STATUS_DIE_AT_EDGE, STATUS_DIE_AT_NO_ENTRY,
+  STATUS_PHANTOM, STATUS_PHYSICS, STATUS_RETURN_AT_EDGE, STATUS_ROTATE_X, STATUS_ROTATE_Y,
+  STATUS_ROTATE_Z, STATUS_SANDBOX,
 } from '../generated/constants.js'
-
-/* ------------------------------------------------------------------ */
-/*  helpers                                                            */
-/* ------------------------------------------------------------------ */
-
-const num = (v: LslValue | undefined, d = 0): number => (typeof v === 'number' ? v : d)
-const str = (v: LslValue | undefined, d = ''): string => (typeof v === 'string' ? v : d)
-const vecOf = (v: LslValue | undefined): Vector =>
-  v && typeof v === 'object' && !Array.isArray(v) && 'x' in v && 'y' in v && 'z' in v && !('s' in v)
-    ? (v as Vector)
-    : ZERO_VECTOR
-const rotOf = (v: LslValue | undefined): Rotation =>
-  v && typeof v === 'object' && !Array.isArray(v) && 's' in v ? (v as Rotation) : ZERO_ROTATION
 
 const hasFace = (prim: Prim, face: number): boolean => face >= 0 && face < prim.params.faces.length
 
-function targets(linkset: Linkset, sender: number, link: number): Prim[] {
-  return linkset.resolveTargets(sender, link)
-}
-
-/** The one prim a link number names: LINK_THIS or a link number, never a multi-prim LINK_* flag. */
 function linkPrim(linkset: Linkset, sender: number, link: number): Prim | undefined {
-  return link < 0 && link !== LINK_THIS ? undefined : targets(linkset, sender, link)[0]
+  return link < 0 && link !== LINK_THIS ? undefined : linkset.resolveTargets(sender, link)[0]
 }
 
-/* ------------------------------------------------------------------ */
-/*  Position / rotation / scale                                        */
-/* ------------------------------------------------------------------ */
+function faceGetter<T extends LslValue>(fallback: T, read: (prim: Prim, face: number) => T): BuiltinImpl {
+  return (ctx, args) => {
+    const face = Math.max(0, num(args[0], 0) | 0)
+    return hasFace(ctx.prim, face) ? read(ctx.prim, face) : fallback
+  }
+}
 
 export const llSetPos: BuiltinImpl = (ctx, args) => {
   ctx.prim.setPrimParam(PRIM_POSITION, [vecOf(args[0])], 0)
   return undefined
 }
-
 export const llGetPos: BuiltinImpl = (ctx) => ctx.prim.regionPosition()
 export const llGetLocalPos: BuiltinImpl = (ctx) => ctx.prim.params.position
 export const llGetRootPosition: BuiltinImpl = (ctx) => (ctx.linkset.prims[0] ?? ctx.prim).regionPosition()
@@ -89,7 +51,6 @@ export const llGetRot: BuiltinImpl = (ctx) => ctx.prim.getPrimParam(PRIM_ROTATIO
 export const llGetLocalRot: BuiltinImpl = (ctx) => ctx.prim.params.rotation
 export const llGetRootRotation: BuiltinImpl = (ctx) => {
   const root = ctx.linkset.prims[0] ?? ctx.prim
-  // In an attachment, the wearer's rotation, as llGetRot gives in the root.
   return root.getPrimParam(PRIM_ROTATION, [], 0)!.values[0]
 }
 
@@ -124,108 +85,46 @@ export const llGetLinkNumberOfSides: BuiltinImpl = (ctx, args) => {
   return prim ? numberOfSides(prim.params.shape) : 0
 }
 
-/* ------------------------------------------------------------------ */
-/*  Color / alpha / texture                                            */
-/* ------------------------------------------------------------------ */
-
-export const llSetColor: BuiltinImpl = (ctx, args) => {
-  const color = vecOf(args[0])
-  const face = num(args[1], ALL_SIDES) | 0
-  // Preserve current alpha when only color is set. Clone per face so
-  // faces don't alias the same vector instance.
-  const clone = () => ({ x: color.x, y: color.y, z: color.z })
-  for (const f of faceIndices(ctx.prim.params, face)) ctx.prim.params.faces[f]!.color = clone()
-  raisePrimChanged(ctx.prim, CHANGED_COLOR)
-  return undefined
-}
+export const llSetColor: BuiltinImpl = (ctx, args) => llSetLinkColor(ctx, [LINK_THIS, ...args])
 export const llGetColor: BuiltinImpl = (ctx, args) => {
   const face = num(args[0], 0) | 0
+  const faces = ctx.prim.params.faces
   if (face < 0) {
-    const faces = ctx.prim.params.faces
     if (faces.length === 0) return { x: 1, y: 1, z: 1 }
     let x = 0, y = 0, z = 0
-    for (const { color: c } of faces) {
-      x += c.x; y += c.y; z += c.z
-    }
+    for (const { color: c } of faces) { x += c.x; y += c.y; z += c.z }
     return { x: x / faces.length, y: y / faces.length, z: z / faces.length }
   }
-  if (face >= ctx.prim.params.faces.length) return { x: 1, y: 1, z: 1 }
-  return ctx.prim.params.faces[face]!.color
+  return face >= faces.length ? { x: 1, y: 1, z: 1 } : faces[face]!.color
 }
 
-export const llSetAlpha: BuiltinImpl = (ctx, args) => {
-  const alpha = num(args[0], 1)
-  const face = num(args[1], ALL_SIDES) | 0
-  for (const f of faceIndices(ctx.prim.params, face)) ctx.prim.params.faces[f]!.alpha = alpha
-  raisePrimChanged(ctx.prim, CHANGED_COLOR)
-  return undefined
-}
+export const llSetAlpha: BuiltinImpl = (ctx, args) => llSetLinkAlpha(ctx, [LINK_THIS, ...args])
 export const llGetAlpha: BuiltinImpl = (ctx, args) => {
   const face = num(args[0], 0) | 0
-  if (face < 0) {
-    if (ctx.prim.params.faces.length === 0) return 1
-    let a = 0
-    for (const f of ctx.prim.params.faces) a += f.alpha
-    return a
-  }
-  if (face >= ctx.prim.params.faces.length) return 1
-  return ctx.prim.params.faces[face]!.alpha
+  const faces = ctx.prim.params.faces
+  if (face < 0) return faces.length === 0 ? 1 : faces.reduce((a, f) => a + f.alpha, 0)
+  return face >= faces.length ? 1 : faces[face]!.alpha
 }
 
-export const llSetTexture: BuiltinImpl = (ctx, args) => {
-  const name = str(args[0])
-  const face = num(args[1], ALL_SIDES) | 0
-  const key = textureKey(ctx.prim, name)
-  if (key === null || key === NULL_KEY) {
-    sayError(ctx, `Could not find texture '${name}'.`)
-    ctx.sleep(1000)
-    return undefined
-  }
-  for (const f of faceIndices(ctx.prim.params, face)) ctx.prim.params.faces[f]!.texture = key
-  return undefined
-}
-export const llGetTexture: BuiltinImpl = (ctx, args) => {
-  const face = Math.max(0, num(args[0], 0) | 0)
-  if (!hasFace(ctx.prim, face)) return NULL_KEY
-  return textureName(ctx.prim, ctx.prim.params.faces[face]!.texture)
-}
-export const llGetTextureOffset: BuiltinImpl = (ctx, args) => {
-  const face = Math.max(0, num(args[0], 0) | 0)
-  if (!hasFace(ctx.prim, face)) return ZERO_VECTOR
-  return ctx.prim.params.faces[face]!.textureOffsets
-}
-export const llGetTextureScale: BuiltinImpl = (ctx, args) => {
-  const face = Math.max(0, num(args[0], 0) | 0)
-  if (!hasFace(ctx.prim, face)) return ZERO_VECTOR
-  return ctx.prim.params.faces[face]!.textureRepeats
-}
-export const llGetTextureRot: BuiltinImpl = (ctx, args) => {
-  const face = Math.max(0, num(args[0], 0) | 0)
-  if (!hasFace(ctx.prim, face)) return 0
-  return ctx.prim.params.faces[face]!.textureRotation
-}
+export const llSetTexture: BuiltinImpl = (ctx, args) => llSetLinkTexture(ctx, [LINK_THIS, ...args])
+export const llGetTexture = faceGetter<string>(NULL_KEY, (p, f) => textureName(p, p.params.faces[f]!.texture))
+export const llGetTextureOffset = faceGetter(ZERO_VECTOR, (p, f) => p.params.faces[f]!.textureOffsets)
+export const llGetTextureScale = faceGetter(ZERO_VECTOR, (p, f) => p.params.faces[f]!.textureRepeats)
+export const llGetTextureRot = faceGetter(0, (p, f) => p.params.faces[f]!.textureRotation)
 
 export const llScaleTexture: BuiltinImpl = (ctx, args) => {
-  const u = num(args[0])
-  const v = num(args[1])
-  const face = num(args[2], ALL_SIDES) | 0
-  const list = faceIndices(ctx.prim.params, face)
-  for (const f of list) ctx.prim.params.faces[f]!.textureRepeats = { x: u, y: v, z: 0 }
+  const u = num(args[0]), v = num(args[1]), face = num(args[2], ALL_SIDES) | 0
+  for (const f of faceIndices(ctx.prim.params, face)) ctx.prim.params.faces[f]!.textureRepeats = { x: u, y: v, z: 0 }
   return undefined
 }
 export const llOffsetTexture: BuiltinImpl = (ctx, args) => {
-  const u = num(args[0])
-  const v = num(args[1])
-  const face = num(args[2], ALL_SIDES) | 0
-  const list = faceIndices(ctx.prim.params, face)
-  for (const f of list) ctx.prim.params.faces[f]!.textureOffsets = { x: u, y: v, z: 0 }
+  const u = num(args[0]), v = num(args[1]), face = num(args[2], ALL_SIDES) | 0
+  for (const f of faceIndices(ctx.prim.params, face)) ctx.prim.params.faces[f]!.textureOffsets = { x: u, y: v, z: 0 }
   return undefined
 }
 export const llRotateTexture: BuiltinImpl = (ctx, args) => {
-  const angle = num(args[0])
-  const face = num(args[1], ALL_SIDES) | 0
-  const list = faceIndices(ctx.prim.params, face)
-  for (const f of list) ctx.prim.params.faces[f]!.textureRotation = angle
+  const angle = num(args[0]), face = num(args[1], ALL_SIDES) | 0
+  for (const f of faceIndices(ctx.prim.params, face)) ctx.prim.params.faces[f]!.textureRotation = angle
   return undefined
 }
 
@@ -234,16 +133,9 @@ function raiseSitterColorChanged(ctx: CallContext, link: number): void {
   if (ctx.linkset.linksFrom(ctx.prim, link).sitter) raisePrimChanged(ctx.linkset.prims[0]!, CHANGED_COLOR)
 }
 
-/* ------------------------------------------------------------------ */
-/*  Link variants                                                      */
-/* ------------------------------------------------------------------ */
-
 export const llSetLinkColor: BuiltinImpl = (ctx, args) => {
-  const link = num(args[0]) | 0
-  const color = vecOf(args[1])
-  const face = num(args[2], ALL_SIDES) | 0
-  // Wiki: only color is set; per-face alpha is preserved.
-  for (const p of targets(ctx.linkset, ctx.prim.linkNumber, link)) {
+  const link = num(args[0]) | 0, color = vecOf(args[1]), face = num(args[2], ALL_SIDES) | 0
+  for (const p of ctx.linkset.resolveTargets(ctx.prim.linkNumber, link)) {
     for (const f of faceIndices(p.params, face)) p.params.faces[f]!.color = { x: color.x, y: color.y, z: color.z }
     raisePrimChanged(p, CHANGED_COLOR)
   }
@@ -251,10 +143,8 @@ export const llSetLinkColor: BuiltinImpl = (ctx, args) => {
   return undefined
 }
 export const llSetLinkAlpha: BuiltinImpl = (ctx, args) => {
-  const link = num(args[0]) | 0
-  const alpha = num(args[1], 1)
-  const face = num(args[2], ALL_SIDES) | 0
-  for (const p of targets(ctx.linkset, ctx.prim.linkNumber, link)) {
+  const link = num(args[0]) | 0, alpha = num(args[1], 1), face = num(args[2], ALL_SIDES) | 0
+  for (const p of ctx.linkset.resolveTargets(ctx.prim.linkNumber, link)) {
     for (const f of faceIndices(p.params, face)) p.params.faces[f]!.alpha = alpha
     raisePrimChanged(p, CHANGED_COLOR)
   }
@@ -262,69 +152,45 @@ export const llSetLinkAlpha: BuiltinImpl = (ctx, args) => {
   return undefined
 }
 export const llSetLinkTexture: BuiltinImpl = (ctx, args) => {
-  const link = num(args[0]) | 0
-  const name = str(args[1])
-  const face = num(args[2], ALL_SIDES) | 0
+  const link = num(args[0]) | 0, name = str(args[1]), face = num(args[2], ALL_SIDES) | 0
   const key = textureKey(ctx.prim, name)
   if (key === null || key === NULL_KEY) {
     sayError(ctx, `Could not find texture '${name}'.`)
     ctx.sleep(1000)
     return undefined
   }
-  for (const p of targets(ctx.linkset, ctx.prim.linkNumber, link)) {
+  for (const p of ctx.linkset.resolveTargets(ctx.prim.linkNumber, link)) {
     for (const f of faceIndices(p.params, face)) p.params.faces[f]!.texture = key
   }
   return undefined
 }
 
-export const llSetTextureAnim: BuiltinImpl = (ctx, args) => {
-  ctx.prim.params.textureAnim = {
-    mode: num(args[0]) | 0,
-    face: num(args[1]) | 0,
-    sizex: num(args[2]) | 0,
-    sizey: num(args[3]) | 0,
-    start: num(args[4]),
-    length: num(args[5]),
-    rate: num(args[6]),
-  }
-  return undefined
-}
+export const llSetTextureAnim: BuiltinImpl = (ctx, args) => llSetLinkTextureAnim(ctx, [LINK_THIS, ...args])
 export const llSetLinkTextureAnim: BuiltinImpl = (ctx, args) => {
   const link = num(args[0]) | 0
   const anim = {
-    mode: num(args[1]) | 0,
-    face: num(args[2]) | 0,
-    sizex: num(args[3]) | 0,
-    sizey: num(args[4]) | 0,
-    start: num(args[5]),
-    length: num(args[6]),
-    rate: num(args[7]),
+    mode: num(args[1]) | 0, face: num(args[2]) | 0,
+    sizex: num(args[3]) | 0, sizey: num(args[4]) | 0,
+    start: num(args[5]), length: num(args[6]), rate: num(args[7]),
   }
-  // In-world, texture animation reaches seated avatars as the link sound calls do.
+  // Texture animation reaches seated avatars, like link sound calls.
   for (const target of ctx.linkset.linksWithSitters(ctx.prim, link)) {
     if (isPrim(target)) target.params.textureAnim = { ...anim }
     else target.textureAnim = { ...anim }
   }
   return undefined
 }
-/**
- * Same effect as llSetLinkTextureAnim per the wiki. Kept as a distinct
- * function (not an alias) so call-log telemetry / mocks can key on
- * function identity.
- */
-export const llSetLinkTextureAnimOverrideMe: BuiltinImpl = (ctx, args) =>
-  llSetLinkTextureAnim(ctx, args)
+// Kept distinct (not an alias) so call-log telemetry and mocks key on function identity.
+export const llSetLinkTextureAnimOverrideMe: BuiltinImpl = (ctx, args) => llSetLinkTextureAnim(ctx, args)
 
 export const llSetLinkGLTFOverrides: BuiltinImpl = (ctx, args) => {
-  const link = num(args[0]) | 0
-  const face = num(args[1]) | 0
-  const params = args[2] as ReadonlyArray<LslValue>
+  const link = num(args[0]) | 0, face = num(args[1]) | 0, params = args[2] as ReadonlyArray<LslValue>
   const error = rejectGltfOverrides(params)
   if (error !== null) {
     sayOwnerError(ctx, error)
     return undefined
   }
-  for (const p of targets(ctx.linkset, ctx.prim.linkNumber, link)) {
+  for (const p of ctx.linkset.resolveTargets(ctx.prim.linkNumber, link)) {
     for (const f of faceIndices(p.params, face)) {
       const fa = p.params.faces[f]!
       if (fa.renderMaterial !== NULL_KEY) setGltfOverrides(fa.gltf, params)
@@ -334,15 +200,15 @@ export const llSetLinkGLTFOverrides: BuiltinImpl = (ctx, args) => {
 }
 
 export const llSetLinkRenderMaterial: BuiltinImpl = (ctx, args) => {
-  const link = num(args[0]) | 0
-  const material = str(args[1])
-  const face = num(args[2], ALL_SIDES) | 0
+  const link = num(args[0]) | 0, material = str(args[1]), face = num(args[2], ALL_SIDES) | 0
   const key = material === '' ? null : renderMaterialKey(ctx.prim, material)
   if (key === null) {
     sayError(ctx, `Could not find render material '${material}'.`)
     return undefined
   }
-  for (const p of targets(ctx.linkset, ctx.prim.linkNumber, link)) setPrimParamWithChanged(p, PRIM_RENDER_MATERIAL, [face, material], 0, ctx.prim)
+  for (const p of ctx.linkset.resolveTargets(ctx.prim.linkNumber, link)) {
+    setPrimParamWithChanged(p, PRIM_RENDER_MATERIAL, [face, material], 0, ctx.prim)
+  }
   return undefined
 }
 export const llIsLinkGLTFMaterial: BuiltinImpl = (ctx, args) => {
@@ -354,25 +220,15 @@ export const llIsLinkGLTFMaterial: BuiltinImpl = (ctx, args) => {
 }
 export const llSetRenderMaterial: BuiltinImpl = (ctx, args) =>
   llSetLinkRenderMaterial(ctx, [LINK_THIS, args[0] ?? '', args[1] ?? ALL_SIDES])
-export const llGetRenderMaterial: BuiltinImpl = (ctx, args) => {
-  const face = Math.max(0, num(args[0], 0) | 0)
-  if (!hasFace(ctx.prim, face)) return NULL_KEY
-  return materialName(ctx.prim, ctx.prim.params.faces[face]!.renderMaterial)
-}
-
-/* ------------------------------------------------------------------ */
-/*  Status / click / omega / physics material / passes                 */
-/* ------------------------------------------------------------------ */
+export const llGetRenderMaterial = faceGetter<string>(NULL_KEY, (p, f) => materialName(p, p.params.faces[f]!.renderMaterial))
 
 export const llSetStatus: BuiltinImpl = (ctx, args) => {
-  const flag = num(args[0]) | 0
-  const value = num(args[1]) !== 0
   const physical = !!(ctx.prim.statusFlags & STATUS_PHYSICS)
-  ctx.prim.setStatus(flag, value)
+  ctx.prim.setStatus(num(args[0]) | 0, num(args[1]) !== 0)
   physicsSwitched(ctx.linkset, physical)
   return undefined
 }
-// In-world, a mask reads only its first flag in this order; other bits are ignored.
+// Reads only the first matching flag in priority order; remaining bits are ignored.
 const STATUS_READ_ORDER = [
   STATUS_DIE_AT_NO_ENTRY, STATUS_BLOCK_GRAB_OBJECT, STATUS_DIE_AT_EDGE, STATUS_RETURN_AT_EDGE, STATUS_BLOCK_GRAB,
   STATUS_SANDBOX, STATUS_ROTATE_Z, STATUS_ROTATE_Y, STATUS_ROTATE_X, STATUS_PHANTOM, STATUS_PHYSICS,
@@ -383,10 +239,8 @@ export const llGetStatus: BuiltinImpl = (ctx, args) => {
   return first !== undefined && (ctx.prim.statusFlags & first) !== 0 ? 1 : 0
 }
 export const llSetLinkStatus: BuiltinImpl = (ctx, args) => {
-  const link = num(args[0]) | 0
-  const flag = num(args[1]) | 0
-  const value = num(args[2]) !== 0
-  for (const p of targets(ctx.linkset, ctx.prim.linkNumber, link)) p.setStatus(flag, value)
+  const link = num(args[0]) | 0, flag = num(args[1]) | 0, value = num(args[2]) !== 0
+  for (const p of ctx.linkset.resolveTargets(ctx.prim.linkNumber, link)) p.setStatus(flag, value)
   return undefined
 }
 
@@ -401,10 +255,6 @@ export const llTargetOmega: BuiltinImpl = (ctx, args) => {
 }
 
 export const llSetPhysicsMaterial: BuiltinImpl = (ctx, args) => {
-  // mask bitfield selects which fields the call updates; the rest are
-  // preserved. DENSITY=0x1, FRICTION=0x2, RESTITUTION=0x4, GRAVITY_MULTIPLIER=0x8.
-  // mask is a transient selector for *this* call, not a persistent
-  // property of the material — don't store it.
   const mask = num(args[0]) | 0
   const m = ctx.prim.params.physicsMaterial
   let failed = false
@@ -434,42 +284,20 @@ export const llPassTouches: BuiltinImpl = (ctx, args) => {
   return undefined
 }
 
-/* ------------------------------------------------------------------ */
-/*  Sit                                                                */
-/* ------------------------------------------------------------------ */
-
-export const llSitTarget: BuiltinImpl = (ctx, args) => {
-  const offset = vecOf(args[0])
-  const rot = rotOf(args[1])
-  // LSL: zero offset disables the sit target.
-  const enabled = !(offset.x === 0 && offset.y === 0 && offset.z === 0)
-  ctx.prim.setPrimParam(PRIM_SIT_TARGET, [enabled ? 1 : 0, offset, rot], 0)
-  return undefined
-}
+export const llSitTarget: BuiltinImpl = (ctx, args) => llLinkSitTarget(ctx, [LINK_THIS, ...args])
 export const llLinkSitTarget: BuiltinImpl = (ctx, args) => {
-  const link = num(args[0]) | 0
-  const offset = vecOf(args[1])
-  const rot = rotOf(args[2])
+  const link = num(args[0]) | 0, offset = vecOf(args[1]), rot = rotOf(args[2])
   const enabled = !(offset.x === 0 && offset.y === 0 && offset.z === 0)
-  // Takes one link: every negative number but LINK_THIS is the first other link.
   ctx.linkset.onePrim(ctx.prim, link)?.setPrimParam(PRIM_SIT_TARGET, [enabled ? 1 : 0, offset, rot], 0)
   return undefined
 }
-export const llAvatarOnSitTarget: BuiltinImpl = () => NULL_KEY
-export const llAvatarOnLinkSitTarget: BuiltinImpl = () => NULL_KEY
 
 export const llSetLinkSitFlags: BuiltinImpl = (ctx, args) => {
-  const link = num(args[0]) | 0
-  const flags = num(args[1]) | 0
-  for (const p of targets(ctx.linkset, ctx.prim.linkNumber, link)) {
-    p.setPrimParam(PRIM_SIT_FLAGS, [flags], 0)
-  }
+  const link = num(args[0]) | 0, flags = num(args[1]) | 0
+  for (const p of ctx.linkset.resolveTargets(ctx.prim.linkNumber, link)) p.setPrimParam(PRIM_SIT_FLAGS, [flags], 0)
   return undefined
 }
 export const llGetLinkSitFlags: BuiltinImpl = (ctx, args) => {
-  const link = num(args[0]) | 0
-  // Takes one link, like llLinkSitTarget.
-  const prim = ctx.linkset.onePrim(ctx.prim, link)
+  const prim = ctx.linkset.onePrim(ctx.prim, num(args[0]) | 0)
   return prim ? sitFlagsOf(prim.params) : 0
 }
-

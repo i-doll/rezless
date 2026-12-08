@@ -1,6 +1,7 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
 import type { LslValue, Vector } from '../values/types.js'
-import { llGetVel as initialVelocity, llGetForce as rezForce } from './rez.js'
+import { rezInitialVelocity as initialVelocity, rezInitialForce as rezForce } from './rez.js'
+import { findPrimInRegion } from './helpers.js'
 import { setMoving } from './motion.js'
 
 export type PhysicsRequestName =
@@ -33,9 +34,10 @@ export interface PhysicsState {
   energy: number
 }
 
-function capture(name: PhysicsRequestName): BuiltinImpl {
+function capture(name: PhysicsRequestName, apply?: (ctx: CallContext, args: ReadonlyArray<LslValue>) => void): BuiltinImpl {
   return (ctx, args) => {
     ctx.prim.physics.requests.push({ name, args: structuredClone(args) })
+    apply?.(ctx, args)
     return undefined
   }
 }
@@ -47,23 +49,11 @@ export const llSetForceAndTorque = capture('llSetForceAndTorque')
 export const llSetVelocity = capture('llSetVelocity')
 export const llSetAngularVelocity = capture('llSetAngularVelocity')
 
-const impulse = capture('llApplyImpulse'), push = capture('llPushObject')
-
-/** An impulse sets a physical object at rest moving (see setMoving). */
-export const llApplyImpulse: BuiltinImpl = (ctx, args) => {
-  impulse(ctx, args)
-  setMoving(ctx.linkset)
-  return undefined
-}
-
-/** A push sets the physical object it reaches moving, the pushing object's own too (see setMoving). */
-export const llPushObject: BuiltinImpl = (ctx, args) => {
-  push(ctx, args)
-  const key = String(args[0]).toLowerCase()
-  const target = ctx.linkset.peers.find(l => !l.dead && l.region === ctx.linkset.region && l.prims.some(p => p.key.toLowerCase() === key))
+export const llApplyImpulse = capture('llApplyImpulse', (ctx) => setMoving(ctx.linkset))
+export const llPushObject = capture('llPushObject', (ctx, args) => {
+  const target = findPrimInRegion(ctx, String(args[0]))?.linkset
   if (target) setMoving(target)
-  return undefined
-}
+})
 
 const root = (ctx: CallContext) => ctx.linkset.prims[0]!
 export const llGetForce: BuiltinImpl = (ctx, args) => ({ ...root(ctx).physics.force ?? rezForce(ctx, args) as Vector })
@@ -76,24 +66,11 @@ export const llGetMassMKS: BuiltinImpl = ctx => root(ctx).physics.massMKS
 export const llGetCenterOfMass: BuiltinImpl = ctx => ({ ...root(ctx).physics.centerOfMass ?? root(ctx).regionPosition() })
 export const llGetEnergy: BuiltinImpl = ctx => root(ctx).physics.energy
 
-/** Last requested settings and history; no gravity or hover integration. */
-export const llSetBuoyancy: BuiltinImpl = (ctx, args) => {
-  capture('llSetBuoyancy')(ctx, args)
-  ctx.prim.buoyancy = args[0] as number
-  return undefined
-}
-export const llSetHoverHeight: BuiltinImpl = (ctx, args) => {
-  capture('llSetHoverHeight')(ctx, args)
+export const llSetBuoyancy = capture('llSetBuoyancy', (ctx, args) => { ctx.prim.buoyancy = args[0] as number })
+export const llSetHoverHeight = capture('llSetHoverHeight', (ctx, args) => {
   ctx.prim.hover = { height: args[0] as number, water: args[1] as number, tau: args[2] as number }
-  return undefined
-}
-export const llGroundRepel: BuiltinImpl = (ctx, args) => {
-  capture('llGroundRepel')(ctx, args)
+})
+export const llGroundRepel = capture('llGroundRepel', (ctx, args) => {
   ctx.prim.groundRepel = { height: args[0] as number, water: args[1] as number, tau: args[2] as number }
-  return undefined
-}
-export const llStopHover: BuiltinImpl = (ctx, args) => {
-  capture('llStopHover')(ctx, args)
-  ctx.prim.hover = null
-  return undefined
-}
+})
+export const llStopHover = capture('llStopHover', (ctx) => { ctx.prim.hover = null })

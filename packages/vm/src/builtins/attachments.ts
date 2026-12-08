@@ -6,10 +6,10 @@ import { conjugate, rotateVector } from '../values/ops.js'
 import { ruleElementType, uniformList } from '../values/list-types.js'
 import { PERMISSION_ATTACH, PERMISSION_TRACK_CAMERA, CHANGED_OWNER, PERM_TRANSFER } from '../generated/constants.js'
 import { sayError } from './debug.js'
+import { sameKey } from './helpers.js'
 import { isAgentInRegion } from './viewer.js'
 import { effectiveCamera } from './camera.js'
 
-const sameKey = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const isHUD = (point: number) => point >= 31 && point <= 38
 
 function localAgent(ctx: CallContext, key: string): boolean {

@@ -30,9 +30,12 @@ function sluaReport() {
 }
 
 /** Run the rezless-coverage CLI in this process, as `node cli.js ...args` would. */
-async function runCli(args: string[]): Promise<string> {
+async function runCli(args: string[], out?: string[]): Promise<string> {
   const argv = process.argv
-  const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+  const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+    out?.push(String(chunk))
+    return true
+  })
   try {
     process.argv = ['node', 'rezless-coverage', ...args]
     vi.resetModules()
@@ -91,5 +94,38 @@ describe('rezless-coverage CLI', () => {
     await runCli(['--dump-dir', dumps, '-o', lsl, '--slua-output', slua, '--silent'])
     expect(fs.existsSync(lsl)).toBe(false)
     expect(fs.existsSync(path.join(slua, 'lcov.info'))).toBe(true)
+  })
+
+  it('preserves dumps with --keep-dumps, includes inline scripts with --include-fixtures, and warns on malformed dumps', async () => {
+    const dumps = tmpdir('rezless-cli-keep-')
+    const lsl = path.join(dir, 'keep-lsl')
+    const slua = path.join(dir, 'keep-slua')
+    const s = new Script(parse(LSL, '<inline>').script, { filename: '<inline>', source: LSL, coverage: true })
+    s.start()
+    fs.writeFileSync(path.join(dumps, 'w.json'), JSON.stringify([s.coverage!]))
+    fs.writeFileSync(path.join(dumps, 'bad.json'), '{not json')
+    const errors = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    await runCli(['--dump-dir', dumps, '-o', lsl, '--slua-output', slua, '--keep-dumps', '--include-fixtures', '--silent'])
+    expect(fs.readFileSync(path.join(lsl, 'lcov.info'), 'utf8')).toContain('<inline>')
+    expect(fs.readdirSync(dumps).sort()).toEqual(['bad.json', 'w.json'])
+    expect(errors.mock.calls.map((c) => String(c[0])).join('')).toContain('skipping malformed dump')
+  })
+
+  it('prints usage for --help and exits 0', async () => {
+    const out: string[] = []
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit ${code}`)
+    })
+    await expect(runCli(['--help'], out)).rejects.toThrow('exit 0')
+    expect(out.join('')).toContain('Usage: rezless-coverage')
+  })
+
+  it('rejects unknown arguments with exit 2', async () => {
+    const errors = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit ${code}`)
+    })
+    await expect(runCli(['--bogus'])).rejects.toThrow('exit 2')
+    expect(errors.mock.calls.map((c) => String(c[0])).join('')).toContain('unknown argument: --bogus')
   })
 })

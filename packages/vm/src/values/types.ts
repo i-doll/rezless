@@ -1,13 +1,4 @@
-/**
- * LSL value types as represented at runtime.
- *
- * LSL has 7 value types: integer, float, string, key, vector, rotation, list.
- * Internally we use raw JS values (number / string / Vector / Rotation / array)
- * and carry the LSL type tag alongside in `EvalResult`. Tagging the type
- * separately keeps the public boundary (call log, ll* builtin args) simple
- * while still letting arithmetic and coercion know whether a number is an
- * integer or a float.
- */
+/** LSL runtime value types (raw JS values paired with `LslType` in `EvalResult`). */
 
 export type LslType =
   | 'integer'
@@ -51,21 +42,13 @@ export const NULL_KEY = '00000000-0000-0000-0000-000000000000'
 export function defaultValueFor(type: LslType): LslValue | undefined {
   switch (type) {
     case 'integer':
-      return 0
-    case 'float':
-      return 0
-    case 'string':
-      return ''
-    case 'key':
-      return NULL_KEY
-    case 'vector':
-      return ZERO_VECTOR
-    case 'rotation':
-      return ZERO_ROTATION
-    case 'list':
-      return []
-    case 'void':
-      return undefined
+    case 'float': return 0
+    case 'string': return ''
+    case 'key': return NULL_KEY
+    case 'vector': return ZERO_VECTOR
+    case 'rotation': return ZERO_ROTATION
+    case 'list': return []
+    case 'void': return undefined
   }
 }
 
@@ -73,36 +56,15 @@ export function defaultEvalFor(type: LslType): EvalResult {
   return { value: defaultValueFor(type) ?? 0, type }
 }
 
-/** Truncate a JS number to LSL's 32-bit signed integer semantics. */
-export function toInt32(n: number): number {
-  // `| 0` does ToInt32; clamp NaN/Infinity to 0 first to mirror LSL's behaviour.
-  if (!Number.isFinite(n)) return 0
-  return n | 0
-}
+/** Truncate a JS number to LSL's 32-bit signed integer semantics (NaN/Infinity → 0). */
+export const toInt32 = (n: number): number => n | 0
 
-export function isVector(v: LslValue): v is Vector {
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    !Array.isArray(v) &&
-    'x' in v &&
-    'y' in v &&
-    'z' in v &&
-    !('s' in v)
-  )
-}
+const isTuple = (v: LslValue): v is Vector | Rotation =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && 'x' in v && 'y' in v && 'z' in v
 
-export function isRotation(v: LslValue): v is Rotation {
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    !Array.isArray(v) &&
-    'x' in v &&
-    'y' in v &&
-    'z' in v &&
-    's' in v
-  )
-}
+export const isVector = (v: LslValue): v is Vector => isTuple(v) && !('s' in v)
+
+export const isRotation = (v: LslValue): v is Rotation => isTuple(v) && 's' in v
 
 /** Round a JS number to LSL's 32-bit float. A NaN is returned as it is, keeping its sign. */
 export const toFloat32 = (n: number) => (n === n ? Math.fround(n) : n)

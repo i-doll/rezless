@@ -14,18 +14,15 @@ export type {
   LoadedLinkset,
 } from './loadLinkset.js'
 
-// LslCoverageReporter is intentionally NOT re-exported here — importing it
-// pulls in every format module (lcov / istanbul / html / summary / console),
-// `node:fs`, and `node:path`. Test files don't need any of that. Import it
-// from the dedicated subpath in vitest.config.ts only:
-//   import { LslCoverageReporter } from '@rezless/vitest/reporter'
+// LslCoverageReporter is intentionally kept out of the main entrypoint so test files
+// don't pull in coverage report formatters; import it from '@rezless/vitest/reporter' in vitest.config.ts.
 
-export { loadRlvPair, rlvExpectationFor, seedRlvInventory, setRlvViewerReady, resetRlvViewerSession, setRlvObjectAvailable } from './rlv.js'
+export {
+  loadRlvPair,
+  rlvExpectationFor,
+  seedRlvInventory,
+  setRlvViewerReady,
+  resetRlvViewerSession,
+  setRlvObjectAvailable,
+} from './rlv.js'
 export type { RlvFixture, RlvExpectation, RlvExpectations } from './rlv.js'
-export { respondRlvInventoryOffer } from './rlv.js'
-export type { RlvInventoryOfferDecision, RlvInventoryOfferResult } from './rlv.js'
-
-export { receivedChatLog, receivedIMLog } from '@rezless/vm'
-export type { ReceivedChat, ReceivedChatSpeaker, ReceivedIM } from '@rezless/vm'
-
-export type { RlvEnvironmentConfig, RlvEnvironmentSky, RlvEnvironmentPreset } from './rlv.js'

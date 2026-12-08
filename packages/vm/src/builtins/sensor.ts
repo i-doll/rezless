@@ -5,6 +5,7 @@ import type { WorldEntity } from '../world.js'
 import type { Vector } from '../values/types.js'
 import { NULL_KEY, ZERO_VECTOR } from '../values/types.js'
 import { rotateVector } from '../values/ops.js'
+import { isKey } from './helpers.js'
 
 interface Scan {
   name: string
@@ -123,7 +124,7 @@ function query(args: Parameters<BuiltinImpl>[1]): Scan {
   const key = String(args[1])
   return {
     name: String(args[0]),
-    key: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key) ? key.toLowerCase() : NULL_KEY,
+    key: isKey(key) ? key.toLowerCase() : NULL_KEY,
     type: Number(args[2]), radius: Math.min(Number(args[3]), 96), arc: Number(args[4]),
   }
 }
@@ -189,18 +190,13 @@ function scan(script: Script, task: SensorTask): void {
     } })
   }
   const detected = found.sort((a, b) => a.distance - b.distance).slice(0, 32).map((f) => f.entry)
-  // A sleeping handler holds back the latest completed result, rather than a backlog of scans.
-  // In-world: a repeating sensor that found its target and then lost it during one sleep gave
-  // one no_sensor after it, and one that lost it and then found it one sensor event. A result
-  // released by an earlier wake or handler kept its place and ran ahead of the new one.
+  // Sleeping handlers keep only the latest scan; results already released ahead of it remain.
   const event = detected.length ? 'sensor' : 'no_sensor'
   const payload = { num_detected: detected.length, detected }
   const clock = script.linkset.clock
   const since = script.handlerStartedAt
   const waiting = task.waiting
-  // In-world: under llMinEventDelay(3.0), with the target found and lost on alternate 1 s
-  // scans, each event read the last scan before it: no_sensor, sensor, no_sensor, sensor.
-  // A result this sensor queued is replaced whatever its kind.
+  // Replaces any queued result from this sensor regardless of kind (e.g. under llMinEventDelay).
   clock.purgeWhere((e) => e.target === script && (since === undefined || clock.heldBack(e, since)) &&
     (e.event === event || (waiting !== undefined && e.payload === waiting)))
   task.waiting = payload

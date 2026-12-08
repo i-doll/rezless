@@ -324,26 +324,8 @@ function slice<T>(arr: ReadonlyArray<T>, start: number, count: number): T[] {
   return arr.slice(start, end)
 }
 
-export const llLinksetDataWrite: BuiltinImpl = (ctx, args) => {
-  const name = (args[0] as string | undefined) ?? ''
-  const value = (args[1] as string | undefined) ?? ''
-  if (name === '') return LINKSETDATA_ENOKEY
-  const store = ctx.state.linksetData
-  const existing = store.get(name)
-  if (existing && existing.password !== '') return LINKSETDATA_EPROTECTED
-  if (value === '') {
-    if (!existing) return LINKSETDATA_NOTFOUND
-    store.delete(name)
-    fireEvent(ctx, LINKSETDATA_DELETE, name, '')
-    return LINKSETDATA_OK
-  }
-  if (existing && existing.value === value) return LINKSETDATA_NOUPDATE
-  const entry = { value, password: '' }
-  if (!fits(ctx, name, entry)) return LINKSETDATA_EMEMORY
-  store.set(name, entry)
-  fireEvent(ctx, LINKSETDATA_UPDATE, name, value)
-  return LINKSETDATA_OK
-}
+export const llLinksetDataWrite: BuiltinImpl = (ctx, args) =>
+  llLinksetDataWriteProtected(ctx, [args[0] ?? '', args[1] ?? '', ''])
 
 export const llLinksetDataWriteProtected: BuiltinImpl = (ctx, args) => {
   const name = (args[0] as string | undefined) ?? ''
@@ -367,42 +349,24 @@ export const llLinksetDataWriteProtected: BuiltinImpl = (ctx, args) => {
   const entry = { value, password }
   if (!fits(ctx, name, entry)) return LINKSETDATA_EMEMORY
   store.set(name, entry)
-  // The resulting entry's protection state — not the function name — decides
-  // whether the UPDATE event blanks the value. WriteProtected with an empty
-  // password creates an unprotected entry and so must carry the value, same
-  // as llLinksetDataWrite.
+  // Empty-password WriteProtected creates an unprotected entry, so UPDATE carries the value.
   fireEvent(ctx, LINKSETDATA_UPDATE, name, password === '' ? value : '')
   return LINKSETDATA_OK
 }
 
-export const llLinksetDataRead: BuiltinImpl = (ctx, args) => {
-  const name = (args[0] as string | undefined) ?? ''
-  const entry = ctx.state.linksetData.get(name)
-  if (!entry) return ''
-  if (entry.password !== '') return ''
-  return entry.value
-}
+export const llLinksetDataRead: BuiltinImpl = (ctx, args) =>
+  llLinksetDataReadProtected(ctx, [args[0] ?? '', ''])
 
 export const llLinksetDataReadProtected: BuiltinImpl = (ctx, args) => {
   const name = (args[0] as string | undefined) ?? ''
   const password = (args[1] as string | undefined) ?? ''
   const entry = ctx.state.linksetData.get(name)
-  if (!entry) return ''
-  if (entry.password !== password) return ''
+  if (!entry || entry.password !== password) return ''
   return entry.value
 }
 
-export const llLinksetDataDelete: BuiltinImpl = (ctx, args) => {
-  const name = (args[0] as string | undefined) ?? ''
-  if (name === '') return LINKSETDATA_ENOKEY
-  const store = ctx.state.linksetData
-  const entry = store.get(name)
-  if (!entry) return LINKSETDATA_NOTFOUND
-  if (entry.password !== '') return LINKSETDATA_EPROTECTED
-  store.delete(name)
-  fireEvent(ctx, LINKSETDATA_DELETE, name, '')
-  return LINKSETDATA_OK
-}
+export const llLinksetDataDelete: BuiltinImpl = (ctx, args) =>
+  llLinksetDataDeleteProtected(ctx, [args[0] ?? '', ''])
 
 export const llLinksetDataDeleteProtected: BuiltinImpl = (ctx, args) => {
   const name = (args[0] as string | undefined) ?? ''

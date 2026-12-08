@@ -1,7 +1,9 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
+import type { WorldAvatar } from '../world.js'
 import { getRlvFov, getRlvCameraControlPose, getRlvCameraPosition, seatedCameraPosition } from '../rlv/camera.js'
 import { rotateVector } from '../values/ops.js'
 import { llAxes2Rot } from './math.js'
+import { getOrInit, sameKey } from './helpers.js'
 import type { LslValue, Rotation, Vector } from '../values/types.js'
 import { NULL_KEY, vec, ZERO_ROTATION, ZERO_VECTOR } from '../values/types.js'
 import { sayOwnerError } from './debug.js'
@@ -23,49 +25,39 @@ export function defaultCamera(): Camera {
 const tracking = (ctx: CallContext) => (ctx.state.permissions.granted & PERMISSION_TRACK_CAMERA) !== 0
 const controlling = (ctx: CallContext) => (ctx.state.permissions.granted & PERMISSION_CONTROL_CAMERA) !== 0
 
-/** Seat offsets are captured by World when the avatar sits, then follow the prim. */
-function seatedCamera(ctx: CallContext): Pick<Camera, 'pos' | 'rot'> | null {
-  const avatar = ctx.linkset.world?.avatars.find(a => a.key.toLowerCase() === ctx.state.permissions.agent.toLowerCase())
-  const pos = avatar ? seatedCameraPosition(avatar) : undefined
-  if (!pos) return null
-  const { eye, at } = avatar!.sittingCamera!
-  const rotation = avatar!.sittingOn!.regionRotation()
-  const direction = rotateVector({ x: at.x - eye.x, y: at.y - eye.y, z: at.z - eye.z }, rotation)
+function rotationFromForward(ctx: CallContext, direction: Vector): Rotation | undefined {
   const length = Math.hypot(direction.x, direction.y, direction.z)
+  if (length === 0) return undefined
   const forward = vec(direction.x / length, direction.y / length, direction.z / length)
   const horizontal = Math.hypot(forward.x, forward.y)
   const left = horizontal === 0 ? vec(0, 1, 0) : vec(-forward.y / horizontal, forward.x / horizontal, 0)
   const up = vec(-forward.z * left.y, forward.z * left.x, forward.x * left.y - forward.y * left.x)
-  return {
-    pos,
-    rot: llAxes2Rot(ctx, [forward, left, up]) as Rotation,
-  }
+  return llAxes2Rot(ctx, [forward, left, up]) as Rotation
+}
+
+function seatedCamera(ctx: CallContext, avatar: WorldAvatar | undefined): Pick<Camera, 'pos' | 'rot'> | null {
+  const pos = avatar ? seatedCameraPosition(avatar) : undefined
+  if (!pos) return null
+  const { eye, at } = avatar!.sittingCamera!
+  const direction = rotateVector({ x: at.x - eye.x, y: at.y - eye.y, z: at.z - eye.z }, avatar!.sittingOn!.regionRotation())
+  return { pos, rot: rotationFromForward(ctx, direction)! }
 }
 
 /** Pose shared by camera reads and consumers such as HUD projection. */
 export function effectiveCamera(ctx: CallContext): Camera {
-  const avatar = ctx.linkset.world?.avatars.find(a => a.key.toLowerCase() === ctx.state.permissions.agent.toLowerCase())
-  const lens = avatar && avatar.viewer.profile !== 'disabled' ? { fov: getRlvFov(avatar) } : {}
-  const control = avatar && avatar.viewer.profile !== 'disabled' ? getRlvCameraControlPose(avatar) : undefined
-  const seated = seatedCamera(ctx)
-  const pose = { ...ctx.state.camera, ...seated, ...lens }
-  if (avatar && avatar.viewer.profile !== 'disabled') pose.pos = getRlvCameraPosition(avatar, control?.pos ?? pose.pos)
+  const avatar = ctx.linkset.world?.avatars.find((a) => sameKey(a.key, ctx.state.permissions.agent))
+  const rlv = avatar && avatar.viewer.profile !== 'disabled'
+  const lens = rlv ? { fov: getRlvFov(avatar) } : {}
+  const control = rlv ? getRlvCameraControlPose(avatar) : undefined
+  const pose = { ...ctx.state.camera, ...seatedCamera(ctx, avatar), ...lens }
+  if (rlv) pose.pos = getRlvCameraPosition(avatar, control?.pos ?? pose.pos)
   if (control) {
-    const direction = vec(control.focus.x - pose.pos.x, control.focus.y - pose.pos.y, control.focus.z - pose.pos.z)
-    const length = Math.hypot(direction.x, direction.y, direction.z)
-    if (length > 0) {
-      const forward = vec(direction.x / length, direction.y / length, direction.z / length)
-      const horizontal = Math.hypot(forward.x, forward.y)
-      const left = horizontal === 0 ? vec(0, 1, 0) : vec(-forward.y / horizontal, forward.x / horizontal, 0)
-      const up = vec(-forward.z * left.y, forward.z * left.x, forward.x * left.y - forward.y * left.x)
-      pose.rot = llAxes2Rot(ctx, [forward, left, up]) as Rotation
-    }
+    const rot = rotationFromForward(ctx, vec(control.focus.x - pose.pos.x, control.focus.y - pose.pos.y, control.focus.z - pose.pos.z))
+    if (rot) pose.rot = rot
   }
   return pose
 }
 
-// Without PERMISSION_TRACK_CAMERA a read returns zero. A script that holds a permission key tells
-// its owner; one with no key says nothing.
 function track(ctx: CallContext, what: string): boolean {
   if (tracking(ctx)) return true
   if (ctx.state.permissions.agent !== NULL_KEY) {
@@ -74,32 +66,18 @@ function track(ctx: CallContext, what: string): boolean {
   return false
 }
 
-/** llGetCameraPos() — ZERO_VECTOR without PERMISSION_TRACK_CAMERA. */
 export const llGetCameraPos: BuiltinImpl = (ctx) => (track(ctx, 'position') ? effectiveCamera(ctx).pos : ZERO_VECTOR)
-
-/** llGetCameraRot() — ZERO_ROTATION without PERMISSION_TRACK_CAMERA. */
 export const llGetCameraRot: BuiltinImpl = (ctx) => (track(ctx, 'rotation') ? effectiveCamera(ctx).rot : ZERO_ROTATION)
-
-/** llGetCameraFOV() — 0.0 without PERMISSION_TRACK_CAMERA. */
 export const llGetCameraFOV: BuiltinImpl = (ctx) => (track(ctx, 'FOV') ? effectiveCamera(ctx).fov : 0)
-
-/** llGetCameraAspect() — 0.0 without PERMISSION_TRACK_CAMERA. */
 export const llGetCameraAspect: BuiltinImpl = (ctx) => (track(ctx, 'aspect') ? ctx.state.camera.aspect : 0)
 
-/**
- * llSetCameraParams(list rules) — merges [rule, value, ...] pairs into the
- * recorded camera rules; a trailing rule without a value is dropped. Without
- * PERMISSION_CONTROL_CAMERA it sets nothing and tells the owner.
- */
 export const llSetCameraParams: BuiltinImpl = (ctx, args) => {
   if (!controlling(ctx)) {
     sayOwnerError(ctx, 'Script trying to set camera parameters but PERMISSION_CONTROL_CAMERA permission not set!')
     return undefined
   }
   const rules = (args[0] as ReadonlyArray<LslValue> | undefined) ?? []
-  const agent = ctx.state.permissions.agent.toLowerCase()
-  let camera = ctx.prim.scriptedCameras.get(agent)
-  if (!camera) ctx.prim.scriptedCameras.set(agent, camera = new Map())
+  const camera = getOrInit(ctx.prim.scriptedCameras, ctx.state.permissions.agent.toLowerCase(), () => new Map())
   for (let i = 0; i + 1 < rules.length; i += 2) {
     const rule = rules[i]
     if (typeof rule === 'number') camera.set(rule, rules[i + 1]!)
@@ -107,25 +85,17 @@ export const llSetCameraParams: BuiltinImpl = (ctx, args) => {
   return undefined
 }
 
-/**
- * llClearCameraParams() — forgets the camera rules set from this prim for the script's permission
- * avatar. It needs a permission key, not PERMISSION_CONTROL_CAMERA; without one it tells the owner.
- */
 export const llClearCameraParams: BuiltinImpl = (ctx) => {
   if (ctx.state.permissions.agent === NULL_KEY) {
     sayOwnerError(ctx, 'Script trying to clear camera parameters but PERMISSION_CONTROL_CAMERA permission not set!')
     return undefined
   }
-  // In-world: after a reset it did nothing until the script asked for 1024, or for nothing, and
-  // then it put the camera back on the avatar. Another script in the same prim could do it; one
-  // in a child prim or another object could not.
-  // In-world: with two avatars' cameras set from one prim, a script holding one avatar's key
-  // released only that avatar's camera.
+  // Requires a held permission key (not necessarily PERMISSION_CONTROL_CAMERA); releases only that avatar's
+  // camera on this prim (any script in the prim may clear it) once permission is requested again after reset.
   ctx.prim.scriptedCameras.delete(ctx.state.permissions.agent.toLowerCase())
   return undefined
 }
 
-/** Prim settings need no runtime camera permission and affect subsequent sits. */
 export const llSetCameraEyeOffset: BuiltinImpl = (ctx, args) => {
   ctx.prim.cameraEyeOffset = { ...(args[0] as Vector) }
   return undefined
@@ -142,8 +112,7 @@ export const llForceMouselook: BuiltinImpl = (ctx, args) => {
 }
 
 export const llSetLinkCamera: BuiltinImpl = (ctx, args) => {
-  // In-world: every negative number but LINK_THIS picks the first other link,
-  // LINK_SET and LINK_ALL_CHILDREN included. A seated avatar keeps no offsets.
+  // Negative links except LINK_THIS (including LINK_SET and LINK_ALL_CHILDREN) pick the first other link; seated avatars keep no offsets.
   const target = ctx.linkset.onePrim(ctx.prim, args[0] as number)
   if (target) {
     target.cameraEyeOffset = { ...(args[1] as Vector) }

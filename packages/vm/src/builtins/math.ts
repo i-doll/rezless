@@ -4,12 +4,10 @@ import { isVector, rot, vec } from '../values/types.js'
 import { normalizeRotation } from '../values/ops.js'
 import { addFloat, mulFloat, nanResult, signedNaN, subFloat } from '../values/nan.js'
 
-/** llAbs(integer val) — absolute value (integer). */
 export const llAbs: BuiltinImpl = (_ctx, args) => {
   return Math.abs((args[0] as number | undefined) ?? 0) | 0
 }
 
-/** llFabs(float val) — absolute value (float). */
 export const llFabs: BuiltinImpl = (_ctx, args) => {
   // As Mono 2.x (and SLua): -0.0 is not below zero, so it keeps its sign.
   const x = (args[0] as number | undefined) ?? 0
@@ -118,8 +116,6 @@ export const llFrand: BuiltinImpl = (ctx, args) => {
   return flushTiny(unsignedZero(mulFloat(ctx.state.random.next(), mag)))
 }
 
-// ---- Vector / rotation math ----
-
 const f32 = Math.fround
 
 const toF32Vector = (v: Vector) => vec(f32(v.x), f32(v.y), f32(v.z))
@@ -178,6 +174,19 @@ type Row = [number, number, number]
 
 const dot3 = (a: Row, b: Row) => f32(f32(f32(a[0] * b[0]) + f32(a[1] * b[1])) + f32(a[2] * b[2]))
 
+const cross3 = (a: Row, b: Row): Row => [
+  f32(f32(a[1] * b[2]) - f32(a[2] * b[1])),
+  f32(f32(a[2] * b[0]) - f32(a[0] * b[2])),
+  f32(f32(a[0] * b[1]) - f32(a[1] * b[0])),
+]
+
+function orthonormalize(row0: Row, row1: Row): [Row, Row, Row] {
+  const fwd = unitRow(row0)
+  const along = dot3(fwd, row1)
+  const left = unitRow([f32(row1[0] - f32(fwd[0] * along)), f32(row1[1] - f32(fwd[1] * along)), f32(row1[2] - f32(fwd[2] * along))])
+  return [fwd, left, cross3(fwd, left)]
+}
+
 /** A single-precision unit vector, or zero for a length of 1e-7 or less (and for NaN). */
 function unitRow(v: Row): Row {
   const length = f32(Math.sqrt(dot3(v, v)))
@@ -223,14 +232,7 @@ export const llRot2Euler: BuiltinImpl = (_ctx, args) => {
   const zs = f32(z * s)
   const row0: Row = [f32(1 - f32(2 * f32(yy + zz))), f32(2 * f32(xy + zs)), f32(2 * f32(xz - ys))]
   const row1: Row = [f32(2 * f32(xy - zs)), f32(1 - f32(2 * f32(xx + zz))), f32(2 * f32(yz + xs))]
-  const fwd = unitRow(row0)
-  const along = dot3(fwd, row1)
-  const left = unitRow([f32(row1[0] - f32(fwd[0] * along)), f32(row1[1] - f32(fwd[1] * along)), f32(row1[2] - f32(fwd[2] * along))])
-  const up: Row = [
-    f32(f32(fwd[1] * left[2]) - f32(left[1] * fwd[2])),
-    f32(f32(fwd[2] * left[0]) - f32(left[2] * fwd[0])),
-    f32(f32(fwd[0] * left[1]) - f32(left[0] * fwd[1])),
-  ]
+  const [fwd, left, up] = orthonormalize(row0, row1)
   const angleY = Math.asin(Math.min(1, Math.max(-1, up[0])))
   const cy = Math.cos(angleY)
   if (Math.abs(cy) > GIMBAL_THRESHOLD) {
@@ -307,16 +309,7 @@ export const llEuler2Rot: BuiltinImpl = (_ctx, args) => {
     }
   }
   // Single precision from here, with the rows made orthogonal as llRot2Euler makes them.
-  const fwd = unitRow(m[0]!.map(f32) as Row)
-  const row1 = m[1]!.map(f32) as Row
-  const along = dot3(fwd, row1)
-  const left = unitRow([f32(row1[0] - f32(fwd[0] * along)), f32(row1[1] - f32(fwd[1] * along)), f32(row1[2] - f32(fwd[2] * along))])
-  const up: Row = [
-    f32(f32(fwd[1] * left[2]) - f32(fwd[2] * left[1])),
-    f32(f32(fwd[2] * left[0]) - f32(fwd[0] * left[2])),
-    f32(f32(fwd[0] * left[1]) - f32(fwd[1] * left[0])),
-  ]
-  const q = matrixToRotation([fwd, left, up])
+  const q = matrixToRotation(orthonormalize(m[0]!.map(f32) as Row, m[1]!.map(f32) as Row))
   return rot(f32(q.x), f32(q.y), f32(q.z), f32(q.s))
 }
 
@@ -461,11 +454,7 @@ export const llRotBetween: BuiltinImpl = (_ctx, args) => {
     const axis = unitRow(side)
     return rot(axis[0], axis[1], axis[2], 0)
   }
-  const axis = unitRow([
-    f32(f32(ua[1] * ub[2]) - f32(ua[2] * ub[1])),
-    f32(f32(ua[2] * ub[0]) - f32(ua[0] * ub[2])),
-    f32(f32(ua[0] * ub[1]) - f32(ua[1] * ub[0])),
-  ])
+  const axis = unitRow(cross3(ua, ub))
   const half = f32(f32(Math.acos(cos)) * 0.5)
   const sin = f32(Math.sin(half))
   return normalizeRotation(rot(f32(axis[0] * sin), f32(axis[1] * sin), f32(axis[2] * sin), f32(Math.cos(half))))

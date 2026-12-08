@@ -1,7 +1,7 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
-import { waitFrames } from '../clock.js'
 import { nextDataserverKey } from './dataserver.js'
 import { sayError } from './debug.js'
+import { dataserverDueAt, str } from './helpers.js'
 import { findNotecard, rememberNotecardAsset } from './notecard-search.js'
 import type { InventoryItem } from '../inventory.js'
 import { NULL_KEY } from '../values/types.js'
@@ -54,62 +54,36 @@ function compareFolded(a: string, b: string): number {
   return x.length - y.length
 }
 
-/** llGetInventoryNumber(integer type) — count of items of that type. */
-export const llGetInventoryNumber: BuiltinImpl = (ctx, args) => {
-  const type = (args[0] as number | undefined) ?? INVENTORY_ALL
-  return itemsOfType(ctx.prim.inventory, type).length
-}
+export const llGetInventoryNumber: BuiltinImpl = (ctx, args) =>
+  itemsOfType(ctx.prim.inventory, (args[0] as number | undefined) ?? INVENTORY_ALL).length
 
-/**
- * llGetInventoryName(integer type, integer i) — i-th item name, or "". Names sort case-insensitively
- * with uppercase first on a tie, and digit runs compare as numbers.
- */
 export const llGetInventoryName: BuiltinImpl = (ctx, args) => {
   const type = (args[0] as number | undefined) ?? INVENTORY_ALL
   const i = (args[1] as number | undefined) ?? 0
-  const names = itemsOfType(ctx.prim.inventory, type)
-    .map((it) => it.name)
-    .sort(compareNames)
-  return names[i] ?? ''
+  return itemsOfType(ctx.prim.inventory, type).map((it) => it.name).sort(compareNames)[i] ?? ''
 }
 
-/** llGetInventoryType(string name) — type code, or INVENTORY_NONE. */
-export const llGetInventoryType: BuiltinImpl = (ctx, args) => {
-  const name = (args[0] as string | undefined) ?? ''
-  return find(ctx.prim.inventory, name)?.type ?? INVENTORY_NONE
-}
+export const llGetInventoryType: BuiltinImpl = (ctx, args) =>
+  find(ctx.prim.inventory, str(args[0]))?.type ?? INVENTORY_NONE
 
-/** llGetInventoryKey(string name) — asset key for a full-permission item, or NULL_KEY. */
 export const llGetInventoryKey: BuiltinImpl = (ctx, args) => {
-  const name = (args[0] as string | undefined) ?? ''
-  const item = find(ctx.prim.inventory, name)
+  const item = find(ctx.prim.inventory, str(args[0]))
   const fullPerms = PERM_COPY | PERM_MODIFY | PERM_TRANSFER
-  if (!item || (item.permMask.owner & fullPerms) !== fullPerms) return NULL_KEY
-  return item.key
+  return item && (item.permMask.owner & fullPerms) === fullPerms ? item.key : NULL_KEY
 }
 
-/** llGetInventoryCreator(string name) — creator key, or NULL_KEY and an error for a missing item. */
 export const llGetInventoryCreator: BuiltinImpl = (ctx, args) => {
-  const name = (args[0] as string | undefined) ?? ''
+  const name = str(args[0])
   const item = find(ctx.prim.inventory, name)
   if (!item) sayError(ctx, `No item named '${name}'.`)
   return item?.creator ?? NULL_KEY
 }
 
-/** llGetInventoryDesc(string name) — description, or "". */
-export const llGetInventoryDesc: BuiltinImpl = (ctx, args) => {
-  const name = (args[0] as string | undefined) ?? ''
-  return find(ctx.prim.inventory, name)?.description ?? ''
-}
+export const llGetInventoryDesc: BuiltinImpl = (ctx, args) =>
+  find(ctx.prim.inventory, str(args[0]))?.description ?? ''
 
-/**
- * llGetInventoryAcquireTime(string name) — UTC acquire timestamp formatted
- * as `YYYY-MM-DDThh:mm:ssZ` per the LSL spec. We treat the stored
- * `acquireTimeMs` as ms since the Unix epoch so the default value of 0
- * formats to `1970-01-01T00:00:00Z`.
- */
 export const llGetInventoryAcquireTime: BuiltinImpl = (ctx, args) => {
-  const name = (args[0] as string | undefined) ?? ''
+  const name = str(args[0])
   const item = find(ctx.prim.inventory, name)
   if (!item) {
     sayError(ctx, `No item named '${name}'.`)
@@ -118,88 +92,56 @@ export const llGetInventoryAcquireTime: BuiltinImpl = (ctx, args) => {
   return new Date(item.acquireTimeMs).toISOString().replace(/\.\d{3}Z$/, 'Z')
 }
 
-/** llGetInventoryPermMask(string name, integer mask) — selected mask, or 0. */
+const MASK_FIELD: Readonly<Record<number, keyof InventoryItem['permMask']>> = {
+  [MASK_BASE]: 'base',
+  [MASK_OWNER]: 'owner',
+  [MASK_GROUP]: 'group',
+  [MASK_EVERYONE]: 'everyone',
+  [MASK_NEXT]: 'next',
+}
+
 export const llGetInventoryPermMask: BuiltinImpl = (ctx, args) => {
-  const name = (args[0] as string | undefined) ?? ''
-  const mask = (args[1] as number | undefined) ?? 0
+  const name = str(args[0])
   const item = find(ctx.prim.inventory, name)
   if (!item) {
     sayError(ctx, `No item named '${name}'.`)
     return 0
   }
-  switch (mask) {
-    case MASK_BASE:
-      return item.permMask.base
-    case MASK_OWNER:
-      return item.permMask.owner
-    case MASK_GROUP:
-      return item.permMask.group
-    case MASK_EVERYONE:
-      return item.permMask.everyone
-    case MASK_NEXT:
-      return item.permMask.next
-    default:
-      return 0
-  }
+  const field = MASK_FIELD[(args[1] as number | undefined) ?? 0]
+  return field ? item.permMask[field] : 0
 }
 
-/**
- * Record a notecard dataserver request and return its key. A missing
- * notecard says an error and fires no event; a key that finds no notecard
- * delivers EOF; otherwise `data` is scheduled for every script in the prim
- * once the call's delay has passed.
- */
 function notecardRequest(
   ctx: CallContext,
   source: string,
   args: ReadonlyArray<unknown>,
   data: (lines: ReadonlyArray<string>) => string,
 ): string {
-  const name = args[0] as string
   const key = nextDataserverKey(ctx)
   const req = { key, source, args, fulfilled: false }
   ctx.state.dataserverRequests.push(req)
-  const notecard = findNotecard(ctx, name, true)
+  const notecard = findNotecard(ctx, args[0] as string, true)
   if (notecard === 'missing') return key
-  // Schedule after the dispatcher's post-call throttle advance so the event
-  // fires after the call returns (matches real LSL).
-  const now = ctx.state.clock.now
-  const at = now + waitFrames(now, ctx.script.runningSince ?? now, (ctx.spec?.delay ?? 0) * 1000)
+  const at = dataserverDueAt(ctx)
   const payload = { queryid: key, data: typeof notecard === 'string' ? EOF : data(notecard.lines) }
   for (const s of ctx.prim.scripts) ctx.state.clock.scheduleOn(s, at, 'dataserver', payload)
   req.fulfilled = true
   return key
 }
 
-/**
- * llGetNotecardLine(string name, integer line) — schedule a dataserver
- * response with the requested line, or EOF past the end. Returns the request key.
- */
 export const llGetNotecardLine: BuiltinImpl = (ctx, args) => {
-  const name = (args[0] as string | undefined) ?? ''
+  const name = str(args[0])
   const line = (args[1] as number | undefined) ?? 0
   return notecardRequest(ctx, 'notecard_line', [name, line], (lines) =>
     line >= 0 && line < lines.length ? lines[line]! : EOF,
   )
 }
 
-/**
- * llGetNumberOfNotecardLines(string name) — schedule a dataserver response
- * with the line count for the named notecard. Returns the request key.
- */
-export const llGetNumberOfNotecardLines: BuiltinImpl = (ctx, args) => {
-  const name = (args[0] as string | undefined) ?? ''
-  return notecardRequest(ctx, 'notecard_lines', [name], (lines) => String(lines.length))
-}
+export const llGetNumberOfNotecardLines: BuiltinImpl = (ctx, args) =>
+  notecardRequest(ctx, 'notecard_lines', [str(args[0])], (lines) => String(lines.length))
 
-/**
- * llRemoveInventory(string name) — deletes the item, stopping it if it is
- * a script. A script that removes itself halts at once. The prim stops
- * using a removed texture or material; only a cleared material raises a
- * changed event, and there is no CHANGED_INVENTORY.
- */
 export const llRemoveInventory: BuiltinImpl = (ctx, args) => {
-  const name = (args[0] as string | undefined) ?? ''
+  const name = str(args[0])
   const index = ctx.prim.inventory.findIndex((it) => it.name === name)
   if (index < 0) {
     sayError(ctx, `Missing inventory item '${name}'.`)
@@ -218,15 +160,9 @@ export const llRemoveInventory: BuiltinImpl = (ctx, args) => {
   return undefined
 }
 
-/**
- * llGetNotecardLineSync(string name, integer line) — the line itself, EOF past the end, or NAK
- * (after an error) for a missing notecard. A notecard, by name or key, gives NAK silently until a
- * dataserver read has cached it.
- */
 export const llGetNotecardLineSync: BuiltinImpl = (ctx, args) => {
-  const name = (args[0] as string | undefined) ?? ''
   const line = (args[1] as number | undefined) ?? 0
-  const notecard = findNotecard(ctx, name)
+  const notecard = findNotecard(ctx, str(args[0]))
   if (typeof notecard === 'string') return NAK
   return line >= 0 && line < notecard.lines.length ? notecard.lines[line]! : EOF
 }
