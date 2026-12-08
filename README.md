@@ -77,6 +77,8 @@ pnpm build        # per-package tsc emit
 pnpm test
 ```
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests, and pull requests.
+
 ## API
 
 ### `loadScript(input)` → `Promise<Script>`
