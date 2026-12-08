@@ -1,30 +1,32 @@
 import type { CoverageReport } from '@rezless/vm'
+import { METRIC_KEYS, countMetrics, lineHitMap, sumMetrics, type ReportMetrics } from './metrics.js'
 
-/**
- * Render a self-contained HTML coverage report — `index.html` summary plus
- * one `<file>.html` per script with line-by-line annotation (green for
- * hit, red for miss, gray for non-statement lines).
- *
- * Returns a map of relative output path → file contents for the caller to
- * write. Pure function, no I/O — easier to test.
- */
+const METRIC_LABELS: Record<(typeof METRIC_KEYS)[number], string> = {
+  statements: 'Statements',
+  branches: 'Branches',
+  functions: 'Functions',
+  states: 'States',
+}
+
+interface SummaryRow {
+  filename: string
+  slug: string
+  metrics: ReportMetrics
+}
+
 export function renderHtml(reports: ReadonlyArray<CoverageReport>): Map<string, string> {
   const out = new Map<string, string>()
   const summary: SummaryRow[] = []
-
-  // Two filenames can produce the same slug after `slugFor` collapses path
-  // separators (e.g. `/a/b/x.lsl` and `/a_b/x.lsl` both become `a_b_x.lsl`).
-  // Append a `-<n>` suffix on collision so each file gets its own page and
-  // each index link resolves correctly.
   const slugCounts = new Map<string, number>()
+
   for (const r of reports) {
     const base = slugFor(r.filename)
     const n = slugCounts.get(base) ?? 0
     slugCounts.set(base, n + 1)
     const slug = n === 0 ? base : `${base}-${n}`
-    const detail = renderFile(r)
-    out.set(`${slug}.html`, detail)
-    summary.push({ filename: r.filename, slug, ...summarize(r) })
+    const metrics = countMetrics(r)
+    out.set(`${slug}.html`, renderFile(r, metrics))
+    summary.push({ filename: r.filename, slug, metrics })
   }
 
   out.set('index.html', renderIndex(summary))
@@ -32,196 +34,110 @@ export function renderHtml(reports: ReadonlyArray<CoverageReport>): Map<string, 
   return out
 }
 
-interface SummaryRow {
-  filename: string
-  slug: string
-  stmts: { hit: number; total: number }
-  branches: { hit: number; total: number }
-  functions: { hit: number; total: number }
-  states: { hit: number; total: number }
-}
-
-function summarize(r: CoverageReport): {
-  stmts: { hit: number; total: number }
-  branches: { hit: number; total: number }
-  functions: { hit: number; total: number }
-  states: { hit: number; total: number }
-} {
-  return {
-    stmts: {
-      hit: r.statements.filter((s) => s.hits > 0).length,
-      total: r.statements.length,
-    },
-    branches: {
-      hit: r.branches.reduce((a, b) => a + (b.hits[0] > 0 ? 1 : 0) + (b.hits[1] > 0 ? 1 : 0), 0),
-      total: r.branches.length * 2,
-    },
-    functions: {
-      hit: r.functions.filter((f) => f.hits > 0).length,
-      total: r.functions.length,
-    },
-    states: {
-      hit: r.states.filter((s) => s.hits > 0).length,
-      total: r.states.length,
-    },
-  }
-}
-
 function pct(hit: number, total: number): { text: string; cls: string } {
   if (total === 0) return { text: 'n/a', cls: 'na' }
   const v = (hit / total) * 100
-  const cls = v >= 90 ? 'good' : v >= 60 ? 'medium' : 'bad'
-  return { text: `${v.toFixed(1)}%`, cls }
+  return { text: `${v.toFixed(1)}%`, cls: v >= 90 ? 'good' : v >= 60 ? 'medium' : 'bad' }
 }
 
-function renderIndex(rows: ReadonlyArray<SummaryRow>): string {
-  const total = {
-    stmts: { hit: 0, total: 0 },
-    branches: { hit: 0, total: 0 },
-    functions: { hit: 0, total: 0 },
-    states: { hit: 0, total: 0 },
-  }
-  for (const r of rows) {
-    total.stmts.hit += r.stmts.hit
-    total.stmts.total += r.stmts.total
-    total.branches.hit += r.branches.hit
-    total.branches.total += r.branches.total
-    total.functions.hit += r.functions.hit
-    total.functions.total += r.functions.total
-    total.states.hit += r.states.hit
-    total.states.total += r.states.total
-  }
-
-  const headerRow = (label: string, t: typeof total) => {
-    const s = pct(t.stmts.hit, t.stmts.total)
-    const b = pct(t.branches.hit, t.branches.total)
-    const f = pct(t.functions.hit, t.functions.total)
-    const st = pct(t.states.hit, t.states.total)
-    return `<tr class="totals">
-      <th>${esc(label)}</th>
-      <td class="${s.cls}">${s.text}</td>
-      <td class="${b.cls}">${b.text}</td>
-      <td class="${f.cls}">${f.text}</td>
-      <td class="${st.cls}">${st.text}</td>
-    </tr>`
-  }
-
-  const fileRows = rows
-    .map((r) => {
-      const s = pct(r.stmts.hit, r.stmts.total)
-      const b = pct(r.branches.hit, r.branches.total)
-      const f = pct(r.functions.hit, r.functions.total)
-      const st = pct(r.states.hit, r.states.total)
-      return `<tr>
-        <td><a href="${esc(r.slug)}.html">${esc(r.filename)}</a></td>
-        <td class="${s.cls}">${s.text} <span class="frac">${r.stmts.hit}/${r.stmts.total}</span></td>
-        <td class="${b.cls}">${b.text} <span class="frac">${r.branches.hit}/${r.branches.total}</span></td>
-        <td class="${f.cls}">${f.text} <span class="frac">${r.functions.hit}/${r.functions.total}</span></td>
-        <td class="${st.cls}">${st.text} <span class="frac">${r.states.hit}/${r.states.total}</span></td>
-      </tr>`
-    })
-    .join('\n')
-
+function page(title: string, header: string, main: string): string {
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>LSL coverage</title>
+  <title>${title}</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
-    <h1>LSL coverage</h1>
+    ${header}
   </header>
   <main>
-    <table class="summary">
-      <thead>
-        <tr>
-          <th>File</th>
-          <th>Statements</th>
-          <th>Branches</th>
-          <th>Functions</th>
-          <th>States</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${headerRow('All files', total)}
-        ${fileRows}
-      </tbody>
-    </table>
+    ${main}
   </main>
 </body>
 </html>
 `
 }
 
-function renderFile(r: CoverageReport): string {
-  const lines = r.source.split('\n')
-  // Build per-line max hit-count from statements. A line with only
-  // hits=0 statements still gets recorded as 0, which renders as a miss.
-  const lineHits = new Map<number, number>()
-  for (const s of r.statements) {
-    const prev = lineHits.get(s.line) ?? 0
-    lineHits.set(s.line, Math.max(prev, s.hits))
-  }
-  // Per-line branch state: 'partial' if any branch on the line is missed.
+function renderIndex(rows: ReadonlyArray<SummaryRow>): string {
+  const total = sumMetrics(rows.map((r) => r.metrics))
+  const metricCells = (m: ReportMetrics, withFrac: boolean) =>
+    METRIC_KEYS.map((k) => {
+      const p = pct(m[k].hit, m[k].total)
+      return `<td class="${p.cls}">${p.text}${withFrac ? ` <span class="frac">${m[k].hit}/${m[k].total}</span>` : ''}</td>`
+    }).join('\n      ')
+
+  const totalRow = `<tr class="totals">
+      <th>All files</th>
+      ${metricCells(total, false)}
+    </tr>`
+  const fileRows = rows
+    .map(
+      (r) => `<tr>
+        <td><a href="${esc(r.slug)}.html">${esc(r.filename)}</a></td>
+        ${metricCells(r.metrics, true)}
+      </tr>`,
+    )
+    .join('\n')
+
+  return page(
+    'LSL coverage',
+    '<h1>LSL coverage</h1>',
+    `<table class="summary">
+      <thead>
+        <tr>
+          <th>File</th>
+          ${METRIC_KEYS.map((k) => `<th>${METRIC_LABELS[k]}</th>`).join('\n          ')}
+        </tr>
+      </thead>
+      <tbody>
+        ${totalRow}
+        ${fileRows}
+      </tbody>
+    </table>`,
+  )
+}
+
+function renderFile(r: CoverageReport, sum: ReportMetrics): string {
+  const lineHits = lineHitMap(r)
   const lineBranchPartial = new Set<number>()
   for (const b of r.branches) {
     if (b.hits[0] === 0 || b.hits[1] === 0) lineBranchPartial.add(b.line)
   }
 
-  const sum = summarize(r)
-  const s = pct(sum.stmts.hit, sum.stmts.total)
-  const b = pct(sum.branches.hit, sum.branches.total)
-  const f = pct(sum.functions.hit, sum.functions.total)
-  const st = pct(sum.states.hit, sum.states.total)
-
-  const rendered = lines
+  const rendered = r.source
+    .split('\n')
     .map((text, i) => {
       const lineNo = i + 1
       const hits = lineHits.get(lineNo)
       let cls = 'noncode'
       let countLabel = ''
       if (hits !== undefined) {
-        if (hits > 0) {
-          cls = lineBranchPartial.has(lineNo) ? 'partial' : 'hit'
-          countLabel = String(hits)
-        } else {
-          cls = 'miss'
-          countLabel = '0'
-        }
+        cls = hits > 0 ? (lineBranchPartial.has(lineNo) ? 'partial' : 'hit') : 'miss'
+        countLabel = String(hits)
       }
       return `<tr class="${cls}"><td class="ln">${lineNo}</td><td class="ct">${countLabel}</td><td class="src">${esc(text) || '&nbsp;'}</td></tr>`
     })
     .join('\n')
 
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>${esc(r.filename)} — LSL coverage</title>
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-  <header>
-    <h1><a href="index.html">LSL coverage</a> &raquo; ${esc(r.filename)}</h1>
+  const meta = METRIC_KEYS.map((k) => {
+    const p = pct(sum[k].hit, sum[k].total)
+    return `<li>${METRIC_LABELS[k]} <span class="${p.cls}">${p.text}</span> <span class="frac">${sum[k].hit}/${sum[k].total}</span></li>`
+  }).join('\n      ')
+
+  return page(
+    `${esc(r.filename)} — LSL coverage`,
+    `<h1><a href="index.html">LSL coverage</a> &raquo; ${esc(r.filename)}</h1>
     <ul class="meta">
-      <li>Statements <span class="${s.cls}">${s.text}</span> <span class="frac">${sum.stmts.hit}/${sum.stmts.total}</span></li>
-      <li>Branches <span class="${b.cls}">${b.text}</span> <span class="frac">${sum.branches.hit}/${sum.branches.total}</span></li>
-      <li>Functions <span class="${f.cls}">${f.text}</span> <span class="frac">${sum.functions.hit}/${sum.functions.total}</span></li>
-      <li>States <span class="${st.cls}">${st.text}</span> <span class="frac">${sum.states.hit}/${sum.states.total}</span></li>
-    </ul>
-  </header>
-  <main>
-    <table class="source">
+      ${meta}
+    </ul>`,
+    `<table class="source">
       <tbody>
         ${rendered}
       </tbody>
-    </table>
-  </main>
-</body>
-</html>
-`
+    </table>`,
+  )
 }
 
 function esc(s: string): string {

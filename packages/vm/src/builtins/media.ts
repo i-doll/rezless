@@ -2,7 +2,8 @@ import type { BuiltinImpl, CallContext } from '../runtime.js'
 import type { Prim, PrimMediaParams } from '../prim.js'
 import type { WorldAvatar } from '../world.js'
 import type { LslValue } from '../values/types.js'
-import { listElementType, markLuaResult, ruleElementType, typedList, type LuaResultKind } from '../values/list-types.js'
+import { listElementType, markLuaResult, typedList, type LuaResultKind } from '../values/list-types.js'
+import { getOrInit, isRuleInt } from './helpers.js'
 import { mediaParamLuaKind } from './slua-result-kinds.js'
 import { numberOfSides } from '../prim-params.js'
 import {
@@ -30,16 +31,19 @@ interface MediaHolder {
 // the avatar stands and from the next object it sits on.
 const avatarMedia = new WeakMap<WorldAvatar, MediaHolder['media']>()
 
-// Media calls take one link. In-world, every negative number but LINK_THIS is the
-// first other link, LINK_SET and LINK_ALL_CHILDREN included (Aditi probes). On a
-// seated lone prim that link is the sitter.
+// Negative links other than LINK_THIS (including LINK_SET and LINK_ALL_CHILDREN) pick the first other link (sitter on a lone prim).
 function holder(ctx: CallContext, link: number): MediaHolder | undefined {
   const sitter = ctx.linkset.oneLink(ctx.prim, link)
   if (isPrim(sitter)) return primHolder(sitter)
   if (!sitter) return undefined
-  if (!avatarMedia.has(sitter)) avatarMedia.set(sitter, new Map())
   // An avatar link has 45 media faces; its changed event goes to the root, and the avatar says its errors.
-  return { media: avatarMedia.get(sitter)!, sides: 45, key: sitter.key, speaker: sitter, changed: () => raisePrimChanged(ctx.linkset.prims[0]!, CHANGED_MEDIA) }
+  return {
+    media: getOrInit(avatarMedia, sitter, () => new Map()),
+    sides: 45,
+    key: sitter.key,
+    speaker: sitter,
+    changed: () => raisePrimChanged(ctx.linkset.prims[0]!, CHANGED_MEDIA),
+  }
 }
 
 const primHolder = (prim: Prim): MediaHolder =>
@@ -53,11 +57,6 @@ function faceStatus(ctx: CallContext, holder: MediaHolder, face: number): number
   if (face < holder.sides) return STATUS_OK
   sayError(ctx, `PRIM_MEDIA error: face ${face} on object ${holder.key} not found`, holder.speaker)
   return STATUS_NOT_FOUND
-}
-
-function integer(list: ReadonlyArray<LslValue>, index: number): boolean {
-  const type = ruleElementType(list, index)
-  return type === 'integer' || (type === undefined && typeof list[index] === 'number' && Number.isInteger(list[index]))
 }
 
 function failure(ctx: CallContext, holder: MediaHolder, status: number, pair: number, param: number): number {
@@ -109,9 +108,9 @@ function set(ctx: CallContext, prim: MediaHolder | undefined, face: number, rule
   const next = [...(prim.media.get(face) ?? defaults())]
   let currentPair = -1
   for (let i = 0; i < rules.length; i += 2) {
-    const param = integer(rules, i) ? rules[i] as number : -1
+    const param = isRuleInt(rules, i) ? rules[i] as number : -1
     if (param < 0 || param > 14 || i + 1 === rules.length) {
-      return failure(ctx, prim, STATUS_MALFORMED_PARAMS, i / 2, param < 0 && !integer(rules, i) ? 0 : param)
+      return failure(ctx, prim, STATUS_MALFORMED_PARAMS, i / 2, param < 0 && !isRuleInt(rules, i) ? 0 : param)
     }
     const value = rules[i + 1]!
     if (strings.has(param)) {
@@ -134,7 +133,7 @@ function set(ctx: CallContext, prim: MediaHolder | undefined, face: number, rule
       }
     } else {
       const dimensions = param === 9 || param === 10
-      if (dimensions ? typeof value !== 'number' : !integer(rules, i + 1)) {
+      if (dimensions ? typeof value !== 'number' : !isRuleInt(rules, i + 1)) {
         return failure(ctx, prim, STATUS_TYPE_MISMATCH, i / 2, param)
       }
       const n = value as number
@@ -164,7 +163,7 @@ function get(ctx: CallContext, prim: MediaHolder | undefined, face: number, rule
   const values: LslValue[] = []
   const kinds: LuaResultKind[] = []
   for (let i = 0; i < rules.length; i++) {
-    if (!integer(rules, i)) continue
+    if (!isRuleInt(rules, i)) continue
     const param = rules[i] as number
     if (param < 0 || param > 14) {
       sayError(ctx, `llGetPrimMediaParams error: Unknown parameter '${param}'`, prim.speaker)

@@ -241,4 +241,28 @@ describe('coverage / mergeReports', () => {
     b.start()
     expect(() => mergeReports([a.coverage!, b.coverage!])).toThrow(/filename mismatch/)
   })
+
+  it('records function and body entry hits when pushFrame overflows stack/heap', () => {
+    const src = `
+      integer overflowTarget(integer x) {
+        integer unused = x + 1;
+        return unused;
+      }
+      default {
+        state_entry() {
+          llSetMemoryLimit(llGetUsedMemory() + 1);
+          overflowTarget(1);
+        }
+      }
+    `
+    const { script: ast } = parse(src, '<overflow>')
+    const s = new Script(ast, { filename: '<overflow>', source: src, coverage: true, memoryLimit: true })
+    expect(() => s.start()).toThrow('Stack-Heap Collision')
+    const fn = s.coverage!.functions.find((f) => f.name === 'overflowTarget')!
+    expect(fn.hits).toBe(1)
+    const bodyStmt = s.coverage!.statements.find((st) => st.line === fn.line && st.kind === 'BlockStatement')!
+    expect(bodyStmt.hits).toBe(1)
+    const innerStmt = s.coverage!.statements.find((st) => st.line === fn.line + 1 && st.kind === 'VariableDeclaration')!
+    expect(innerStmt.hits).toBe(0)
+  })
 })

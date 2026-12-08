@@ -10,29 +10,22 @@ import { truncateUtf8 } from '../values/utf8.js'
  * floating text; `s.dead` indicates the script called llDie.
  */
 
-/** llSetText(string text, vector color, float alpha) — floating prim text. */
 export const llSetText: BuiltinImpl = (ctx, args) => {
   const text = (args[0] as string | undefined) ?? ''
   const rawColor = (args[1] as Vector | undefined) ?? { x: 1, y: 1, z: 1 }
   const clamp = (v: number) => Math.min(1, Math.max(0, v))
   const color = { x: clamp(rawColor.x), y: clamp(rawColor.y), z: clamp(rawColor.z) }
   const alpha = Math.min(1, Math.max(0, (args[2] as number | undefined) ?? 1))
-  // Route through the PRIM_TEXT seam — `ctx.state.appearance` is aliased
-  // to `prim.appearance`, so legacy `s.text` reads see this write too.
   ctx.prim.setPrimParam(PRIM_TEXT, [text, color, alpha], 0)
   return undefined
 }
 
-/** llSetObjectDesc(string desc) — sets the prim's description field. */
 export const llSetObjectDesc: BuiltinImpl = (ctx, args) => {
   const desc = (args[0] as string | undefined) ?? ''
-  // Route through the PRIM_DESC seam so llGetPrimitiveParams sees the same
-  // value. The seam mirrors to ScriptState.appearance via prim.appearance.
   ctx.prim.setPrimParam(PRIM_DESC, [desc], 0)
   return undefined
 }
 
-/** llGetObjectDesc() */
 export const llGetObjectDesc: BuiltinImpl = (ctx) => ctx.prim.description
 
 const MENU_TEXT_BYTES = 9

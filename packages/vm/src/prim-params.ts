@@ -96,12 +96,8 @@ import type { Prim } from './prim.js'
 import { physicsSwitched } from './builtins/motion.js'
 
 /**
- * Backing store for the PRIM_* family of llSetPrimitiveParams /
- * llGetPrimitiveParams values. The full wiki surface is modeled here so
- * that the seam in `Prim` (`getPrimParam` / `setPrimParam`) is the single
- * place where every PRIM_* rule is interpreted, whether the caller is a
- * direct llSetPrimitiveParams or one of the alternative accessors
- * (llSetPos, llSetColor, llSitTarget, …).
+ * Backing store for `PRIM_*` parameters (`Prim.getPrimParam` / `Prim.setPrimParam`),
+ * shared across direct parameter rules and individual prim accessors.
  */
 export interface PrimParams {
   position: Vector
@@ -166,13 +162,7 @@ export interface PrimFace {
   }
 }
 
-/**
- * Typed-literal aliases for the PRIM_TYPE_* constants. The
- * generated module exports them as `: number` so TS can't narrow on
- * them; we re-pin them to their literal values here. The `as` assertions
- * are runtime-asserted below so a future upstream renumber would surface as
- * a load-time failure rather than silent corruption.
- */
+/** Typed-literal aliases for `PRIM_TYPE_*` constants (runtime-verified below). */
 const SHAPE_BOX = PRIM_TYPE_BOX as 0
 const SHAPE_CYLINDER = PRIM_TYPE_CYLINDER as 1
 const SHAPE_PRISM = PRIM_TYPE_PRISM as 2
@@ -181,7 +171,7 @@ const SHAPE_TORUS = PRIM_TYPE_TORUS as 4
 const SHAPE_TUBE = PRIM_TYPE_TUBE as 5
 const SHAPE_RING = PRIM_TYPE_RING as 6
 const SHAPE_SCULPT = PRIM_TYPE_SCULPT as 7
-/** Throws unless `shapes` lists PRIM_TYPE_BOX..PRIM_TYPE_SCULPT as 0..7 in order. */
+
 export function assertShapeAliases(shapes: readonly number[]): void {
   if (shapes.length !== 8 || shapes.some((v, i) => v !== i)) {
     throw new Error('PRIM_TYPE_* constants disagree with PrimShape literal aliases')
@@ -219,16 +209,18 @@ const zero = (): Vector => ({ x: 0, y: 0, z: 0 })
 const one = (): Vector => ({ x: 1, y: 1, z: 1 })
 const identityRot = (): Rotation => ({ x: 0, y: 0, z: 0, s: 1 })
 
+const defaultMap = (): Omit<PrimFaceMaterial, 'texture'> => ({
+  textureRepeats: { x: 1, y: 1, z: 0 }, textureOffsets: zero(), textureRotation: 0,
+})
+
 function defaultFaceMaterial(): PrimFaceMaterial {
-  return { texture: '', textureRepeats: { x: 1, y: 1, z: 0 }, textureOffsets: zero(), textureRotation: 0 }
+  return { texture: '', ...defaultMap() }
 }
 
 export function defaultFace(): PrimFace {
   return {
     texture: TEXTURE_DEFAULT,
-    textureRepeats: { x: 1, y: 1, z: 0 },
-    textureOffsets: zero(),
-    textureRotation: 0,
+    ...defaultMap(),
     color: one(),
     alpha: 1,
     bumpShiny: { shiny: PRIM_SHINY_NONE, bump: PRIM_BUMP_NONE },
@@ -356,7 +348,6 @@ export function rejectGltfOverrides(params: ReadonlyArray<LslValue>): string | n
   return null
 }
 
-/** FLT_EPSILON, 2^-23. */
 const EPSILON = 2 ** -23
 
 // An override equal to the material's default would read as no override, so Second Life moves it off the
@@ -449,26 +440,12 @@ export function defaultPrimParams(): PrimParams {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/*  Helpers used by Prim.getPrimParam / setPrimParam                  */
-/* ------------------------------------------------------------------ */
-
 const num = (v: LslValue | undefined, d = 0): number => (typeof v === 'number' ? v : d)
 const str = (v: LslValue | undefined, d = ''): string => (typeof v === 'string' ? v : d)
-const asVec = (v: LslValue | undefined): Vector => {
-  if (v && typeof v === 'object' && !Array.isArray(v) && 'x' in v && 'y' in v && 'z' in v && !('s' in v)) {
-    const w = v as Vector
-    return { x: w.x, y: w.y, z: w.z }
-  }
-  return zero()
-}
-const asRot = (v: LslValue | undefined): Rotation => {
-  if (v && typeof v === 'object' && !Array.isArray(v) && 's' in v) {
-    const r = v as Rotation
-    return { x: r.x, y: r.y, z: r.z, s: r.s }
-  }
-  return identityRot()
-}
+const asVec = (v: LslValue | undefined): Vector =>
+  v !== undefined && isVector(v) ? { x: v.x, y: v.y, z: v.z } : zero()
+const asRot = (v: LslValue | undefined): Rotation =>
+  v !== undefined && isRotation(v) ? { x: v.x, y: v.y, z: v.z, s: v.s } : identityRot()
 const toByteChannel = (c: number): number => Math.floor(Math.min(1, Math.max(0, c)) * 255) / 255
 /** A light's colour and intensity are kept in 8 bits, rounded, and read back as a multiple of the float 1/255. */
 const lightByte = (c: number) => Math.fround(Math.round(Math.fround(Math.min(1, Math.max(0, Math.fround(c))) * 255)) * Math.fround(1 / 255))
@@ -489,9 +466,7 @@ export function faceIndices(p: PrimParams, face: number): number[] {
   return face < p.faces.length ? [face] : []
 }
 
-/** How far a rezzed root moves per position rule. */
 const MAX_ROOT_MOVE = 10
-/** How far a worn root sits from its attachment point. */
 const MAX_ATTACHMENT_OFFSET = 3.5
 
 /**
@@ -516,61 +491,30 @@ function placedPosition(prim: Prim, target: Vector): Vector {
 
 const facesOf = (p: PrimParams, faceArg: LslValue | undefined): number[] => faceIndices(p, num(faceArg, 0) | 0)
 
+function forFaces(p: PrimParams, faceArg: LslValue | undefined, fn: (face: PrimFace, index: number) => void): void {
+  for (const f of facesOf(p, faceArg)) fn(p.faces[f]!, f)
+}
+
+const faceMap = (key: string, rules: ReadonlyArray<LslValue>, cursor: number) => ({
+  texture: key,
+  ...(key === NULL_KEY ? defaultMap() : storedMap(rules, cursor)),
+})
+
 /**
- * Slot count for a PRIM_* rule's *write* form, given the rule constant
- * and (for variable-shape rules like PRIM_TYPE) the rules list + cursor
- * to peek at the discriminator. Does NOT mutate the prim. Returns null
- * for unsupported / unknown rule constants. Used by the walker to skip
- * past rules that can't be applied (e.g. PRIM_LINK_TARGET resolved to
- * an empty target set) without losing track of cursor position.
+ * Slot count for a PRIM_* rule's write form (using `rules[cursor]` for PRIM_TYPE),
+ * or null for unsupported/unknown rules or PRIM_LINK_TARGET.
  */
 export function writePrimParamSlots(
   param: number,
   rules: ReadonlyArray<LslValue>,
   cursor: number,
 ): number | null {
-  switch (param) {
-    case PRIM_NAME: case PRIM_DESC:
-    case PRIM_POSITION: case PRIM_POS_LOCAL:
-    case PRIM_ROTATION: case PRIM_ROT_LOCAL:
-    case PRIM_SIZE: case PRIM_SLICE:
-    case PRIM_MATERIAL: case PRIM_PHYSICS: case PRIM_PHANTOM:
-    case PRIM_TEMP_ON_REZ: case PRIM_PHYSICS_SHAPE_TYPE:
-    case PRIM_CAST_SHADOWS: case PRIM_ALLOW_UNSIT:
-    case PRIM_SCRIPTED_SIT_ONLY: case PRIM_SIT_FLAGS:
-    case PRIM_CLICK_ACTION: case PRIM_HEALTH:
-      return 1
-    case PRIM_DAMAGE:
-      return 2
-    case PRIM_TEXT: case PRIM_OMEGA: case PRIM_SIT_TARGET:
-      return 3
-    case PRIM_REFLECTION_PROBE: case PRIM_PROJECTOR:
-      return 4
-    case PRIM_COLLISION_SOUND:
-      return 2
-    case PRIM_POINT_LIGHT:
-      return 5
-    case PRIM_FLEXIBLE:
-      return 7
-    case PRIM_TYPE: {
-      const kind = num(rules[cursor]) | 0
-      if (kind === SHAPE_BOX || kind === SHAPE_CYLINDER || kind === SHAPE_PRISM) return 7
-      if (kind === SHAPE_SPHERE) return 6
-      if (kind === SHAPE_TORUS || kind === SHAPE_TUBE || kind === SHAPE_RING) return 12
-      if (kind === SHAPE_SCULPT) return 3
-      return null
-    }
-    case PRIM_COLOR: return 3
-    case PRIM_TEXTURE: case PRIM_NORMAL: case PRIM_GLTF_NORMAL: return 5
-    case PRIM_RENDER_MATERIAL: case PRIM_FULLBRIGHT: case PRIM_GLOW: case PRIM_TEXGEN: return 2
-    case PRIM_BUMP_SHINY: case PRIM_ALPHA_MODE: return 3
-    case PRIM_SPECULAR: return 8
-    case PRIM_GLTF_BASE_COLOR: return 10
-    case PRIM_GLTF_METALLIC_ROUGHNESS: return 7
-    case PRIM_GLTF_EMISSIVE: return 6
-    case PRIM_LINK_TARGET: return null // walker handles
-    default: return null
+  if (param === PRIM_TYPE) {
+    const kind = num(rules[cursor]) | 0
+    return SHAPE_NAMES[kind] !== undefined ? primTypeTypes(kind).length : null
   }
+  const base = PRIM_PARAM_TYPES[param]
+  return base ? base.length + (isPerFaceRule(param) ? 1 : 0) : null
 }
 
 /**
@@ -749,114 +693,90 @@ export function writePrimParam(
     case PRIM_TYPE:
       return writePrimType(p, rules, cursor, caller)
     case PRIM_COLOR: {
-      const faces = facesOf(p, rules[cursor])
-      const color = asVec(rules[cursor + 1])
+      const color = clampVec(asVec(rules[cursor + 1]), 0, 1)
       const alpha = clamp(num(rules[cursor + 2], 1), 0, 1)
-      for (const f of faces) {
-        p.faces[f]!.color = clampVec(color, 0, 1)
-        p.faces[f]!.alpha = alpha
-      }
+      forFaces(p, rules[cursor], (face) => {
+        face.color = { ...color }
+        face.alpha = alpha
+      })
       return 3
     }
     case PRIM_TEXTURE: {
-      const faces = facesOf(p, rules[cursor])
       const tex = textureKey(caller, str(rules[cursor + 1])) ?? NULL_KEY
       const repeats = asVec(rules[cursor + 2])
       const offsets = asVec(rules[cursor + 3])
       const rot = num(rules[cursor + 4])
-      for (const f of faces) {
-        p.faces[f]!.texture = tex
-        p.faces[f]!.textureRepeats = { x: repeats.x, y: repeats.y, z: 0 }
-        p.faces[f]!.textureOffsets = { x: offsets.x, y: offsets.y, z: 0 }
-        p.faces[f]!.textureRotation = rot
-      }
+      forFaces(p, rules[cursor], (face) => {
+        face.texture = tex
+        face.textureRepeats = { x: repeats.x, y: repeats.y, z: 0 }
+        face.textureOffsets = { x: offsets.x, y: offsets.y, z: 0 }
+        face.textureRotation = rot
+      })
       return 5
     }
     case PRIM_RENDER_MATERIAL: {
-      const faces = facesOf(p, rules[cursor])
       const m = renderMaterialKey(caller, str(rules[cursor + 1])) ?? NULL_KEY
-      for (const f of faces) {
-        p.faces[f]!.renderMaterial = m
-        clearGltfOverrides(p.faces[f]!.gltf)
-      }
+      forFaces(p, rules[cursor], (face) => {
+        face.renderMaterial = m
+        clearGltfOverrides(face.gltf)
+      })
       return 2
     }
     case PRIM_FULLBRIGHT: {
-      const faces = facesOf(p, rules[cursor])
       const raw = num(rules[cursor + 1])
       if (raw !== 0 && raw !== 1) return 2
       const v = raw === 1
-      for (const f of faces) {
-        p.faces[f]!.fullBright = v
-      }
+      forFaces(p, rules[cursor], (face) => { face.fullBright = v })
       return 2
     }
     case PRIM_GLOW: {
-      const faces = facesOf(p, rules[cursor])
       const v = num(rules[cursor + 1])
-      for (const f of faces) {
-        p.faces[f]!.glow = v
+      forFaces(p, rules[cursor], (face, f) => {
+        face.glow = v
         p.glow[f] = v
-      }
+      })
       return 2
     }
     case PRIM_BUMP_SHINY: {
-      const faces = facesOf(p, rules[cursor])
       const shiny = num(rules[cursor + 1]) | 0
       const bump = num(rules[cursor + 2]) | 0
       if (shiny < 0 || shiny > 3 || bump < 0 || bump > 17) return 3
-      for (const f of faces) {
-        p.faces[f]!.bumpShiny = { shiny, bump }
-      }
+      forFaces(p, rules[cursor], (face) => { face.bumpShiny = { shiny, bump } })
       return 3
     }
     case PRIM_TEXGEN: {
-      const faces = facesOf(p, rules[cursor])
       const mode = num(rules[cursor + 1]) | 0
       if (mode < 0 || mode > 1) return 2
-      for (const f of faces) {
-        p.faces[f]!.texgen = mode
-      }
+      forFaces(p, rules[cursor], (face) => { face.texgen = mode })
       return 2
     }
     case PRIM_NORMAL: {
-      const faces = facesOf(p, rules[cursor])
-      const tex = str(rules[cursor + 1])
-      const key = textureKey(caller, tex) ?? NULL_KEY
+      const key = textureKey(caller, str(rules[cursor + 1])) ?? NULL_KEY
       // Without a texture, the rule's other values are dropped for the defaults.
-      const reset = key === NULL_KEY
-      for (const f of faces) {
-        p.faces[f]!.normal = { texture: key, ...(reset ? defaultMap() : storedMap(rules, cursor + 2)) }
-      }
+      forFaces(p, rules[cursor], (face) => { face.normal = faceMap(key, rules, cursor + 2) })
       return 5
     }
     case PRIM_SPECULAR: {
-      const faces = facesOf(p, rules[cursor])
-      const tex = str(rules[cursor + 1])
-      const key = textureKey(caller, tex) ?? NULL_KEY
+      const key = textureKey(caller, str(rules[cursor + 1])) ?? NULL_KEY
       const reset = key === NULL_KEY
       const color = reset ? one() : asVec(rules[cursor + 5])
       const gloss = reset ? 51 : clamp(num(rules[cursor + 6]) | 0, 0, 255)
       const env = reset ? 0 : clamp(num(rules[cursor + 7]) | 0, 0, 255)
-      for (const f of faces) {
-        p.faces[f]!.specular = {
-          texture: key,
-          ...(reset ? defaultMap() : storedMap(rules, cursor + 2)),
-          // Second Life stores the colour in 8 bits per channel
+      forFaces(p, rules[cursor], (face) => {
+        face.specular = {
+          ...faceMap(key, rules, cursor + 2),
+          // Second Life stores the colour in 8 bits per channel.
           color: { x: toByteChannel(color.x), y: toByteChannel(color.y), z: toByteChannel(color.z) },
           glossiness: gloss,
           environment: env,
         }
-      }
+      })
       return 8
     }
     case PRIM_ALPHA_MODE: {
-      const faces = facesOf(p, rules[cursor])
       const mode = clamp(num(rules[cursor + 1]) | 0, 0, 3)
       const cutoff = mode === PRIM_ALPHA_MODE_MASK ? clamp(num(rules[cursor + 2]) | 0, 0, 255) : 0
-      for (const f of faces) {
-        p.faces[f]!.alphaMode = { mode, cutoff }
-      }
+      forFaces(p, rules[cursor], (face) => { face.alphaMode = { mode, cutoff } })
       return 3
     }
     case PRIM_GLTF_BASE_COLOR: {
@@ -916,11 +836,10 @@ function writeGltf<K extends keyof PrimFace['gltf']>(
   // "" clears the override, but an empty key is the null key.
   const clear = name === '' && listElementType(rules, cursor + 1) !== 'key'
   const texture = clear ? '' : (textureKey(caller, name) ?? NULL_KEY)
-  for (const f of facesOf(prim.params, rules[cursor])) {
-    const face = prim.params.faces[f]!
+  forFaces(prim.params, rules[cursor], (face) => {
     const overrides = face.renderMaterial === NULL_KEY ? {} : { texture, ...values }
     face.gltf[rule] = { ...face.gltf[rule], ...transform, ...overrides }
-  }
+  })
 }
 
 /** Names and descriptions can't hold the separator characters; they become `?`. */
@@ -939,8 +858,6 @@ const toHundredThousandths = (v: number) => f32(toInt32(f32(v * 100000)) / 10000
 
 /** Normal and specular map repeats, offsets and rotation are kept in steps of 0.0001, cut off toward zero. */
 const toTenThousandths = (v: number) => f32(toInt32(f32(v * 10000)) / 10000)
-
-const defaultMap = () => ({ textureRepeats: { x: 1, y: 1, z: 0 }, textureOffsets: zero(), textureRotation: 0 })
 
 /** A normal or specular map's repeats are -100 to 100, its offsets 0 to 1 and its rotation 0 to two pi. */
 function storedMap(rules: ReadonlyArray<LslValue>, cursor: number) {
@@ -1027,16 +944,19 @@ function writePrimType(p: PrimParams, rules: ReadonlyArray<LslValue>, cursor: nu
   const kind = (num(rules[cursor]) | 0)
   const old = p.shape
   const hole = holeShape(rules[cursor + 1])
+  const common = (cut: Vector) => ({
+    hole,
+    cut,
+    hollow: hollowOf(kind, hole, rules[cursor + 3]),
+    twist: limitPair(asVec(rules[cursor + 4]), -1, 1),
+  })
   switch (kind) {
     case SHAPE_BOX:
     case SHAPE_CYLINDER:
     case SHAPE_PRISM:
       p.shape = {
         kind: kind as 0 | 1 | 2,
-        hole,
-        cut: profileCut(asVec(rules[cursor + 2])),
-        hollow: hollowOf(kind, hole, rules[cursor + 3]),
-        twist: limitPair(asVec(rules[cursor + 4]), -1, 1),
+        ...common(profileCut(asVec(rules[cursor + 2]))),
         topSize: limitPair(asVec(rules[cursor + 5]), 0, 2),
         topShear: limitPair(asVec(rules[cursor + 6]), -0.5, 0.5),
       }
@@ -1044,10 +964,7 @@ function writePrimType(p: PrimParams, rules: ReadonlyArray<LslValue>, cursor: nu
     case SHAPE_SPHERE:
       p.shape = {
         kind: SHAPE_SPHERE,
-        hole,
-        cut: pathCut(asVec(rules[cursor + 2])),
-        hollow: hollowOf(kind, hole, rules[cursor + 3]),
-        twist: limitPair(asVec(rules[cursor + 4]), -1, 1),
+        ...common(pathCut(asVec(rules[cursor + 2]))),
         dimple: profileCut(asVec(rules[cursor + 5])),
       }
       break
@@ -1059,10 +976,7 @@ function writePrimType(p: PrimParams, rules: ReadonlyArray<LslValue>, cursor: nu
       const revolutions = limit(f32(num(rules[cursor + 9])), 1, 4)
       p.shape = {
         kind: kind as 4 | 5 | 6,
-        hole,
-        cut: pathCut(asVec(rules[cursor + 2])),
-        hollow: hollowOf(kind, hole, rules[cursor + 3]),
-        twist: limitPair(asVec(rules[cursor + 4]), -1, 1),
+        ...common(pathCut(asVec(rules[cursor + 2]))),
         holeSize,
         topShear: limitPair(asVec(rules[cursor + 6]), -0.5, 0.5),
         advancedCut: profileCut(asVec(rules[cursor + 7])),
@@ -1095,10 +1009,6 @@ function writePrimType(p: PrimParams, rules: ReadonlyArray<LslValue>, cursor: nu
       break
     }
     default:
-      // Unknown PRIM_TYPE_* kind: terminate the walk rather than guessing
-      // a slot count. Matches writePrimParamSlots' default behavior so
-      // walkSet handles both target-bearing and empty-target cases the
-      // same way.
       return null
   }
   remapFaces(p, old)
@@ -1111,6 +1021,110 @@ function writePrimType(p: PrimParams, rules: ReadonlyArray<LslValue>, cursor: nu
  * `null` for unsupported constants — caller stops parsing and returns
  * the prefix accumulated so far.
  */
+const mapFields = (m: PrimFaceMaterial, tex = m.texture): LslValue[] => [
+  tex, m.textureRepeats, m.textureOffsets, m.textureRotation,
+]
+
+interface FaceReader {
+  read: (prim: Prim, f: PrimFace) => LslValue[]
+  types?: (prim: Prim, f: PrimFace) => LslType[]
+}
+
+const FACE_READERS: Readonly<Record<number, FaceReader>> = {
+  [PRIM_COLOR]: { read: (_p, f) => [f.color, f.alpha] },
+  [PRIM_TEXTURE]: { read: (prim, f) => mapFields(f, textureName(prim, f.texture)) },
+  [PRIM_RENDER_MATERIAL]: { read: (prim, f) => [materialName(prim, f.renderMaterial)] },
+  [PRIM_FULLBRIGHT]: { read: (_p, f) => [f.fullBright ? 1 : 0] },
+  [PRIM_GLOW]: { read: (_p, f) => [f.glow] },
+  [PRIM_BUMP_SHINY]: { read: (_p, f) => [f.bumpShiny.shiny, f.bumpShiny.bump] },
+  [PRIM_TEXGEN]: { read: (_p, f) => [f.texgen] },
+  [PRIM_NORMAL]: {
+    read: (prim, f) => mapFields(f.normal, textureName(prim, f.normal.texture)),
+    types: (prim, f) => [mapType(prim, f.normal.texture), 'vector', 'vector', 'float'],
+  },
+  [PRIM_SPECULAR]: {
+    read: (prim, f) => [...mapFields(f.specular, textureName(prim, f.specular.texture)), f.specular.color, f.specular.glossiness, f.specular.environment],
+    types: (prim, f) => [mapType(prim, f.specular.texture), 'vector', 'vector', 'float', 'vector', 'integer', 'integer'],
+  },
+  [PRIM_ALPHA_MODE]: { read: (_p, f) => [f.alphaMode.mode, f.alphaMode.cutoff] },
+  [PRIM_GLTF_BASE_COLOR]: {
+    read: (_p, f) => [...mapFields(f.gltf.baseColor), f.gltf.baseColor.color, f.gltf.baseColor.alpha, f.gltf.baseColor.alphaMode, f.gltf.baseColor.alphaCutoff, f.gltf.baseColor.doubleSided],
+  },
+  [PRIM_GLTF_NORMAL]: { read: (_p, f) => mapFields(f.gltf.normal) },
+  [PRIM_GLTF_METALLIC_ROUGHNESS]: {
+    read: (_p, f) => [...mapFields(f.gltf.metallicRoughness), f.gltf.metallicRoughness.metallic, f.gltf.metallicRoughness.roughness],
+  },
+  [PRIM_GLTF_EMISSIVE]: { read: (_p, f) => [...mapFields(f.gltf.emissive), f.gltf.emissive.tint] },
+}
+
+function readFaces(
+  prim: Prim,
+  faceArg: LslValue | undefined,
+  entry: FaceReader,
+): { values: LslValue[]; consumed: number; types?: LslType[] } {
+  const out: LslValue[] = []
+  const types: LslType[] | undefined = entry.types ? [] : undefined
+  for (const f of facesOf(prim.params, faceArg)) {
+    const fa = prim.params.faces[f]!
+    out.push(...entry.read(prim, fa))
+    if (types) types.push(...entry.types!(prim, fa))
+  }
+  return { values: out, consumed: 1, ...(types && { types }) }
+}
+
+function readWholePrim(prim: Prim, param: number): LslValue[] | null {
+  const p = prim.params
+  switch (param) {
+    case PRIM_NAME: return [prim.name]
+    case PRIM_DESC: return [prim.description]
+    case PRIM_TEXT: {
+      const t = prim.appearance.text
+      return t ? [t.text, t.color, t.alpha] : ['', zero(), 1]
+    }
+    case PRIM_POSITION: return [prim.regionPosition()]
+    case PRIM_POS_LOCAL: return [p.position]
+    case PRIM_ROTATION: return [prim.regionRotation()]
+    case PRIM_ROT_LOCAL: return [p.rotation]
+    case PRIM_SIZE: return [p.size]
+    case PRIM_SLICE: return [p.slice]
+    case PRIM_MATERIAL: return [p.material]
+    case PRIM_PHYSICS: return [(prim.statusFlags & STATUS_PHYSICS) !== 0 ? 1 : 0]
+    case PRIM_PHANTOM: return [(prim.statusFlags & STATUS_PHANTOM) !== 0 ? 1 : 0]
+    case PRIM_TEMP_ON_REZ: return [p.tempOnRez ? 1 : 0]
+    case PRIM_PHYSICS_SHAPE_TYPE: return [p.physicsShapeType]
+    case PRIM_ALLOW_UNSIT: return [p.sitFlags & SIT_FLAG_ALLOW_UNSIT ? 1 : 0]
+    case PRIM_SCRIPTED_SIT_ONLY: return [p.sitFlags & SIT_FLAG_SCRIPTED_ONLY ? 1 : 0]
+    case PRIM_SIT_FLAGS: return [sitFlagsOf(p)]
+    case PRIM_CLICK_ACTION: return [p.clickAction]
+    case PRIM_HEALTH: return [p.health]
+    case PRIM_DAMAGE: return [p.damage.amount, p.damage.type]
+    case PRIM_OMEGA: return [p.omega.axis, p.omega.spinrate, p.omega.gain]
+    case PRIM_POINT_LIGHT: {
+      const l = p.pointLight
+      return [l.enabled ? 1 : 0, l.color, l.intensity, l.radius, l.falloff]
+    }
+    case PRIM_REFLECTION_PROBE: {
+      const r = p.reflectionProbe
+      return [r.enabled ? 1 : 0, r.ambiance, r.clipDistance, r.flags]
+    }
+    case PRIM_COLLISION_SOUND: {
+      const sound = prim.collisionSound
+      return [sound?.sound ?? NULL_KEY, sound?.volume ?? 1]
+    }
+    case PRIM_FLEXIBLE: {
+      const f = p.flexible
+      return [f.enabled ? 1 : 0, f.softness, f.gravity, f.friction, f.wind, f.tension, f.force]
+    }
+    case PRIM_SIT_TARGET: {
+      const s = p.sitTarget
+      return [s.enabled ? 1 : 0, s.offset, s.rotation]
+    }
+    // Projectors, shadows, PRIM_LINK_TARGET, and unknown rules end the read.
+    default:
+      return null
+  }
+}
+
 export function readPrimParam(
   prim: Prim,
   param: number,
@@ -1118,224 +1132,25 @@ export function readPrimParam(
   cursor: number,
 ): { values: LslValue[]; consumed: number; types?: LslType[] } | null {
   const p = prim.params
-  switch (param) {
-    case PRIM_NAME:
-      return { values: [prim.name], consumed: 0 }
-    case PRIM_DESC:
-      return { values: [prim.description], consumed: 0 }
-    case PRIM_TEXT: {
-      const t = prim.appearance.text
-      return { values: t ? [t.text, t.color, t.alpha] : ['', zero(), 1], consumed: 0 }
-    }
-    case PRIM_POSITION:
-      return { values: [prim.regionPosition()], consumed: 0 }
-    case PRIM_POS_LOCAL:
-      return { values: [p.position], consumed: 0 }
-    case PRIM_ROTATION:
-      return { values: [prim.regionRotation()], consumed: 0 }
-    case PRIM_ROT_LOCAL:
-      return { values: [p.rotation], consumed: 0 }
-    case PRIM_SIZE:
-      return { values: [p.size], consumed: 0 }
-    case PRIM_SLICE:
-      return { values: [p.slice], consumed: 0 }
-    case PRIM_MATERIAL:
-      return { values: [p.material], consumed: 0 }
-    case PRIM_PHYSICS:
-      return { values: [(prim.statusFlags & STATUS_PHYSICS) !== 0 ? 1 : 0], consumed: 0 }
-    case PRIM_PHANTOM:
-      return { values: [(prim.statusFlags & STATUS_PHANTOM) !== 0 ? 1 : 0], consumed: 0 }
-    case PRIM_TEMP_ON_REZ:
-      return { values: [p.tempOnRez ? 1 : 0], consumed: 0 }
-    case PRIM_PHYSICS_SHAPE_TYPE:
-      return { values: [p.physicsShapeType], consumed: 0 }
-    case PRIM_ALLOW_UNSIT:
-      return { values: [p.sitFlags & SIT_FLAG_ALLOW_UNSIT ? 1 : 0], consumed: 0 }
-    case PRIM_SCRIPTED_SIT_ONLY:
-      return { values: [p.sitFlags & SIT_FLAG_SCRIPTED_ONLY ? 1 : 0], consumed: 0 }
-    case PRIM_SIT_FLAGS:
-      return { values: [sitFlagsOf(p)], consumed: 0 }
-    case PRIM_CLICK_ACTION:
-      return { values: [p.clickAction], consumed: 0 }
-    case PRIM_HEALTH:
-      return { values: [p.health], consumed: 0 }
-    case PRIM_DAMAGE:
-      return { values: [p.damage.amount, p.damage.type], consumed: 0 }
-    case PRIM_OMEGA:
-      return { values: [p.omega.axis, p.omega.spinrate, p.omega.gain], consumed: 0 }
-    case PRIM_POINT_LIGHT: {
-      const l = p.pointLight
-      return { values: [l.enabled ? 1 : 0, l.color, l.intensity, l.radius, l.falloff], consumed: 0 }
-    }
-    case PRIM_REFLECTION_PROBE: {
-      const r = p.reflectionProbe
-      return { values: [r.enabled ? 1 : 0, r.ambiance, r.clipDistance, r.flags], consumed: 0 }
-    }
-    // A projector or shadow setting can't be read: the rule gives nothing and ends the read.
-    case PRIM_PROJECTOR: case PRIM_CAST_SHADOWS:
-      return null
-    case PRIM_COLLISION_SOUND: {
-      const sound = prim.collisionSound
-      return { values: [sound?.sound ?? NULL_KEY, sound?.volume ?? 1], consumed: 0 }
-    }
-    case PRIM_FLEXIBLE: {
-      const f = p.flexible
-      return {
-        values: [f.enabled ? 1 : 0, f.softness, f.gravity, f.friction, f.wind, f.tension, f.force],
-        consumed: 0,
-      }
-    }
-    case PRIM_SIT_TARGET: {
-      const s = p.sitTarget
-      return { values: [s.enabled ? 1 : 0, s.offset, s.rotation], consumed: 0 }
-    }
-    case PRIM_TYPE: {
-      const types: LslType[] | undefined = p.shape.kind === SHAPE_SCULPT ? ['integer', mapType(prim, p.shape.map), 'integer'] : undefined
-      return { values: readPrimType(p, prim), consumed: 0, ...(types && { types }) }
-    }
-    case PRIM_COLOR: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      for (const f of faces) {
-        out.push(p.faces[f]!.color, p.faces[f]!.alpha)
-      }
-      return { values: out, consumed: 1 }
-    }
-    case PRIM_TEXTURE: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      for (const f of faces) {
-        const fa = p.faces[f]!
-        out.push(textureName(prim, fa.texture), fa.textureRepeats, fa.textureOffsets, fa.textureRotation)
-      }
-      return { values: out, consumed: 1 }
-    }
-    case PRIM_RENDER_MATERIAL: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      for (const f of faces) {
-        out.push(materialName(prim, p.faces[f]!.renderMaterial))
-      }
-      return { values: out, consumed: 1 }
-    }
-    case PRIM_FULLBRIGHT: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      for (const f of faces) {
-        out.push(p.faces[f]!.fullBright ? 1 : 0)
-      }
-      return { values: out, consumed: 1 }
-    }
-    case PRIM_GLOW: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      for (const f of faces) {
-        out.push(p.faces[f]!.glow)
-      }
-      return { values: out, consumed: 1 }
-    }
-    case PRIM_BUMP_SHINY: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      for (const f of faces) {
-        out.push(p.faces[f]!.bumpShiny.shiny, p.faces[f]!.bumpShiny.bump)
-      }
-      return { values: out, consumed: 1 }
-    }
-    case PRIM_TEXGEN: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      for (const f of faces) {
-        out.push(p.faces[f]!.texgen)
-      }
-      return { values: out, consumed: 1 }
-    }
-    case PRIM_NORMAL: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      const types: LslType[] = []
-      for (const f of faces) {
-        const n = p.faces[f]!.normal
-        out.push(textureName(prim, n.texture), n.textureRepeats, n.textureOffsets, n.textureRotation)
-        types.push(mapType(prim, n.texture), 'vector', 'vector', 'float')
-      }
-      return { values: out, consumed: 1, types }
-    }
-    case PRIM_SPECULAR: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      const types: LslType[] = []
-      for (const f of faces) {
-        const s = p.faces[f]!.specular
-        out.push(textureName(prim, s.texture), s.textureRepeats, s.textureOffsets, s.textureRotation, s.color, s.glossiness, s.environment)
-        types.push(mapType(prim, s.texture), 'vector', 'vector', 'float', 'vector', 'integer', 'integer')
-      }
-      return { values: out, consumed: 1, types }
-    }
-    case PRIM_ALPHA_MODE: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      for (const f of faces) {
-        out.push(p.faces[f]!.alphaMode.mode, p.faces[f]!.alphaMode.cutoff)
-      }
-      return { values: out, consumed: 1 }
-    }
-    case PRIM_GLTF_BASE_COLOR: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      for (const f of faces) {
-        const g = p.faces[f]!.gltf.baseColor
-        out.push(g.texture, g.textureRepeats, g.textureOffsets, g.textureRotation, g.color, g.alpha, g.alphaMode, g.alphaCutoff, g.doubleSided)
-      }
-      return { values: out, consumed: 1 }
-    }
-    case PRIM_GLTF_NORMAL: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      for (const f of faces) {
-        const g = p.faces[f]!.gltf.normal
-        out.push(g.texture, g.textureRepeats, g.textureOffsets, g.textureRotation)
-      }
-      return { values: out, consumed: 1 }
-    }
-    case PRIM_GLTF_METALLIC_ROUGHNESS: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      for (const f of faces) {
-        const g = p.faces[f]!.gltf.metallicRoughness
-        out.push(g.texture, g.textureRepeats, g.textureOffsets, g.textureRotation, g.metallic, g.roughness)
-      }
-      return { values: out, consumed: 1 }
-    }
-    case PRIM_GLTF_EMISSIVE: {
-      const faces = facesOf(p, rules[cursor])
-      const out: LslValue[] = []
-      for (const f of faces) {
-        const g = p.faces[f]!.gltf.emissive
-        out.push(g.texture, g.textureRepeats, g.textureOffsets, g.textureRotation, g.tint)
-      }
-      return { values: out, consumed: 1 }
-    }
-    case PRIM_LINK_TARGET:
-      return null
-    default:
-      return null
+  if (isPerFaceRule(param)) return readFaces(prim, rules[cursor], FACE_READERS[param]!)
+  if (param === PRIM_TYPE) {
+    const types: LslType[] | undefined = p.shape.kind === SHAPE_SCULPT ? ['integer', mapType(prim, p.shape.map), 'integer'] : undefined
+    return { values: readPrimType(p, prim), consumed: 0, ...(types && { types }) }
   }
+  const values = readWholePrim(prim, param)
+  return values ? { values, consumed: 0 } : null
 }
 
 function readPrimType(p: PrimParams, prim: Prim): LslValue[] {
   const s = p.shape
-  if (s.kind === SHAPE_SPHERE) {
-    return [s.kind, s.hole, s.cut, s.hollow, s.twist, s.dimple]
-  }
+  if (s.kind === SHAPE_SCULPT) return [s.kind, textureName(prim, s.map), s.type]
+  const common: LslValue[] = [s.kind, s.hole, s.cut, s.hollow, s.twist]
+  if (s.kind === SHAPE_SPHERE) return [...common, s.dimple]
   if (s.kind === SHAPE_TORUS || s.kind === SHAPE_TUBE || s.kind === SHAPE_RING) {
-    return [s.kind, s.hole, s.cut, s.hollow, s.twist, s.holeSize, s.topShear, s.advancedCut, s.taper, s.revolutions, s.radiusOffset, s.skew]
-  }
-  if (s.kind === SHAPE_SCULPT) {
-    return [s.kind, textureName(prim, s.map), s.type]
+    return [...common, s.holeSize, s.topShear, s.advancedCut, s.taper, s.revolutions, s.radiusOffset, s.skew]
   }
   if (s.kind === SHAPE_BOX || s.kind === SHAPE_CYLINDER || s.kind === SHAPE_PRISM) {
-    return [s.kind, s.hole, s.cut, s.hollow, s.twist, s.topSize, s.topShear]
+    return [...common, s.topSize, s.topShear]
   }
   return []
 }
@@ -1412,12 +1227,6 @@ export function primParamTypes(param: number, values: ReadonlyArray<LslValue>): 
   return values.map((v, i) => (GLTF_RULES.has(param) && v === '' ? 'string' : pattern[i % pattern.length]))
 }
 
-const PER_FACE_RULES: ReadonlySet<number> = new Set([
-  PRIM_COLOR, PRIM_TEXTURE, PRIM_RENDER_MATERIAL, PRIM_FULLBRIGHT, PRIM_GLOW, PRIM_BUMP_SHINY,
-  PRIM_TEXGEN, PRIM_NORMAL, PRIM_SPECULAR, PRIM_ALPHA_MODE, PRIM_GLTF_BASE_COLOR,
-  PRIM_GLTF_NORMAL, PRIM_GLTF_METALLIC_ROUGHNESS, PRIM_GLTF_EMISSIVE,
-])
-
 const RULE_CONSTANTS: Readonly<Record<string, number>> = {
   PRIM_NAME, PRIM_DESC, PRIM_TEXT, PRIM_POSITION, PRIM_POS_LOCAL, PRIM_ROTATION, PRIM_ROT_LOCAL,
   PRIM_SIZE, PRIM_SLICE, PRIM_MATERIAL, PRIM_PHYSICS, PRIM_PHANTOM, PRIM_TEMP_ON_REZ,
@@ -1451,7 +1260,6 @@ function typeAccepts(param: number, expected: LslType, given: LslType): boolean 
   return expected === 'string' && given === 'key' && !STRING_ONLY_RULES.has(param)
 }
 
-/** `%g`-style number text, as the simulator prints it in error messages. */
 /** C's %g: six significant digits, in exponent form below 1e-4 or from 1e6. */
 export const formatG = (v: number): string => {
   const [mantissa, power] = v.toExponential(5).split('e') as [string, string]
@@ -1550,7 +1358,7 @@ export function checkPrimRule(rules: ReadonlyArray<LslValue>, index: number, rul
     pattern = ['integer']
     labels = []
   } else {
-    pattern = PER_FACE_RULES.has(param) ? ['integer', ...PRIM_PARAM_TYPES[param]!] : PRIM_PARAM_TYPES[param]!
+    pattern = isPerFaceRule(param) ? ['integer', ...PRIM_PARAM_TYPES[param]!] : PRIM_PARAM_TYPES[param]!
     labels = ARG_LABELS[param] ?? []
   }
   for (let i = 0; i < pattern.length; i++) {
@@ -1589,12 +1397,12 @@ export function checkPrimRule(rules: ReadonlyArray<LslValue>, index: number, rul
 export function primGetRuleCheck(rules: ReadonlyArray<LslValue>, index: number): 'ok' | 'notRule' | 'badFace' | 'badLink' {
   if (givenType(rules, index) !== 'integer') return 'notRule'
   const param = rules[index] as number
-  if (param !== PRIM_LINK_TARGET && !PER_FACE_RULES.has(param)) return 'ok'
+  if (param !== PRIM_LINK_TARGET && !isPerFaceRule(param)) return 'ok'
   if (index + 1 < rules.length && givenType(rules, index + 1) === 'integer') return 'ok'
   return param === PRIM_LINK_TARGET ? 'badLink' : 'badFace'
 }
 
-export const isPerFaceRule = (param: number) => PER_FACE_RULES.has(param)
+export const isPerFaceRule = (param: number): boolean => Object.hasOwn(FACE_READERS, param)
 
 /**
  * What a face is on its shape: a path end (top / bottom), the hollow's inner

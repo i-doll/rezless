@@ -5,11 +5,9 @@ import { attemptAvatarDrop, attemptAvatarDuplicate, attemptAvatarEdit, attemptAv
 import { requestTeleport, respondTeleportRequest, type AvatarTeleportRequest, offerTeleport, respondTeleportOffer, type TeleportOffer, type TeleportOfferDecision } from './rlv/tpoffers.js'
 import { attemptUserTeleport, type UserTeleportAction } from './rlv/teleport.js'
 import { attemptAvatarTouch, type AvatarTouchAction, type AvatarTouchOptions } from './rlv/touch.js'
-import { playAvatarGesture, type AvatarGesture, type AvatarGestureAction } from './rlv/gesture.js'
-import { attemptAvatarIM, type AvatarIMAction } from './rlv/im-actions.js'
-import { deliverAvatarReceivedIM } from './rlv/received.js'
+import { playAvatarGesture, sendAvatarChat, type AvatarChatAction, type AvatarChatVolume, type AvatarGesture, type AvatarGestureAction } from './rlv/chat-actions.js'
+import { attemptAvatarIM, deliverAvatarReceivedIM, type AvatarIMAction } from './rlv/received.js'
 import { cancelPendingGroundSit, cancelPendingSit, cancelSeatRequests, groundSitAfterStand, returnStandtpAvatar, teleportPendingGroundSit, userSitAvatar, userSitAvatarOnGround, userStandAvatar } from './rlv/sit.js'
-import { sendAvatarChat, type AvatarChatAction, type AvatarChatVolume } from './rlv/chat-actions.js'
 import { canRlvEnterMouselook } from './rlv/camera.js'
 import { createViewerState, type ViewerConfig, type ViewerState } from './rlv/profiles.js'
 import { conjugate, mulRotation, rotateVector } from './values/ops.js'
@@ -480,6 +478,7 @@ export class World {
     // The local rotation the region shows, and the turns on their way to it.
     let shownOrientation = ZERO_ROTATION
     let turns: Array<{ at: number, orientation: Rotation }> = []
+    const queueTurn = (orientation: Rotation) => turns.push({ at: world.clock.now + SEATED_TURN_DELAY, orientation: { ...orientation } })
     const shown = (): Rotation => {
       while (turns.length && turns[0]!.at <= world.clock.now) shownOrientation = turns.shift()!.orientation
       return shownOrientation
@@ -551,9 +550,7 @@ export class World {
         if (value && value.linkset !== seat?.linkset) sittingOrder = ++world.nextSittingOrder
         const previous = seat?.linkset
         if (previous && previous !== value?.linkset) {
-          // In-world: a seat script that locked the camera and then reset held nothing, and the
-          // stand still put the camera back on the avatar. One sitter standing up also put the
-          // other sitter's camera back, though its script kept camera control.
+          // Unseating resets cameras for all scripts on the vacated linkset.
           for (const prim of previous.prims) prim.scriptedCameras.clear()
           for (const script of previous.allScripts()) script.sitterLeft(avatar.key)
         }
@@ -585,7 +582,7 @@ export class World {
         // seat before, until the new seat's arrives.
         if (seat && leaving) {
           showAt(rotation)
-          turns.push({ at: world.clock.now + SEATED_TURN_DELAY, orientation: { ...seatOrientation } })
+          queueTurn(seatOrientation)
         }
         if (value && changingSeat && avatar.viewer.profile === 'rlv') returnStandtpAvatar(world, avatar)
       },
@@ -596,13 +593,12 @@ export class World {
       set sitPlacement(value) {
         if (!value || !avatar.sittingOn) return
         seatOffset = { ...value.position }
-        // A new root changes the frame of the local rotations still on their way, and the new local
-        // rotation arrives like a set. The one shown stays as it was until then.
+        // A new root changes the frame of pending local rotations while the shown one stays until arrival.
         if ((['x', 'y', 'z', 's'] as const).some((k) => value.rotation[k] !== seatOrientation[k])) {
           const frame = mulRotation(conjugate(seatOrientation), value.rotation)
           shown()
           for (const turn of turns) turn.orientation = mulRotation(turn.orientation, frame)
-          turns.push({ at: world.clock.now + SEATED_TURN_DELAY, orientation: { ...value.rotation } })
+          queueTurn(value.rotation)
         }
         seatOrientation = { ...value.rotation }
       },
@@ -610,7 +606,7 @@ export class World {
         if (!avatar.sittingOn) return
         seatOrientation = { ...value }
         shown()
-        turns.push({ at: world.clock.now + SEATED_TURN_DELAY, orientation: { ...value } })
+        queueTurn(value)
       },
       standingRotation: null,
       standTakesFrame: opts.standTakesFrame ?? false,
@@ -760,8 +756,7 @@ export class World {
 
   /** @internal A seat that is deleted drops its sitter, which reads "Striding" in the air longer. */
   dropFromRemovedSeat(avatar: WorldAvatar): void {
-    // In-world: for one region frame after the seat died, in eight of ten runs, every read of the
-    // sitter came back empty, as if it had left the region.
+    // Sitter reads return empty for one region frame (+22 ms) after seat deletion.
     this.hiddenUntil.set(avatar, this.clock.now + 22)
     this.unseat(avatar, 'Striding', true)
   }
@@ -789,8 +784,10 @@ export class World {
     } else if (sitting && motion && !previous && avatar.info & AGENT_FLYING) this.hoverUp(avatar)
     else if (sitting && motion) this.landAvatar(avatar, motion, removed ? 'removed' : previous ? 'object' : 'ground')
     if (previous) this.sitChanged(previous, late)
-    if (sitting) wearerMoved(this, avatar)
-    if (sitting) returnStandtpAvatar(this, avatar)
+    if (sitting) {
+      wearerMoved(this, avatar)
+      returnStandtpAvatar(this, avatar)
+    }
     if (previous) groundSitAfterStand(this, avatar)
   }
 
@@ -811,17 +808,14 @@ export class World {
     return { get dead() { return !world.avatars.includes(avatar) } }
   }
 
-  /**
-   * In-world: a stand from a ground sit that kept AGENT_FLYING read 263 "Hovering Up" for 0.05 to
-   * 0.07 s, then 263 "Hovering".
-   */
+  /** Ground stands with AGENT_FLYING emit "Hovering Up" for 0.05-0.07 s (~60 ms) before "Hovering". */
   private hoverUp(avatar: WorldAvatar): void {
     avatar.info = (avatar.info & ~AGENT_WALKING) | AGENT_IN_AIR
     this.animate(avatar, 'Hovering Up')
     const hover = this.hover(avatar)
     this.clock.scheduleTask(this.presence(avatar), this.clock.now + 60, () => {
       if (this.landings.get(avatar) !== hover || avatar.info & AGENT_SITTING) return
-      const hovering = regionAnimations(this.clock, avatar.region).get(avatar.key.toLowerCase())?.state === 'Hovering Up'
+      const hovering = this.animationState(avatar) === 'Hovering Up'
       if (hovering && !(avatar.info & AGENT_FLYING)) return this.landAvatar(avatar, 'Falling Down')
       if (!hovering) this.landings.delete(avatar)
       else this.animate(avatar, 'Hovering')
@@ -847,11 +841,9 @@ export class World {
     this.animate(avatar, motion)
     const landing = {}
     this.landings.set(avatar, landing)
-    // In-world: a stand read AGENT_IN_AIR "Striding" for one 0.05 s sample, then "Standing"; a
-    // stand from an object read AGENT_WALKING "Walking" from 0.29-0.40 s to 0.42-0.53 s. A
-    // teleport read AGENT_IN_AIR "Falling Down" for the drop to the floor (0.6 s for 1.6 m), then
-    // "Landing" for 0.05-0.71 s. A seat that died read AGENT_IN_AIR "Striding" until 0.24-0.33 s,
-    // then "Standing" in four of seven runs and "Walking" in three.
+    // Ground/object stand reads AGENT_IN_AIR "Striding" for 0.05 s, then "Standing"; object stands also read
+    // AGENT_WALKING "Walking" from ~0.29-0.40 s to ~0.42-0.53 s. Teleports read "Falling Down" to the floor
+    // (~0.6 s for 1.6 m), then "Landing" (~0.05-0.71 s). Removed seats read "Striding" for ~0.24-0.33 s.
     const walking: [number, number, AnimationState][] = [[350, AGENT_WALKING, 'Walking'], [480, 0, 'Standing']]
     const steps: [number, number, AnimationState][] = motion === 'Falling Down'
       ? [[600, 0, 'Landing'], [850, 0, 'Standing']]
@@ -866,11 +858,11 @@ export class World {
         if (avatar.info & AGENT_FLYING && (state === 'Walking' || from === 'Walking')) {
           if (from !== 'Walking') return
           avatar.info &= ~AGENT_WALKING
-          if (regionAnimations(this.clock, avatar.region).get(avatar.key.toLowerCase())?.state === 'Walking') this.animate(avatar, 'Hovering')
+          if (this.animationState(avatar) === 'Walking') this.animate(avatar, 'Hovering')
           return
         }
         avatar.info &= ~AGENT_IN_AIR
-        if (regionAnimations(this.clock, avatar.region).get(avatar.key.toLowerCase())?.state !== from) {
+        if (this.animationState(avatar) !== from) {
           this.landings.delete(avatar)
           return
         }
@@ -882,11 +874,7 @@ export class World {
 
   private readonly flyingSits = new WeakMap<WorldAvatar, { hover?: object }>()
 
-  /**
-   * In-world: a flying avatar's sit read AGENT_FLYING in the seat's changed event and for 0.31 to
-   * 0.36 s after. Standing up in that time read AGENT_FLYING "Hovering Up" until the flag cleared,
-   * then AGENT_IN_AIR "Falling Down"; a teleport read "Hovering", then fell.
-   */
+  /** AGENT_FLYING clears 0.31-0.36 s (~320 ms) after sitting; standing before it clears hovers, then falls on clear. */
   private landFlyingSit(avatar: WorldAvatar): void {
     const sit: { hover?: object } = {}
     this.flyingSits.set(avatar, sit)
@@ -898,7 +886,7 @@ export class World {
   /** Any change of AGENT_FLYING ends a flying sit; an avatar hovering after it falls. */
   private endFlyingSit(avatar: WorldAvatar, sit: { hover?: object }): void {
     if (!sit.hover || this.landings.get(avatar) !== sit.hover || avatar.info & AGENT_SITTING) return
-    const state = regionAnimations(this.clock, avatar.region).get(avatar.key.toLowerCase())?.state
+    const state = this.animationState(avatar)
     if (state === 'Hovering Up' || state === 'Hovering') this.landAvatar(avatar, 'Falling Down')
     else avatar.info &= ~AGENT_IN_AIR
   }
@@ -906,14 +894,7 @@ export class World {
   private readonly arrivals = new WeakMap<WorldAvatar, { bits: number }>()
   private readonly departures = new WeakMap<WorldAvatar, Map<string, { info: number, until: number, position: Vector, rotation: Rotation }>>()
 
-  /**
-   * @internal The llGetAgentInfo bits `region` still reads for an avatar that has just teleported
-   * out of it, or undefined.
-   *
-   * In-world: a watch in the region the avatar left read it as "Init", with a non-zero
-   * llGetAgentSize and without its sitting, walking and in-air bits (a flying avatar kept
-   * AGENT_FLYING), for 0.04 to 0.41 s (0.04, 0.07, 0.09, 0.09, 0.20, 0.25, 0.26, 0.37, 0.41).
-   */
+  /** @internal Transient llGetAgentInfo bits seen as "Init" while departing `region` (0.04-0.41 s, modeled as 200 ms, keeping AGENT_FLYING and llGetAgentSize), or undefined. */
   departingAvatarInfo(avatar: WorldAvatar, region: string): number | undefined {
     const departure = this.departures.get(avatar)?.get(region)
     return departure && this.clock.now < departure.until && avatar.region !== region ? departure.info : undefined
@@ -927,19 +908,10 @@ export class World {
   private readonly lingering = new WeakMap<WorldAvatar, Map<string, { until: number, position: Vector | null, rotation: Rotation }>>()
 
   /**
-   * @internal How `region` still knows an avatar that is not in it: 'departing' for the moment it
-   * reads "Init", 'neighbour' while the avatar is in a region that shares an edge with it, 'away'
-   * for a while after it went further, or undefined. 'away' carries the position (in `region`'s
-   * frame) and rotation it last knew, with a null position when it never saw the avatar move on.
-   *
-   * In-world (watches in SLua Tideland): through "Init" every read but llGetAgentInfo,
-   * llGetAnimation and llGetAgentSize stayed as before, and llGetAgentList dropped the avatar one
-   * frame after "Init" ended. While the avatar was in SLua Tombolo, the next region north, the names
-   * and its live position and rotation lasted the whole 25 and 75 s watches, also when it came there
-   * from a distant region. After it left for a distant region, or for diagonal SLua Yardang, the
-   * names lasted 50.34 and 50.36 s past the llGetAgentList drop, with no position; after it went on
-   * from SLua Tombolo to a distant region they lasted about 49 s past that teleport (the drop itself
-   * wasn't timed), with the position and rotation it last had in SLua Tombolo.
+   * @internal How `region` still knows a departed avatar: 'departing' while it reads "Init" (~200 ms,
+   * dropping from llGetAgentList one +22 ms frame later), 'neighbour' while in an edge-adjacent region
+   * (live position/rotation), or 'away' (~50.35 s past list drop, with null position if departed directly
+   * or last neighbour position/rotation if moved onward from a neighbour).
    */
   lingeringAvatar(avatar: WorldAvatar, region: string | undefined):
     { mode: 'departing' | 'neighbour' | 'away', position: Vector | null, rotation: Rotation } | undefined {
@@ -995,24 +967,17 @@ export class World {
     avatar.region = region
     avatar.position = { ...position }
     if (avatar.info & AGENT_FLYING) {
-      // In-world: llTeleportAgent from the changed event of a flying avatar's sit read AGENT_FLYING
-      // "Hovering" until the flag cleared. A viewer teleport of a flying avatar, and of one sitting
-      // on the ground with AGENT_FLYING, read 263 "Hovering" for the rest of a 4 s watch, two runs
-      // each.
+      // Flying teleports (including ground sits or sit-event llTeleportAgent) keep AGENT_FLYING "Hovering".
       avatar.info = (avatar.info & ~AGENT_WALKING) | AGENT_IN_AIR
       this.hover(avatar)
       this.animate(avatar, 'Hovering')
       return
     }
-    // In-world: a teleport read AGENT_IN_AIR "Falling Down" for a while whether the avatar stood,
-    // sat on the ground or sat on an object, and so did llTeleportAgent from a seat.
+    // Non-flying teleports read AGENT_IN_AIR "Falling Down" until landing.
     this.landAvatar(avatar, 'Falling Down')
   }
 
-  /**
-   * In-world: an avatar teleported in from another region read without AGENT_ATTACHMENTS and
-   * AGENT_SCRIPTED for its first 0.34-0.38 s there.
-   */
+  /** Mask AGENT_ATTACHMENTS and AGENT_SCRIPTED for 0.35 s (0.34-0.38 s in SL) after a cross-region teleport arrival. */
   private arrive(avatar: WorldAvatar): void {
     const arrival = { bits: avatar.info & (AGENT_ATTACHMENTS | AGENT_SCRIPTED) | (this.arrivals.get(avatar)?.bits ?? 0) }
     this.arrivals.set(avatar, arrival)
@@ -1022,6 +987,10 @@ export class World {
       this.arrivals.delete(avatar)
       avatar.info |= arrival.bits
     })
+  }
+
+  private animationState(avatar: WorldAvatar): AnimationState | undefined {
+    return regionAnimations(this.clock, avatar.region).get(avatar.key.toLowerCase())?.state
   }
 
   private animate(avatar: WorldAvatar, state: AnimationState): void {
@@ -1153,8 +1122,7 @@ export class World {
     return true
   }
 
-  // In-world: after a teleport into another region the worn object's changed event came 577 to
-  // 834 ms after the avatar left, for viewer, @tpto and script teleports alike, mean 640-649 ms.
+  // Cross-region teleports fire worn changed(CHANGED_TELEPORT | CHANGED_REGION) after the region handoff (~640 ms, 577-834 ms).
   /** @internal Tell the avatar's attachments it arrived: at once in its region, after the handoff in another. */
   reportTeleport(avatar: WorldAvatar, crossing: boolean): void {
     const changes = CHANGED_TELEPORT | (crossing ? CHANGED_REGION : 0)

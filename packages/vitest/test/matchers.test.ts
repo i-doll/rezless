@@ -99,4 +99,11 @@ describe('matchers — negative paths and guards', () => {
   it('toHaveListened: rejects non-Script receivers', () => {
     expect(() => expect(undefined).toHaveListened(0)).toThrow(/expected a Script/)
   })
+
+  it('toHaveListened: formats helpful failure messages in both directions', async () => {
+    const s = await run(`default { state_entry() { llListen(7, "Alice", NULL_KEY, "hello"); } }`)
+    expect(() => expect(s).toHaveListened(99)).toThrow(/expected script to have listened on channel 99/)
+    expect(() => expect(s).toHaveListened(7, { name: 'Bob' })).toThrow(/with filter/)
+    expect(() => expect(s).not.toHaveListened(7)).toThrow(/expected script not to have listened on channel 7/)
+  })
 })

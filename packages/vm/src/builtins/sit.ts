@@ -5,6 +5,7 @@ import { NULL_KEY, type Rotation, type Vector } from '../values/types.js'
 import { rotateVector } from '../values/ops.js'
 import { AGENT_SITTING, INVENTORY_LANDMARK, LINK_THIS, PERMISSION_TELEPORT, PERMISSION_TRIGGER_ANIMATION } from '../generated/constants.js'
 import { sayError } from './debug.js'
+import { sameKey } from './helpers.js'
 import { isAgentInRegion } from './viewer.js'
 import { leaveRegionSeatRequests } from '../rlv/sit.js'
 import { wearerTeleported } from './motion.js'
@@ -23,7 +24,6 @@ export interface TeleportRequest {
   readonly globalCoordinates?: Vector
 }
 
-const sameKey = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const avatar = (ctx: CallContext, key: string): WorldAvatar | undefined =>
   ctx.linkset.world?.avatars.find(a => sameKey(a.key, key) && a.region === ctx.linkset.region)
 

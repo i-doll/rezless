@@ -3,15 +3,13 @@ import type { AvatarDestination, World, WorldAvatar } from '../world.js'
 import type { ViewerProfile } from './profiles.js'
 import type { RlvRestriction } from './restrictions.js'
 import { userTeleportRestrictions } from './teleport.js'
-
-const base = (name: string) => name.replace(/_sec$/, '')
-const uuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+import { createAvatarLog, evaluateExceptionDenials, isRlvUuid, stripSec } from './common.js'
 
 export function teleportOfferSupport(profile: ViewerProfile, behaviour: string, option: string): 'enforced' | 'unsupported' | undefined {
-  const family = base(behaviour)
+  const family = stripSec(behaviour)
   if (family !== 'tplure' && family !== 'accepttp') return undefined
   if (profile === 'disabled' || profile === 'rlv' && behaviour === 'accepttp_sec') return 'unsupported'
-  return !option || uuid(option) ? 'enforced' : 'unsupported'
+  return !option || isRlvUuid(option) ? 'enforced' : 'unsupported'
 }
 
 /** A received offer or response snapshot. Destinations are resolved global coordinates. */
@@ -28,30 +26,19 @@ export interface TeleportOffer {
 export type TeleportOfferDecision = 'accept' | 'decline'
 
 const pending = new WeakMap<TeleportOffer, { world: World; avatar: WorldAvatar }>()
-const logs = new WeakMap<WorldAvatar, readonly TeleportOffer[]>()
-const empty: readonly TeleportOffer[] = Object.freeze([])
-
-export function teleportOfferLog(avatar: WorldAvatar): readonly TeleportOffer[] {
-  return logs.get(avatar) ?? empty
-}
+const logs = createAvatarLog<TeleportOffer>()
+export const teleportOfferLog = logs.get
 
 function record(avatar: WorldAvatar, offer: Omit<TeleportOffer, 'result'>): TeleportOffer {
-  const result = Object.freeze({ ...offer, destination: Object.freeze({ ...offer.destination }),
+  return logs.append(avatar, { ...offer, destination: Object.freeze({ ...offer.destination }),
     restrictions: Object.freeze([...offer.restrictions]),
     result: Object.freeze({ region: avatar.region, position: Object.freeze({ ...avatar.position }) }) })
-  logs.set(avatar, Object.freeze([...teleportOfferLog(avatar), result]))
-  return result
 }
 
 function exceptionRestrictions(avatar: WorldAvatar, sender: string, family: 'tplure' | 'tprequest'): readonly RlvRestriction[] {
   const rules = avatar.viewer.restrictions.snapshot().filter(rule => rule.support === 'enforced')
-  const blocks = rules.filter(rule => base(rule.behaviour) === family && !rule.option)
-  const exceptions = rules.filter(rule => base(rule.behaviour) === family && rule.option === sender.toLowerCase())
   const strict = rules.some(rule => rule.behaviour === 'permissive' && !rule.option)
-  const missing = blocks.filter(rule => (strict || rule.behaviour.endsWith('_sec')) &&
-    !exceptions.some(exception => exception.sourcePrim === rule.sourcePrim))
-  const denied = missing.length ? missing : exceptions.length ? [] : blocks
-  return denied
+  return evaluateExceptionDenials(rules, family, rule => rule.option === sender.toLowerCase(), strict)
 }
 
 /** Receive policy runs before auto-accept. Pending dialogs retain their original acceptance callback. */
@@ -61,7 +48,7 @@ export function offerTeleport(world: World, sender: WorldAvatar, recipient: Worl
   const restrictions = invalid ? [] : [...userTeleportRestrictions(world, recipient, 'offer', destination), ...exceptionRestrictions(recipient, sender.key, 'tplure')]
   const rules = recipient.viewer.restrictions.snapshot().filter(rule => rule.support === 'enforced')
   // Kokua looks for literal accepttp rules, while RLVa also registers strict aliases.
-  const automatic = !invalid && !restrictions.length && rules.some(rule => base(rule.behaviour) === 'accepttp' &&
+  const automatic = !invalid && !restrictions.length && rules.some(rule => stripSec(rule.behaviour) === 'accepttp' &&
     (!rule.option || rule.option === sender.key.toLowerCase()))
   const reason = invalid ?? (restrictions.length ? 'restriction' : undefined)
   if (automatic) world.teleportAvatar(recipient, destination)
@@ -84,10 +71,10 @@ export function respondTeleportOffer(world: World, avatar: WorldAvatar, offer: T
 }
 
 export function teleportRequestSupport(profile: ViewerProfile, behaviour: string, option: string): 'enforced' | 'unsupported' | undefined {
-  const family = base(behaviour)
+  const family = stripSec(behaviour)
   if (family !== 'tprequest' && family !== 'accepttprequest') return undefined
   if (profile === 'disabled' || profile === 'rlv' && behaviour === 'accepttprequest_sec') return 'unsupported'
-  return !option || uuid(option) ? 'enforced' : 'unsupported'
+  return !option || isRlvUuid(option) ? 'enforced' : 'unsupported'
 }
 
 /** Accepting a request sends an ordinary offer back to the requester. */
@@ -101,17 +88,11 @@ export interface AvatarTeleportRequest {
   readonly reason?: 'avatar' | 'restriction' | 'request'
 }
 const pendingRequests = new WeakMap<AvatarTeleportRequest, { world: World; avatar: WorldAvatar; requester: WorldAvatar }>()
-const requestLogs = new WeakMap<WorldAvatar, readonly AvatarTeleportRequest[]>()
-const noRequests: readonly AvatarTeleportRequest[] = Object.freeze([])
-
-export function teleportRequestLog(avatar: WorldAvatar): readonly AvatarTeleportRequest[] {
-  return requestLogs.get(avatar) ?? noRequests
-}
+const requestLogs = createAvatarLog<AvatarTeleportRequest>()
+export const teleportRequestLog = requestLogs.get
 
 function recordRequest(avatar: WorldAvatar, request: AvatarTeleportRequest): AvatarTeleportRequest {
-  const result = Object.freeze({ ...request, restrictions: Object.freeze([...request.restrictions]) })
-  requestLogs.set(avatar, Object.freeze([...teleportRequestLog(avatar), result]))
-  return result
+  return requestLogs.append(avatar, { ...request, restrictions: Object.freeze([...request.restrictions]) })
 }
 
 function sendRequestedOffer(world: World, avatar: WorldAvatar, requester: WorldAvatar): TeleportOffer {
@@ -126,7 +107,7 @@ export function requestTeleport(world: World, requester: WorldAvatar, recipient:
   const invalid = !world.avatars.includes(requester) || !world.avatars.includes(recipient) || requester === recipient
   const restrictions = invalid ? [] : exceptionRestrictions(recipient, requester.key, 'tprequest')
   const rules = recipient.viewer.restrictions.snapshot().filter(rule => rule.support === 'enforced')
-  const automatic = !invalid && !restrictions.length && rules.some(rule => base(rule.behaviour) === 'accepttprequest' &&
+  const automatic = !invalid && !restrictions.length && rules.some(rule => stripSec(rule.behaviour) === 'accepttprequest' &&
     (!rule.option || rule.option === requester.key.toLowerCase()))
   const reason = invalid ? 'avatar' : restrictions.length ? 'restriction' : undefined
   const request = recordRequest(recipient, { requester: requester.key, recipient: recipient.key,

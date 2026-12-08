@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import { LslParseError } from '@rezless/parser'
 import { loadLinkset, addScript, loadScript } from '../src/index.js'
-import { EOF, InventoryType, makeInventoryItem } from '@rezless/vm'
+import { EOF, InventoryType, makeInventoryItem, World, type FunctionSignature } from '@rezless/vm'
 
 describe('multi-script linkset', () => {
   describe('LSD broadcast', () => {
@@ -1306,5 +1307,204 @@ describe('event queue cap with a stopped script', () => {
     scripts.sender!.advanceTime(5_000)
     expect(scripts.reader!.global('first')).toBe(64)
     expect(scripts.reader!.global('second')).toBe(0)
+  })
+})
+
+describe('script input getters, synchronous inline options, and error precedence', () => {
+  it('reads prototype-getter custom function signatures in loadLinkset and addScript', async () => {
+    class ProtoScriptInput {
+      constructor(
+        public readonly source: { source: string; filename: string },
+        public readonly name: string,
+      ) {}
+      get functions(): Record<string, FunctionSignature> {
+        return { extAnswer: { params: [], returns: 'integer' } }
+      }
+    }
+    const src = 'integer res; default { touch_start(integer n) { res = extAnswer(); } }'
+    const input = new ProtoScriptInput({ source: src, filename: 'proto.lsl' }, 'proto')
+    const { prims, scripts } = await loadLinkset({
+      experience: { name: 'exp' } as never,
+      prims: [{ scripts: [input] }],
+    })
+    scripts.proto!.mock('extAnswer', () => 42)
+    scripts.proto!.start()
+    scripts.proto!.fire('touch_start', { num_detected: 1 })
+    expect(scripts.proto!.global('res')).toBe(42)
+
+    const added = await addScript(prims[0]!, new ProtoScriptInput({ source: src, filename: 'added.lsl' }, 'added'))
+    added.mock('extAnswer', () => 99)
+    added.fire('touch_start', { num_detected: 1 })
+    expect(added.global('res')).toBe(99)
+  })
+
+  it('captures inline loadScript options before awaiting caller mutations', async () => {
+    const inline: {
+      source: string
+      filename?: string
+      language?: 'lsl' | 'slua'
+      scriptName?: string
+      functions?: Record<string, FunctionSignature>
+    } = {
+      source: 'integer res; default { state_entry() { res = extSync(); } }',
+      filename: 'sync.lsl',
+      language: 'lsl',
+      scriptName: 'initial-name',
+      functions: { extSync: { params: [], returns: 'integer' } },
+    }
+    const promise = loadScript(inline)
+    inline.language = 'slua'
+    inline.scriptName = 'mutated-name'
+    const script = await promise
+    script.mock('extSync', () => 7)
+    script.start()
+    expect(script.scriptName).toBe('initial-name')
+    expect(script.global('res')).toBe(7)
+  })
+
+  it('reads an own enumerable functions getter once in inline loadScript', async () => {
+    let reads = 0
+    const script = await loadScript({
+      source: 'integer res; default { state_entry() { res = extOnce(); } }',
+      filename: 'once.lsl',
+      get functions(): Record<string, FunctionSignature> {
+        reads++
+        return reads === 1 ? { extOnce: { params: [], returns: 'integer' } } : {}
+      },
+    })
+    script.mock('extOnce', () => 11)
+    script.start()
+    expect(reads).toBe(1)
+    expect(script.global('res')).toBe(11)
+  })
+
+  it('reports LslParseError before ASCII-empty inventory name error in addScript', async () => {
+    const { prims } = await loadLinkset({ prims: [{ name: 'P1' }] })
+    await expect(
+      addScript(prims[0]!, { source: { source: 'default { bad syntax' }, name: '猫' }),
+    ).rejects.toThrow(LslParseError)
+    await expect(
+      addScript(prims[0]!, { source: { source: 'default { state_entry() {} }' }, name: '猫' }),
+    ).rejects.toThrow(/no ASCII characters/)
+  })
+
+  it('captures first loadLinkset script options synchronously and reads source once', async () => {
+    let sourceReads = 0
+    const scriptInput: {
+      readonly source: { source: string; filename: string }
+      name: string
+      language: 'lsl' | 'slua'
+      functions: Record<string, FunctionSignature>
+    } = {
+      get source() {
+        sourceReads++
+        return { source: 'integer res; default { state_entry() { res = extLinksetSync(); } }', filename: 'ls-sync.lsl' }
+      },
+      name: 'initial-ls',
+      language: 'lsl',
+      functions: { extLinksetSync: { params: [], returns: 'integer' } },
+    }
+    const promise = loadLinkset({ experience: { name: 'exp' } as never, prims: [{ scripts: [scriptInput] }] })
+    scriptInput.language = 'slua'
+    scriptInput.name = 'mutated-ls'
+    const { scripts } = await promise
+    expect(sourceReads).toBe(1)
+    expect(scripts['mutated-ls']).toBeUndefined()
+    scripts['initial-ls']!.mock('extLinksetSync', () => 13)
+    scripts['initial-ls']!.start()
+    expect(scripts['initial-ls']!.global('res')).toBe(13)
+  })
+
+  it('reads nested inventory object autoGrantPermissions getter once', async () => {
+    let reads = 0
+    const { prims } = await loadLinkset({
+      autoGrantPermissions: 'none',
+      prims: [
+        {
+          objects: {
+            own: {
+              get autoGrantPermissions(): 'sl' | 'none' {
+                reads++
+                return reads === 1 ? 'sl' : 'none'
+              },
+              prims: [{ scripts: [{ name: 'child', source: { source: 'default { state_entry() {} }' } }] }],
+            },
+            inherited: {
+              prims: [{ scripts: [{ name: 'child', source: { source: 'default { state_entry() {} }' } }] }],
+            },
+          },
+        },
+      ],
+    })
+    expect(reads).toBe(1)
+    expect(prims[0]!.inventory.find((it) => it.name === 'own')!.object!.allScripts()[0]!.autoGrantPermissions).toBe('sl')
+    expect(prims[0]!.inventory.find((it) => it.name === 'inherited')!.object!.allScripts()[0]!.autoGrantPermissions).toBe(
+      'none',
+    )
+  })
+
+  it('reads world, region, and owner getters once in loadLinkset', async () => {
+    let worldReads = 0
+    let regionReads = 0
+    let ownerReads = 0
+    const firstOwner = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const otherOwner = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const { linkset, prims } = await loadLinkset({
+      get world() {
+        worldReads++
+        const w = new World()
+        w.addRegion('home', { x: 0, y: 0 })
+        return w
+      },
+      get region() {
+        regionReads++
+        return regionReads === 1 ? 'home' : 'missing'
+      },
+      get owner() {
+        ownerReads++
+        return ownerReads === 1 ? firstOwner : otherOwner
+      },
+      prims: [
+        {
+          objects: {
+            nested: { prims: [{ name: 'N1' }] },
+          },
+        },
+      ],
+    })
+    expect(worldReads).toBe(1)
+    expect(regionReads).toBe(1)
+    expect(ownerReads).toBe(1)
+    expect(linkset.world!.linksets).toContain(linkset)
+    expect(linkset.clock).toBe(linkset.world!.clock)
+    expect(linkset.region).toBe('home')
+    expect(linkset.owner).toBe(firstOwner)
+    const nested = prims[0]!.inventory.find((it) => it.name === 'nested')!.object!
+    expect(nested.prims[0]!.madeBy).toBe(firstOwner)
+  })
+
+  it('invokes class-based fixture option getters on the fixture receiver (supporting private fields)', async () => {
+    class PrivateFieldFixture {
+      #owner = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+      #start = 42
+      #reads = 0
+      readonly prims = [{ name: 'Root' }]
+      get owner(): string {
+        this.#reads++
+        return this.#owner
+      }
+      get startParameter(): number {
+        this.#reads++
+        return this.#start
+      }
+      get readCount(): number {
+        return this.#reads
+      }
+    }
+    const fixture = new PrivateFieldFixture()
+    const { linkset } = await loadLinkset(fixture)
+    expect(linkset.owner).toBe('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(linkset.startParameter).toBe(42)
+    expect(fixture.readCount).toBe(2)
   })
 })

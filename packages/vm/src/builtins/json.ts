@@ -102,18 +102,9 @@ function matchBackward(t: string): number {
   return -1
 }
 
+const UNESCAPE: Record<string, string> = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f' }
 function unescapeJson(s: string): string {
-  let out = ''
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i]!
-    if (c !== '\\' || i + 1 >= s.length) {
-      out += c
-      continue
-    }
-    const e = s[++i]!
-    out += e === 'n' ? '\n' : e === 't' ? '\t' : e === 'r' ? '\r' : e === 'b' ? '\b' : e === 'f' ? '\f' : e
-  }
-  return out
+  return s.replace(/\\(.)/gs, (_, e: string) => UNESCAPE[e] ?? e)
 }
 
 // A number as Second Life reads one: JSON's shape with every part optional, but an exponent
@@ -218,22 +209,12 @@ function readJson(src: string): JNode | null {
   return readScalar(t)
 }
 
+const ESCAPE: Record<string, string> = {
+  '"': '\\"', '\\': '\\\\', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\b': '\\b', '\f': '\\f',
+}
 function escapeJsonString(s: string): string {
-  let out = ''
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i]!
-    const code = c.charCodeAt(0)
-    if (c === '"') out += '\\"'
-    else if (c === '\\') out += '\\\\'
-    else if (c === '\n') out += '\\n'
-    else if (c === '\r') out += '\\r'
-    else if (c === '\t') out += '\\t'
-    else if (c === '\b') out += '\\b'
-    else if (c === '\f') out += '\\f'
-    else if (code < 0x20) out += '\\u' + code.toString(16).padStart(4, '0')
-    else out += c
-  }
-  return out
+  // oxlint-disable-next-line no-control-regex -- escapes ASCII control characters U+0000..U+001F in JSON
+  return s.replace(/[\x00-\x1f"\\]/g, (c) => ESCAPE[c] ?? '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
 }
 
 function sortByKeyBytes(entries: ReadonlyArray<[string, JNode]>): Array<[string, JNode]> {
@@ -245,32 +226,13 @@ function sortByKeyBytes(entries: ReadonlyArray<[string, JNode]>): Array<[string,
 
 function printJson(n: JNode): string {
   switch (n.t) {
-    case 'null':
-      return 'null'
-    case 'true':
-      return 'true'
-    case 'false':
-      return 'false'
-    case 'num':
-      return n.raw
-    case 'str':
-      return n.raw
-    case 'arr':
-      return n.raw ?? '[' + n.items.map((i) => (i.t === 'empty' ? '' : printJson(i))).join(',') + ']'
+    case 'null': case 'true': case 'false': return n.t
+    case 'num': case 'str': case 'bad': return n.raw
+    case 'arr': return n.raw ?? '[' + n.items.map((i) => (i.t === 'empty' ? '' : printJson(i))).join(',') + ']'
     case 'obj':
-      return n.raw ?? (
-        '{' +
-        sortByKeyBytes(n.entries)
-          .map(([k, v]) => '"' + escapeJsonString(k) + '":' + printJson(v))
-          .join(',') +
-        '}'
-      )
-    case 'empty':
-      return ''
-    case 'raw':
-      return n.v
-    case 'bad':
-      return n.raw
+      return n.raw ?? '{' + sortByKeyBytes(n.entries).map(([k, v]) => '"' + escapeJsonString(k) + '":' + printJson(v)).join(',') + '}'
+    case 'empty': return ''
+    case 'raw': return n.v
   }
 }
 
@@ -308,44 +270,18 @@ function walk(root: JNode, specs: ReadonlyArray<LslValue>): WalkResult {
   return { kind: 'node', node: cur }
 }
 
+const SCALAR_RESULTS = { null: JSON_NULL, true: JSON_TRUE, false: JSON_FALSE } as const
+const SCALAR_TYPES = { ...SCALAR_RESULTS, num: JSON_NUMBER, str: JSON_STRING, arr: JSON_ARRAY, obj: JSON_OBJECT } as const
+
 function nodeToGetString(n: ReadNode): string {
-  switch (n.t) {
-    case 'null':
-      return JSON_NULL
-    case 'true':
-      return JSON_TRUE
-    case 'false':
-      return JSON_FALSE
-    case 'num':
-      return n.raw
-    case 'str':
-      return n.v
-    case 'arr':
-    case 'obj':
-    case 'bad':
-      return printJson(n)
-  }
+  if (n.t === 'null' || n.t === 'true' || n.t === 'false') return SCALAR_RESULTS[n.t]
+  if (n.t === 'num') return n.raw
+  if (n.t === 'str') return n.v
+  return printJson(n)
 }
 
 function nodeType(n: ReadNode): string {
-  switch (n.t) {
-    case 'null':
-      return JSON_NULL
-    case 'true':
-      return JSON_TRUE
-    case 'false':
-      return JSON_FALSE
-    case 'num':
-      return JSON_NUMBER
-    case 'str':
-      return JSON_STRING
-    case 'arr':
-      return JSON_ARRAY
-    case 'obj':
-      return JSON_OBJECT
-    case 'bad':
-      return n.kind === 'obj' ? JSON_OBJECT : JSON_ARRAY
-  }
+  return n.t === 'bad' ? (n.kind === 'obj' ? JSON_OBJECT : JSON_ARRAY) : SCALAR_TYPES[n.t]
 }
 
 // How llJsonSetValue's value and llList2Json's string elements are written, as measured in
@@ -409,20 +345,8 @@ function setIn(
       root && root.t === 'arr' && !lone
         ? { t: 'arr', items: [...root.items] }
         : { t: 'arr', items: [] }
-    if (idx === JSON_APPEND) {
-      if (rest.length === 0) {
-        if (value === 'delete') return { ok: false }
-        arr.items.push(value)
-        return { ok: true, node: arr }
-      }
-      const sub = setIn(null, rest, value)
-      if (!sub.ok) return { ok: false }
-      arr.items.push(sub.node)
-      return { ok: true, node: arr }
-    }
-    if (idx < 0) return { ok: false }
-    if (idx > arr.items.length) return { ok: false }
-    if (idx === arr.items.length) {
+    if (idx !== JSON_APPEND && (idx < 0 || idx > arr.items.length)) return { ok: false }
+    if (idx === JSON_APPEND || idx === arr.items.length) {
       if (rest.length === 0) {
         if (value === 'delete') return { ok: false }
         arr.items.push(value)
@@ -525,29 +449,26 @@ export const llJson2List: BuiltinImpl = (_ctx, args) => {
   return typedList(values, types)
 }
 
-export const llJsonGetValue: BuiltinImpl = (_ctx, args) => {
+function resolveJson(
+  args: ReadonlyArray<LslValue>,
+  onSentinel: (json: string, specs: ReadonlyArray<LslValue>) => string,
+  read: (n: ReadNode) => string,
+): string {
   const json = (args[0] as string | undefined) ?? ''
   const specs = (args[1] as ReadonlyArray<LslValue> | undefined) ?? []
   if (json === '') return JSON_INVALID
-  if (SENTINEL_STRINGS.has(json)) return specs.length === 0 ? json : JSON_INVALID
+  if (SENTINEL_STRINGS.has(json)) return onSentinel(json, specs)
   const root = readJson(json)
   if (root === null) return JSON_INVALID
   const r = walk(root, specs)
-  if (r.kind === 'invalid') return JSON_INVALID
-  return nodeToGetString(r.node)
+  return r.kind === 'invalid' ? JSON_INVALID : read(r.node)
 }
 
-export const llJsonValueType: BuiltinImpl = (_ctx, args) => {
-  const json = (args[0] as string | undefined) ?? ''
-  const specs = (args[1] as ReadonlyArray<LslValue> | undefined) ?? []
-  if (json === '') return JSON_INVALID
-  if (SENTINEL_STRINGS.has(json)) return JSON_INVALID
-  const root = readJson(json)
-  if (root === null) return JSON_INVALID
-  const r = walk(root, specs)
-  if (r.kind === 'invalid') return JSON_INVALID
-  return nodeType(r.node)
-}
+export const llJsonGetValue: BuiltinImpl = (_ctx, args) =>
+  resolveJson(args, (json, specs) => (specs.length === 0 ? json : JSON_INVALID), nodeToGetString)
+
+export const llJsonValueType: BuiltinImpl = (_ctx, args) =>
+  resolveJson(args, () => JSON_INVALID, nodeType)
 
 export const llJsonSetValue: BuiltinImpl = (_ctx, args) => {
   const json = (args[0] as string | undefined) ?? ''

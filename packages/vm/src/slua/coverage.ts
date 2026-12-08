@@ -28,23 +28,18 @@ export class SluaCoverage extends CoverageCollector {
     // Once only: a dead script can be marked dead again, or reset.
     if (!this.engines.includes(engine)) return
     this.engines = this.engines.filter((e) => e !== engine)
-    const h = engine.hits()
-    add(this.retired.statements, h.statements)
-    add(this.retired.branches, h.branches)
-    add(this.retired.functions, h.functions)
+    addCounts(this.retired, engine.hits())
   }
 
   override snapshot(): CoverageReport {
-    const statements = [...this.retired.statements]
-    const branches = [...this.retired.branches]
-    const functions = [...this.retired.functions]
-    // Every VM counts into arrays the plan's size.
-    for (const e of this.engines) {
-      const h = e.hits()
-      add(statements, h.statements)
-      add(branches, h.branches)
-      add(functions, h.functions)
+    const counts = {
+      statements: [...this.retired.statements],
+      branches: [...this.retired.branches],
+      functions: [...this.retired.functions],
     }
+    // Every VM counts into arrays the plan's size.
+    for (const e of this.engines) addCounts(counts, e.hits())
+    const { statements, branches, functions } = counts
     const { plan } = this
     return Object.freeze({
       language: 'slua' as const,
@@ -74,6 +69,12 @@ function zeroCounts(plan: CoveragePlan): Counts {
 
 function add(into: number[], from: ArrayLike<number>): void {
   for (let i = 0; i < from.length; i++) into[i]! += from[i]!
+}
+
+function addCounts(into: Counts, from: { statements: ArrayLike<number>; branches: ArrayLike<number>; functions: ArrayLike<number> }): void {
+  add(into.statements, from.statements)
+  add(into.branches, from.branches)
+  add(into.functions, from.functions)
 }
 
 function planFrom(entries: ReadonlyArray<SluaPlanEntry>, filename: string, source: string): CoveragePlan {

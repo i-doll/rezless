@@ -181,4 +181,38 @@ describe('LslCoverageReporter', () => {
     r.onTestRunEnd()
     expect(fs.existsSync(path.join(outputDir, 'lcov.info'))).toBe(true)
   })
+
+  it('appends coverage-setup when config.setupFiles is a single string', () => {
+    const config: { setupFiles?: string | string[] } = { setupFiles: 'existing-setup.ts' }
+    const reporter = new LslCoverageReporter({ mode: 'always', outputDir, disableConsole: true })
+    reporter.onInit({ config })
+    expect(Array.isArray(config.setupFiles)).toBe(true)
+    expect(config.setupFiles).toHaveLength(2)
+    expect((config.setupFiles as string[])[0]).toBe('existing-setup.ts')
+    expect((config.setupFiles as string[])[1]).toContain('coverage-setup')
+  })
+
+  it('prints a note when all collected reports are filtered out as fixtures', () => {
+    const reporter = new LslCoverageReporter({ mode: 'always', outputDir })
+    reporter.onInit()
+    fs.writeFileSync(path.join(dumpDir, 'fixture.json'), JSON.stringify([freshReport('<inline>')]))
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    reporter.onTestRunEnd()
+    const printed = write.mock.calls.map((c) => String(c[0])).join('')
+    write.mockRestore()
+    expect(printed).toContain('No coverable LSL scripts after filtering')
+    expect(fs.existsSync(path.join(outputDir, 'lcov.info'))).toBe(false)
+  })
+
+  it('preserves worker dumps when writing coverage throws', () => {
+    fs.mkdirSync(outputDir, { recursive: true })
+    const badOut = path.join(outputDir, 'not-a-dir')
+    fs.writeFileSync(badOut, 'file')
+    const reporter = new LslCoverageReporter({ mode: 'always', outputDir: badOut, disableConsole: true })
+    reporter.onInit()
+    const dumpPath = path.join(dumpDir, 'pid-1.json')
+    fs.writeFileSync(dumpPath, JSON.stringify([freshReport()]))
+    expect(() => reporter.onTestRunEnd()).toThrow()
+    expect(fs.existsSync(dumpPath)).toBe(true)
+  })
 })

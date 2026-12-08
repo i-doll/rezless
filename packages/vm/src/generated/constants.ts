@@ -2,7 +2,7 @@
 // Source: vendor/lsl_definitions.yaml (secondlife/lsl-definitions, MIT).
 // Run `pnpm gen` to regenerate.
 
-import type { Vector, Rotation } from '../values/types.js'
+import type { Vector } from '../values/types.js'
 
 /** @deprecated */ export const ATTACH_LPEC: number = 30
 /** @deprecated */ export const ATTACH_RPEC: number = 29

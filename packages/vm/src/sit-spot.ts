@@ -86,9 +86,7 @@ export function sitSpot(prim: Prim, camera: Vector, offset: Vector, avatar: Vect
   const turned = rotateVector({ x: seat[0]!, y: seat[1]!, z: seat[2]! }, turn)
   const lifted = { ...turned, z: turned.z + half[up]! + ABOVE_TOP }
   const normal = rotateVector({ x: out[0]!, y: out[1]!, z: out[2]! }, turn)
-  // Second Life gives the avatar's heading in the region in (-120, 240]
-  // degrees: in-world -116 read as -116 and -120.7 as 239.3, and on a box
-  // turned 90 degrees a heading of -90 read as -90.
+  // SL normalizes region heading into (-120, 240] degrees.
   let heading = Math.atan2(normal.y, normal.x)
   while (heading <= -2 * Math.PI / 3) heading += 2 * Math.PI
   while (heading > 4 * Math.PI / 3) heading -= 2 * Math.PI

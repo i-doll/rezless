@@ -1,12 +1,13 @@
 import { recoverRlvAttachment } from './forcewear.js'
 import { RLV_ATTACHMENT_POINTS, isRlvAttachmentBridge } from './attachments.js'
 import { isRlvDetachLocked } from './detach.js'
-import { sendRestrictionNotifications } from './notify.js'
+import { sendRestrictionNotifications } from './reply.js'
 import type { Linkset } from '../linkset.js'
 import type { LinksetClock } from '../clock.js'
 import type { Prim } from '../prim.js'
+import type { Script } from '../script.js'
 import type { World, WorldAvatar } from '../world.js'
-import type { RlvParsedCommand } from './classifier.js'
+import type { RlvParsedCommand } from './parser.js'
 import type { ViewerConfig, ViewerProfile } from './profiles.js'
 
 export type RlvStartupPhase = 'starting' | 'misc' | 'ready'
@@ -53,7 +54,7 @@ export class RlvSession {
   private sessionStartedAt = 0
   private collectionRunning = false
   private readonly replyPayloads = new WeakSet<object>()
-  private readonly recipients = new Set<import('../script.js').Script>()
+  private readonly recipients = new Set<Script>()
   private onReset: (() => void) | undefined
 
   constructor(private readonly profile: ViewerProfile, private readonly config: ViewerConfig | undefined) {

@@ -1,12 +1,11 @@
 import { dispatchRestrictionCommand } from './restrictions.js'
-import { sendRestrictionNotifications } from './notify.js'
 import { scalarNames, vectorNames, textures, legacy, kokuaAliases, environmentNames as names } from './environment-forms.js'
 import type { ViewerProfile } from './profiles.js'
-import type { RlvParsedCommand } from './classifier.js'
-import { rlvIntegerPrefix } from './classifier.js'
-import { isValidReplyChannel, sendViewerReply } from './reply.js'
+import { rlvIntegerPrefix, type RlvParsedCommand } from './parser.js'
+import { isValidReplyChannel, replyAndLog, sendRestrictionNotifications } from './reply.js'
 import type { WorldAvatar } from '../world.js'
 import type { Prim } from '../prim.js'
+import { isRlvUuid } from './common.js'
 
 type Value = number | string | readonly number[]
 /** Native sky values, before command-specific scaling. Angles are radians. */
@@ -28,7 +27,6 @@ export interface RlvEnvironmentConfig {
   readonly daytimeSkies?: Readonly<Record<string, RlvEnvironmentSky>>
 }
 const zero = '00000000-0000-0000-0000-000000000000'
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 function defaultSky(): Record<string, Value> {
   return { ambient: [0.25, 0.25, 0.25], bluedensity: [0.2447, 0.4487, 0.7599], bluehorizon: [0.4954, 0.4954, 0.6399],
@@ -143,8 +141,8 @@ export class RlvEnvironment {
     if (['preset', 'asset', 'daycycle'].includes(name)) {
       const preset = this.config.presets?.find(p => p.asset.toLowerCase() === option || p.name.toLowerCase() === option &&
         p.location === (this.profile === 'rlv' ? 'inventory' : 'library') && (this.profile === 'rlv' || p.type === (name === 'daycycle' ? 'daycycle' : 'sky')))
-      if (this.profile === 'rlva' && name === 'asset' && (!uuid.test(option) || option === zero)) return false
-      if (!preset && !uuid.test(option)) return this.profile === 'rlv'
+      if (this.profile === 'rlva' && name === 'asset' && (!isRlvUuid(option, true) || option === zero)) return false
+      if (!preset && !isRlvUuid(option, true)) return this.profile === 'rlv'
       if (this.profile === 'rlva' && option === zero) return false
       this.selectedAsset = preset?.asset ?? option
       this.selectedPreset = this.profile === 'rlv' ? preset?.name ?? '' : ''
@@ -165,8 +163,8 @@ export class RlvEnvironment {
     }
     const { base, component } = this.resolve(name)
     if (textures.includes(base)) {
-      if (this.profile === 'rlva' && !uuid.test(option)) return false
-      this.values[base] = uuid.test(option) ? option : zero
+      if (this.profile === 'rlva' && !isRlvUuid(option, true)) return false
+      this.values[base] = isRlvUuid(option, true) ? option : zero
     } else if (['eastangle', 'sunmoonposition'].includes(base)) {
       if (scalar === undefined) return false
       const tau = Math.PI * 2
@@ -262,9 +260,7 @@ export function dispatchEnvironmentCommand(avatar: WorldAvatar, prim: Prim, pars
     if ((viewer.profile === 'rlva' && parsed.kind !== 'query') || channel === undefined || !isValidReplyChannel(viewer.profile, channel)) return false
     if (viewer.profile === 'rlva' && !names(viewer.profile).includes(name)) return false
     const known = names(viewer.profile).includes(name) || viewer.profile === 'rlv' && ['asset', 'preset'].includes(name)
-    const reply = sendViewerReply(prim.linkset!, avatar, channel, known ? viewer.environment.reply(name) : '', command)!
-    viewer.commandLog.push({ command, sourcePrim: prim.key, parsed, status: 'replied', reply })
-    return true
+    return replyAndLog(prim.linkset!, prim, avatar, channel, known ? viewer.environment.reply(name) : '', command, parsed)
   }
   if (parsed.kind !== 'force') return false
   const supported = names(viewer.profile).includes(name) || ['asset', 'preset'].includes(name) || name === (viewer.profile === 'rlv' ? 'reset' : 'daycycle')

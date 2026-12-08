@@ -47,22 +47,17 @@ function regionOf(ctx: CallContext): RegionInfo {
 const fps = (r: RegionInfo) => r.fps ?? 45
 const agentCount = (r: RegionInfo) => r.agentCount ?? 1
 
-/** llGetRegionName() */
 export const llGetRegionName: BuiltinImpl = (ctx) => regionOf(ctx).name
 
-/** llGetRegionCorner() — global position of the region's south-west corner, z 0. */
 export const llGetRegionCorner: BuiltinImpl = (ctx) => {
   const { x, y } = regionOf(ctx).corner
   return { x, y, z: 0 }
 }
 
-/** llGetRegionFlags() */
 export const llGetRegionFlags: BuiltinImpl = (ctx) => regionOf(ctx).flags ?? REGION_FLAG_ALLOW_DIRECT_TELEPORT
 
-/** llGetRegionFPS() */
 export const llGetRegionFPS: BuiltinImpl = (ctx) => fps(regionOf(ctx))
 
-/** llGetRegionAgentCount() */
 export const llGetRegionAgentCount: BuiltinImpl = (ctx) => agentCount(regionOf(ctx))
 
 /** llGetSimStats(integer stat) — 0.0 for stats the region does not set, and for unknown numbers. */
@@ -97,19 +92,11 @@ function env(ctx: CallContext, name: string): string {
   return Object.hasOwn(ENV, name) ? ENV[name]! : ''
 }
 
-/** llGetEnv(string name) — "" for a name the region does not know; names match exactly. */
 export const llGetEnv: BuiltinImpl = (ctx, args) => env(ctx, (args[0] as string | undefined) ?? '')
 
-/** llGetSimulatorHostname() — the same as llGetEnv("simulator_hostname"). */
 export const llGetSimulatorHostname: BuiltinImpl = (ctx) => env(ctx, 'simulator_hostname')
 
-/**
- * llEdgeOfWorld(vector pos, vector dir) — TRUE when a ray from `pos` along
- * the horizontal part of `dir` leaves the region through an edge with no
- * region beyond it. A ray through a corner reads the north or south edge;
- * a ray that never crosses the region, or has no horizontal part, gives
- * FALSE and TRUE respectively.
- */
+/** TRUE if the horizontal ray from `pos` along `dir` exits into a missing neighbor (or `dir` has no XY component). */
 export const llEdgeOfWorld: BuiltinImpl = (ctx, args) => {
   const pos = (args[0] as Vector | undefined) ?? { x: 0, y: 0, z: 0 }
   const dir = (args[1] as Vector | undefined) ?? { x: 0, y: 0, z: 0 }

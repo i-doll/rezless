@@ -8,6 +8,7 @@ import type { InventoryItem } from '../inventory.js'
 import { InventoryType } from '../inventory.js'
 import { PERM_MODIFY } from '../generated/constants.js'
 import { deterministicKey } from '../keys.js'
+import { isRlvUuid, wornAttachments } from './common.js'
 
 export const RLV_WEARABLE_TYPES = Object.freeze([
   'gloves', 'jacket', 'pants', 'shirt', 'shoes', 'skirt', 'socks', 'underpants',
@@ -383,10 +384,10 @@ export function getRlvItemFolder(profile: RlvProfile, inventory: RlvInventory,
 export function resolveRlvThisFolders(profile: RlvProfile, avatar: WorldAvatar, issuer: Linkset, prim: Prim,
   option: string): readonly string[] | undefined {
   const { inventory } = avatar.viewer
-  const worn = issuer.peers.filter(peer => !peer.dead && peer.attachment?.avatar.toLowerCase() === avatar.key.toLowerCase())
+  const worn = wornAttachments(issuer.peers, avatar.key)
     .sort((a, b) => a.attachment!.order - b.attachment!.order)
   const point = getRlvAttachmentPoint(option)
-  const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(option)
+  const uuid = isRlvUuid(option, true)
   let items: readonly RlvInventoryEntry[]
   if (RLV_WEARABLE_TYPES.some(layer => layer === option)) {
     items = inventory.wornWearables().map(id => inventory.snapshot().find(entry => entry.id === id)!)

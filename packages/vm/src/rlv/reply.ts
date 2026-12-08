@@ -1,7 +1,10 @@
 import type { Linkset } from '../linkset.js'
-import type { WorldAvatar } from '../world.js'
+import type { Prim } from '../prim.js'
+import type { World, WorldAvatar } from '../world.js'
 import { truncateUtf8 } from '../values/utf8.js'
+import { rlvIntegerPrefix, type RlvParsedCommand } from './parser.js'
 import type { RlvProfile, RlvReply } from './profiles.js'
+import type { RlvRestriction } from './restrictions.js'
 
 /** Object queries use signed 32-bit channels; zero belongs to viewer consoles. */
 export function isValidReplyChannel(profile: RlvProfile, channel: number): boolean {
@@ -26,4 +29,50 @@ export function sendViewerReply(linkset: Linkset, avatar: WorldAvatar, channel: 
     avatar.viewer.session.deliverReply(route)
   }
   return { channel, text }
+}
+
+/** Send one reply and record its entry in the viewer command log. */
+export function replyAndLog(
+  linkset: Linkset,
+  prim: Prim,
+  avatar: WorldAvatar,
+  channel: number,
+  text: string,
+  command: string,
+  parsed: RlvParsedCommand,
+  outcome?: 'failed-option' | 'invalid-option',
+): true {
+  const reply = sendViewerReply(linkset, avatar, channel, text, command)!
+  avatar.viewer.commandLog.push({ command, sourcePrim: prim.key, parsed, status: 'replied', reply, ...(outcome ? { outcome } : {}) })
+  return true
+}
+
+/** Notification options use each profile's channel and separator policy. */
+export function parseNotifyOption(profile: RlvProfile, option: string): { channel: number; filter: string } | undefined {
+  const fields = profile === 'rlv' ? option.split(';').filter(Boolean) : option.split(';')
+  if (profile === 'rlva' && fields.length > 2) return undefined
+  const channel = rlvIntegerPrefix(fields[0] ?? '')
+  if (channel === undefined || !isValidReplyChannel(profile, channel)) return undefined
+  return { channel, filter: fields[1] ?? '' }
+}
+
+/** Emit avatar-origin messages in subscriber UUID and registration insertion order. */
+export function sendRestrictionNotifications(prim: Prim, avatar: WorldAvatar | undefined, rules: readonly RlvRestriction[], action: string, suffix = ''): void {
+  const linkset = prim.linkset!
+  if (!avatar || !linkset.world?.avatars.includes(avatar) || avatar.viewer.profile === 'disabled') return
+  const profile = avatar.viewer.profile
+  const subscriptions = rules.filter(rule => rule.behaviour === 'notify')
+    .sort((a, b) => a.sourcePrim < b.sourcePrim ? -1 : a.sourcePrim > b.sourcePrim ? 1 : 0)
+  for (const rule of subscriptions) {
+    const registration = parseNotifyOption(profile, rule.option)
+    if (registration && action.includes(registration.filter)) {
+      sendViewerReply(linkset, avatar, registration.channel, '/' + action + suffix)
+    }
+  }
+}
+
+/** Inventory notices use the same subscriptions, filters and transport as rules. */
+export function sendInventoryOfferNotification(world: World, avatar: WorldAvatar, action: string): void {
+  const linkset = world.linksets.find(linkset => !linkset.dead)
+  if (linkset) sendRestrictionNotifications(linkset.prims[0]!, avatar, avatar.viewer.restrictions.snapshot(), action)
 }

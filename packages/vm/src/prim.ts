@@ -5,7 +5,7 @@ import type { CollisionFilter, CollisionSound } from './builtins/collision.js'
 import { rememberNotecardAsset } from './builtins/notecard-search.js'
 import type { Script } from './script.js'
 import type { InventoryItem, PermMask } from './inventory.js'
-import { InventoryType, freeInventoryName, hearsInventoryChange, inventoryItemName, queueInventoryChanged, renamedInventoryName, renamedItemName } from './inventory.js'
+import { InventoryType, freeInventoryName, hearsInventoryChange, inventoryItemName, makeInventoryItem, queueInventoryChanged, renamedInventoryName, renamedItemName } from './inventory.js'
 import { defaultPrimParams, readPrimParam, releaseInventoryAsset, writePrimParam, type PrimParams } from './prim-params.js'
 import type { LslValue, Rotation, Vector } from './values/types.js'
 import { mulRotation } from './values/ops.js'
@@ -100,7 +100,7 @@ export class Prim {
     const previous = this.#key
     this.#key = value
     // Rez replaces the temporary snapshot key after scripts have been copied.
-    const state = (this.linkset?.prims[0] ?? this).targetMotion
+    const state = this.#root.targetMotion
     for (const kind of ['move', 'look'] as const) {
       const request = state[kind]
       if (request?.owner.prim === previous) request.owner.prim = value
@@ -113,35 +113,28 @@ export class Prim {
   readonly params: PrimParams = defaultPrimParams()
   /** The object's STATUS_* bits when this prim is its root. */
   private objectStatus = STATUS_ROTATE_X | STATUS_ROTATE_Y | STATUS_ROTATE_Z
-  /**
-   * llSetStatus / PRIM_PHYSICS / PRIM_PHANTOM bitfield. The flags belong to
-   * the object: every prim reads and sets its root's.
-   */
-  get statusFlags(): number { return (this.linkset?.prims[0] ?? this).objectStatus }
-  set statusFlags(value: number) { (this.linkset?.prims[0] ?? this).objectStatus = value }
+  /** llSetStatus / PRIM_PHYSICS / PRIM_PHANTOM bitfield, shared at the root. */
+  get statusFlags(): number { return this.#root.objectStatus }
+  set statusFlags(value: number) { this.#root.objectStatus = value }
   /** Physics calls are captured per caller; the root holds test-controlled reads. */
   readonly physics: PhysicsState = {
     requests: [], force: null, torque: { x: 0, y: 0, z: 0 }, velocity: null,
     acceleration: { x: 0, y: 0, z: 0 }, omega: { x: 0, y: 0, z: 0 },
     mass: 1.25, massMKS: 125, centerOfMass: null, energy: 1,
   }
-  /** Requested settings survive as capture history, independently of script effects. */
   buoyancy = 0
   hover: { height: number; water: number; tau: number } | null = null
   groundRepel: { height: number; water: number; tau: number } | null = null
   readonly vehicle: VehicleSettings = { type: 0, flags: 0, params: {}, requests: [] }
-  /** Keyframed playback is shared by every script in the object. */
   keyframedMotion: KeyframedMotion | null = null
   /** Plain target requests; clock callbacks are private and never enter inventory snapshots. */
   targetMotion: TargetMotionState = { move: null, look: null }
   collisionFilter: CollisionFilter = { name: '', key: NULL_KEY, accept: true }
-  /** null selects the simulator's default material impact sound. */
   collisionSound: CollisionSound | null = null
   /** The object's llVolumeDetect setting when this prim is its root. */
   private objectVolumeDetect = false
-  /** llVolumeDetect belongs to the object: every prim reads and sets its root's. */
-  get volumeDetect(): boolean { return (this.linkset?.prims[0] ?? this).objectVolumeDetect }
-  set volumeDetect(value: boolean) { (this.linkset?.prims[0] ?? this).objectVolumeDetect = value }
+  get volumeDetect(): boolean { return this.#root.objectVolumeDetect }
+  set volumeDetect(value: boolean) { this.#root.objectVolumeDetect = value }
   /** Set by llAllowInventoryDrop from a script in this prim; each prim has its own. */
   allowInventoryDrop = false
   /** The prim's own masks; the root's are the object's. */
@@ -186,6 +179,7 @@ export class Prim {
   #linkset: Linkset | undefined
   #cancelTargetMotion: (() => void) | undefined
   get linkset(): Linkset | undefined { return this.#linkset }
+  get #root(): Prim { return this.linkset?.prims[0] ?? this }
   set linkset(value: Linkset | undefined) {
     this.#cancelTargetMotion?.()
     this.#linkset = value
@@ -217,22 +211,14 @@ export class Prim {
     // The region counts scripts for the server cost before the new one lands.
     this.linkset?.recountScripts()
     this.scripts.push(script)
-    this.inventory.push({
+    this.inventory.push(makeInventoryItem({
       name: inventoryItemName(opts.name ?? script.scriptName),
       type: InventoryType.SCRIPT,
       key: opts.key ?? NULL_KEY,
       creator: opts.creator ?? NULL_KEY,
-      description: '',
       acquireTimeMs: this.linkset?.clock.now ?? 0,
-      permMask: {
-        base: PERM_ALL,
-        owner: PERM_ALL,
-        group: 0,
-        everyone: 0,
-        next: PERM_ALL,
-      },
       script,
-    })
+    }))
   }
 
   /**
@@ -290,10 +276,10 @@ export class Prim {
    * items it names, with CHANGED_RENDER_MATERIAL when a face lost its material.
    */
   removeInventory(...names: string[]): void {
-    const indexes = [...new Set(names)].map((name) => this.#inventoryIndex('removeInventory', name))
+    const items = [...new Set(names)].map((name) => this.inventory[this.#inventoryIndex('removeInventory', name)]!)
     let removedScript = false
     let changes = CHANGED_INVENTORY
-    for (const item of indexes.map((index) => this.inventory[index]!)) {
+    for (const item of items) {
       this.inventory.splice(this.inventory.indexOf(item), 1)
       if (this.linkset) rememberNotecardAsset(this.linkset.peers, item)
       if (releaseInventoryAsset(this, item)) changes |= CHANGED_RENDER_MATERIAL
@@ -487,8 +473,7 @@ export class Prim {
   regionPosition(): Vector {
     const wearer = this.linkset?.wearer
     if (!wearer) return this.framePosition()
-    const root = this.linkset!.prims[0]
-    return !root || root === this ? wearer.position : offset(wearer.position, this.params.position, wearer.rotation)
+    return this.#root === this ? wearer.position : offset(wearer.position, this.params.position, wearer.rotation)
   }
 
   /**
@@ -499,22 +484,19 @@ export class Prim {
   regionRotation(): Rotation {
     const wearer = this.linkset?.wearer
     if (!wearer) return this.frameRotation()
-    const root = this.linkset!.prims[0]
-    return !root || root === this ? wearer.rotation : mulRotation(this.params.rotation, wearer.rotation)
+    return this.#root === this ? wearer.rotation : mulRotation(this.params.rotation, wearer.rotation)
   }
 
   /** Position in the frame the root's params are in: the region, or a worn object's attachment point. */
   framePosition(): Vector {
-    const root = this.linkset?.prims[0]
-    if (!root || root === this) return this.params.position
-    return offset(root.params.position, this.params.position, root.params.rotation)
+    const root = this.#root
+    return root === this ? this.params.position : offset(root.params.position, this.params.position, root.params.rotation)
   }
 
   /** Rotation in the frame the root's params are in: the region, or a worn object's attachment point. */
   frameRotation(): Rotation {
-    const root = this.linkset?.prims[0]
-    if (!root || root === this) return this.params.rotation
-    return mulRotation(this.params.rotation, root.params.rotation)
+    const root = this.#root
+    return root === this ? this.params.rotation : mulRotation(this.params.rotation, root.params.rotation)
   }
 
   /** The values whose change makes the region work out the object's server cost again. */

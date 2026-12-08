@@ -3,6 +3,7 @@ import type { Prim } from '../prim.js'
 import { getRlvAttachmentPoint } from './attachments.js'
 import type { RlvInventory, RlvInventoryEntry } from './inventory.js'
 import type { RlvProfile } from './profiles.js'
+import { isRlvUuid, wornAttachments } from './common.js'
 
 export interface RlvFolderReply {
   readonly text: string
@@ -46,7 +47,6 @@ export function findRlvFolders(profile: RlvProfile, inventory: RlvInventory,
 
 const wearableOptions = new Set(['shape', 'skin', 'hair', 'eyes', 'shirt', 'pants', 'shoes', 'socks',
   'jacket', 'gloves', 'undershirt', 'underpants', 'skirt', 'alpha', 'tattoo', 'physics', 'universal'])
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const wornPathReply = (profile: RlvProfile, behaviour: string, paths: string[]): string =>
   behaviour === 'getpath' ? paths[0] ?? '' : profile === 'rlv' ? paths.join(',')
@@ -69,10 +69,10 @@ export function getRlvWornPath(profile: RlvProfile, inventory: RlvInventory,
     return { text: wornPathReply(profile, behaviour, paths) }
   }
   const owner = avatar.toLowerCase()
-  const worn = linkset.peers.filter(peer => !peer.dead && peer.attachment?.avatar.toLowerCase() === owner)
+  const worn = wornAttachments(linkset.peers, avatar)
     .sort((a, b) => a.attachment!.order - b.attachment!.order)
   const point = getRlvAttachmentPoint(option)
-  const byId = !option || uuid.test(option)
+  const byId = !option || isRlvUuid(option, true)
   let selected: Linkset[]
   if (byId) {
     const key = option || prim.key.toLowerCase()

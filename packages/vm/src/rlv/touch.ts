@@ -1,36 +1,32 @@
-import { dispatchRestrictionCommand } from './restrictions.js'
-import type { RlvParsedCommand } from './classifier.js'
-import { cameraAngle } from './camera.js'
+import { dispatchRestrictionCommand, type RlvRestriction } from './restrictions.js'
+import type { RlvParsedCommand } from './parser.js'
+import { rlvFloat } from './numbers.js'
 import type { TouchOptions } from '../linkset.js'
 import type { Prim } from '../prim.js'
 import type { Vector } from '../values/types.js'
 import type { World, WorldAvatar } from '../world.js'
 import type { ViewerProfile } from './profiles.js'
-import type { RlvRestriction } from './restrictions.js'
+import { createAvatarLog, evaluateExceptionDenials, isHudPoint, isRlvUuid, liveLinkset, syncSortedModifiers, type SortedModifierState } from './common.js'
 
 const distances = new Set(['fartouch', 'touchfar'])
 const switches = new Set(['touchall', 'touchattachself', 'touchme'])
 const exceptions = new Set(['touchworld', 'touchattach', 'touchattachother', 'touchhud'])
-const uuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 
 function radius(profile: ViewerProfile, option: string): number | undefined {
-  if (!option) return 1.5
-  // Explicit non-finite spellings are accepted by atof and stof; overflow is not.
-  if (/^[\t\n\v\f\r ]*[+-]?(?:inf|nan)/i.test(option)) return cameraAngle('rlv', option)
-  return cameraAngle(profile, option)
+  return !option ? 1.5 : rlvFloat(profile, option)
 }
 
 export function touchSupport(profile: ViewerProfile, behaviour: string, option: string): RlvRestriction['support'] | undefined {
-  if (behaviour === 'touchthis') return profile !== 'disabled' && uuid(option) ? 'enforced' : 'unsupported'
+  if (behaviour === 'touchthis') return profile !== 'disabled' && isRlvUuid(option) ? 'enforced' : 'unsupported'
   if (distances.has(behaviour)) return profile !== 'disabled' && radius(profile, option) !== undefined ? 'enforced' : 'unsupported'
   if (switches.has(behaviour)) return profile !== 'disabled' && !option ? 'enforced' : 'unsupported'
   if (behaviour === 'touchworld_sec' || behaviour === 'touchhud_sec') {
-    return profile === 'rlv' && (!option || uuid(option)) ? 'enforced' : 'unsupported'
+    return profile === 'rlv' && (!option || isRlvUuid(option)) ? 'enforced' : 'unsupported'
   }
   if (!exceptions.has(behaviour)) return undefined
   // Kokua retains touchattach options, but only its no-option lock has an effect.
   if (profile === 'rlv' && behaviour === 'touchattach' && option) return 'unsupported'
-  return profile !== 'disabled' && (!option || uuid(option)) ? 'enforced' : 'unsupported'
+  return profile !== 'disabled' && (!option || isRlvUuid(option)) ? 'enforced' : 'unsupported'
 }
 
 export interface AvatarTouchOptions extends Omit<TouchOptions, 'avatar'> {
@@ -51,32 +47,14 @@ export interface AvatarTouchAction extends Omit<AvatarTouchPermission, 'status'>
   readonly status: 'touched' | 'blocked' | 'unsupported'
 }
 
-const logs = new WeakMap<WorldAvatar, readonly AvatarTouchAction[]>()
-export function avatarTouchLog(avatar: WorldAvatar): readonly AvatarTouchAction[] {
-  return logs.get(avatar) ?? Object.freeze([])
-}
+const logs = createAvatarLog<AvatarTouchAction>()
+export const avatarTouchLog = logs.get
 
-const modifierStates = new WeakMap<WorldAvatar, { previous: readonly RlvRestriction[]; values: { rule: RlvRestriction; value: number }[] }>()
+const modifierStates = new WeakMap<WorldAvatar, SortedModifierState>()
 function rlvaRadius(avatar: WorldAvatar, limits: readonly RlvRestriction[]): number {
   let state = modifierStates.get(avatar)
   if (!state) modifierStates.set(avatar, state = { previous: [], values: [] })
-  for (const rule of state.previous.filter(rule => !limits.includes(rule))) {
-    const value = radius('rlva', rule.option)!
-    const index = state.values.findIndex(entry => entry.rule.sourcePrim === rule.sourcePrim && entry.value === value)
-    if (index >= 0) state.values.splice(index, 1)
-  }
-  for (const rule of limits.filter(rule => !state.previous.includes(rule))) {
-    const value = radius('rlva', rule.option)!
-    let low = 0, high = state.values.length
-    while (low < high) {
-      const middle = (low + high) >>> 1
-      if (state.values[middle]!.value < value) low = middle + 1
-      else high = middle
-    }
-    state.values.splice(low, 0, { rule, value })
-  }
-  state.previous = limits
-  return state.values[0]?.value ?? 1.5
+  return syncSortedModifiers(state, limits, option => radius('rlva', option)) ?? 1.5
 }
 
 function touchDistance(world: World, avatar: WorldAvatar, prim: Prim, offset: Vector = { x: 0, y: 0, z: 0 }): number {
@@ -107,10 +85,10 @@ export function rlvaPieMenuDenials(world: World, avatar: WorldAvatar, prim: Prim
 
 /** One permission check shared by avatar touch actions and interaction consumers. */
 export function checkAvatarTouch(world: World, avatar: WorldAvatar, prim: Prim, options: AvatarTouchOptions = {}): AvatarTouchPermission {
-  const linkset = prim.linkset
   const invalid = (reason: string): AvatarTouchPermission => Object.freeze({ status: 'unsupported', distance: NaN, reason, restrictions: Object.freeze([]) })
   if (!world.avatars.includes(avatar)) return invalid('avatar')
-  if (!linkset || linkset.dead || linkset.world !== world || !world.linksets.includes(linkset) || !linkset.prims.includes(prim)) return invalid('target')
+  const linkset = liveLinkset(world, prim)
+  if (!linkset) return invalid('target')
   const distance = touchDistance(world, avatar, prim, options.offset)
   const result = (status: AvatarTouchPermission['status'], reason?: string, restrictions: readonly RlvRestriction[] = []): AvatarTouchPermission =>
     Object.freeze({ status, distance, ...(reason ? { reason } : {}), restrictions: Object.freeze([...restrictions]) })
@@ -120,20 +98,21 @@ export function checkAvatarTouch(world: World, avatar: WorldAvatar, prim: Prim, 
   const rules = avatar.viewer.restrictions.snapshot().filter(rule => rule.support === 'enforced')
   const root = linkset.prims[0]!.key.toLowerCase()
   const attachment = linkset.attachment
-  const hud = !!attachment && attachment.point >= 31 && attachment.point <= 38
+  const hud = !!attachment && isHudPoint(attachment.point)
   const self = profile === 'rlva' ? linkset.owner.toLowerCase() === avatar.key.toLowerCase()
     : attachment?.avatar.toLowerCase() === avatar.key.toLowerCase()
   const family = (name: string) => rules.filter(rule => rule.behaviour === name)
   const blocks = (name: string) => family(name).filter(rule => !rule.option)
   const hasException = (name: string, id: string) => family(name).some(rule => rule.option === id.toLowerCase())
   const deny = (denials: readonly RlvRestriction[]) => result('blocked', denials[0]!.behaviour, denials)
+  const strict = profile === 'rlv' && rules.some(rule => rule.behaviour === 'permissive' && !rule.option)
   const worldOrHud = (name: string): readonly RlvRestriction[] => {
-    const global = rules.filter(rule => (rule.behaviour === name || rule.behaviour === name + '_sec') && !rule.option)
-    const grants = rules.filter(rule => (rule.behaviour === name || rule.behaviour === name + '_sec') && rule.option === root)
-    if (profile === 'rlva') return grants.length ? [] : global
-    const strict = rules.some(rule => rule.behaviour === 'permissive' && !rule.option)
-    const missing = global.filter(rule => (strict || rule.behaviour.endsWith('_sec')) && !grants.some(grant => grant.sourcePrim === rule.sourcePrim))
-    return missing.length ? missing : grants.length ? [] : global
+    if (profile === 'rlva') {
+      const match = (rule: RlvRestriction) => rule.behaviour === name || rule.behaviour === name + '_sec'
+      const global = rules.filter(rule => match(rule) && !rule.option)
+      return rules.some(rule => match(rule) && rule.option === root) ? [] : global
+    }
+    return evaluateExceptionDenials(rules, name, rule => rule.option === root, strict)
   }
   // Kokua checks the root issuer; RLVa grants from any prim in the target linkset.
   const touchme = blocks('touchme').some(rule => profile === 'rlv'
@@ -179,9 +158,8 @@ export function checkAvatarTouch(world: World, avatar: WorldAvatar, prim: Prim, 
 /** Deliver through Linkset.touch only after the complete viewer permission check. */
 export function attemptAvatarTouch(world: World, avatar: WorldAvatar, prim: Prim, options: AvatarTouchOptions = {}): AvatarTouchAction {
   const permission = checkAvatarTouch(world, avatar, prim, options)
-  const record: AvatarTouchAction = Object.freeze({ ...permission, action: 'touch', target: prim.key,
+  const record = logs.append(avatar, { ...permission, action: 'touch', target: prim.key,
     status: permission.status === 'allowed' ? 'touched' : permission.status })
-  logs.set(avatar, Object.freeze([...avatarTouchLog(avatar), record]))
   if (record.status === 'touched') {
     const from = world.corner(avatar.region), to = world.corner(prim.linkset!.region)
     const pos = { x: from.x + avatar.position.x - to.x, y: from.y + avatar.position.y - to.y, z: avatar.position.z }

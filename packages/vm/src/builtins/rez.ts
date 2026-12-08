@@ -10,7 +10,8 @@ import { requestKey } from '../keys.js'
 import { InventoryType, isEmptyNotecard } from '../inventory.js'
 import * as C from '../generated/constants.js'
 import { sayError, sayOwnerError } from './debug.js'
-import { soundKey } from '../prim-params.js'
+import { addVec, normalizeQuat } from './helpers.js'
+import { resolveSound } from './sound.js'
 import { RuntimeError } from '../memory.js'
 
 interface Options {
@@ -35,22 +36,13 @@ interface Options {
   locks: Vector | undefined
 }
 
-const add = (a: Vector, b: Vector): Vector => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z })
-function normalized(r: Rotation): Rotation {
-  const n = Math.hypot(r.x, r.y, r.z, r.s)
-  return n > 0 ? { x: r.x / n, y: r.y / n, z: r.z / n, s: r.s / n } : { ...ZERO_ROTATION }
-}
-/**
- * Where a relative REZ_POS counts from. In-world, in a worn object it was the rezzing prim's place one
- * level up: a child's in its attachment, from the root's offset and turn on the point, and the root's
- * from the wearer's place and turn, or from the avatar's on its seat when the wearer sat.
- */
+/** Relative REZ_POS starts one level up in attachments (root offset or wearer/seat placement). */
 function relativeOrigin(ctx: CallContext): Vector {
   const wearer = ctx.linkset.wearer
   if (!wearer) return ctx.prim.regionPosition()
   const root = ctx.linkset.prims[0]!
   const parent = ctx.prim === root ? wearer.sitPlacement ?? wearer : root.params
-  return add(parent.position, rotateVector(ctx.prim.params.position, parent.rotation))
+  return addVec(parent.position, rotateVector(ctx.prim.params.position, parent.rotation))
 }
 
 function defaults(ctx: CallContext): Options {
@@ -64,17 +56,20 @@ function defaults(ctx: CallContext): Options {
   }
 }
 
-const signatures: Readonly<Record<number, readonly LslType[]>> = {
-  [C.REZ_PARAM]: ['integer'], [C.REZ_FLAGS]: ['integer'],
-  [C.REZ_POS]: ['vector', 'integer', 'integer'],
-  [C.REZ_ROT]: ['rotation', 'integer'],
-  [C.REZ_VEL]: ['vector', 'integer', 'integer'],
-  [C.REZ_ACCEL]: ['vector', 'integer'],
-  [C.REZ_OMEGA]: ['vector', 'integer', 'float', 'float'],
-  [C.REZ_DAMAGE]: ['float'], [C.REZ_DAMAGE_TYPE]: ['integer'],
-  [C.REZ_SOUND]: ['string', 'float', 'integer'],
-  [C.REZ_SOUND_COLLIDE]: ['string', 'float'],
-  [C.REZ_LOCK_AXES]: ['vector'], [C.REZ_PARAM_STRING]: ['string'],
+const REZ_RULES: Readonly<Record<number, readonly [string, readonly LslType[]]>> = {
+  [C.REZ_PARAM]: ['REZ_PARAM', ['integer']],
+  [C.REZ_FLAGS]: ['REZ_FLAGS', ['integer']],
+  [C.REZ_POS]: ['REZ_POS', ['vector', 'integer', 'integer']],
+  [C.REZ_ROT]: ['REZ_ROT', ['rotation', 'integer']],
+  [C.REZ_VEL]: ['REZ_VEL', ['vector', 'integer', 'integer']],
+  [C.REZ_ACCEL]: ['REZ_ACCEL', ['vector', 'integer']],
+  [C.REZ_OMEGA]: ['REZ_OMEGA', ['vector', 'integer', 'float', 'float']],
+  [C.REZ_DAMAGE]: ['REZ_DAMAGE', ['float']],
+  [C.REZ_DAMAGE_TYPE]: ['REZ_DAMAGE_TYPE', ['integer']],
+  [C.REZ_SOUND]: ['REZ_SOUND', ['string', 'float', 'integer']],
+  [C.REZ_SOUND_COLLIDE]: ['REZ_SOUND_COLLIDE', ['string', 'float']],
+  [C.REZ_LOCK_AXES]: ['REZ_LOCK_AXES', ['vector']],
+  [C.REZ_PARAM_STRING]: ['REZ_PARAM_STRING', ['string']],
 }
 
 function matches(list: readonly LslValue[], i: number, type: LslType): boolean {
@@ -87,33 +82,27 @@ function matches(list: readonly LslValue[], i: number, type: LslType): boolean {
   return typeof value === 'string'
 }
 
-const names: Readonly<Record<number, string>> = {
-  [C.REZ_PARAM]: 'REZ_PARAM', [C.REZ_FLAGS]: 'REZ_FLAGS', [C.REZ_POS]: 'REZ_POS', [C.REZ_ROT]: 'REZ_ROT',
-  [C.REZ_VEL]: 'REZ_VEL', [C.REZ_ACCEL]: 'REZ_ACCEL', [C.REZ_OMEGA]: 'REZ_OMEGA', [C.REZ_DAMAGE]: 'REZ_DAMAGE',
-  [C.REZ_DAMAGE_TYPE]: 'REZ_DAMAGE_TYPE', [C.REZ_SOUND]: 'REZ_SOUND', [C.REZ_SOUND_COLLIDE]: 'REZ_SOUND_COLLIDE',
-  [C.REZ_LOCK_AXES]: 'REZ_LOCK_AXES', [C.REZ_PARAM_STRING]: 'REZ_PARAM_STRING',
-}
-
 /** The options, or the error text for the first rule that can't be read. Rules count from 1. */
 function options(ctx: CallContext, list: readonly LslValue[]): Options | string {
   const o = defaults(ctx)
   for (let i = 0, rule = 1; i < list.length; rule++) {
     if (!matches(list, i, 'integer')) return `Error running rule #${rule}: non-integer rule.`
     const param = list[i++] as number
-    const signature = signatures[param]
-    if (!signature) return `Error running rule #${rule}: unknown rule id ${param}.`
+    const entry = REZ_RULES[param]
+    if (!entry) return `Error running rule #${rule}: unknown rule id ${param}.`
+    const [ruleName, signature] = entry
     const bad = signature.findIndex((type, j) => !matches(list, i + j, type))
-    if (bad >= 0) return `Error running rule #${rule} (${names[param]}): Expecting ${signature[bad]} parameter..`
+    if (bad >= 0) return `Error running rule #${rule} (${ruleName}): Expecting ${signature[bad]} parameter..`
     const value = list[i]!
     switch (param) {
       case C.REZ_PARAM: o.param = value as number; break
       case C.REZ_FLAGS: o.flags = value as number; break
       case C.REZ_POS:
-        o.position = list[i + 1] ? add(relativeOrigin(ctx), value as Vector) : { ...value as Vector }
+        o.position = list[i + 1] ? addVec(relativeOrigin(ctx), value as Vector) : { ...value as Vector }
         o.atRoot = !!list[i + 2]
         break
       case C.REZ_ROT:
-        o.rotation = normalized(list[i + 1] ? mulRotation(value as Rotation, ctx.prim.regionRotation()) : value as Rotation)
+        o.rotation = normalizeQuat(list[i + 1] ? mulRotation(value as Rotation, ctx.prim.regionRotation()) : value as Rotation)
         break
       case C.REZ_VEL:
         o.velocity = { ...value as Vector }; o.velocityLocal = !!list[i + 1]; o.inherit = !!list[i + 2]
@@ -155,25 +144,16 @@ function centre(object: Linkset): Vector {
   return rotateVector({ x: (min.x + max.x) / 2, y: (min.y + max.y) / 2, z: (min.z + max.z) / 2 }, root.params.rotation)
 }
 
-/** The key of a sound option, or undefined after saying it names no sound. */
-function findSound(ctx: CallContext, name: string): string | undefined {
-  const sound = soundKey(ctx.prim, name)
-  if (sound !== null && sound !== NULL_KEY) return sound
-  sayError(ctx, `Could not find sound '${name}'.`)
-  ctx.sleep(1000)
-  return undefined
-}
-
 function rez(ctx: CallContext, name: string, o: Options): string {
   const item = ctx.prim.inventory.find(i => i.name === name)
-  // In-world: an empty notecard holds no asset and is refused as a missing object.
+  // An empty notecard holds no asset and is refused as a missing object.
   if (!item || isEmptyNotecard(item)) {
     sayError(ctx, `Could not find object '${name}'.`)
     ctx.sleep(1000)
     return ''
   }
   const key = requestKey(ctx, 'rez', ++ctx.linkset.rezCounter)
-  // The simulator allocates a key for a wrong-type item but creates no object.
+  // Wrong-type items allocate a key without creating an object.
   if (item.type !== InventoryType.OBJECT || !item.object?.prims.length) return key
   const origin = ctx.prim.regionPosition()
   const reach = 10 + Math.hypot(ctx.prim.params.size.x, ctx.prim.params.size.y, ctx.prim.params.size.z) / 2
@@ -187,7 +167,7 @@ function rez(ctx: CallContext, name: string, o: Options): string {
   root.key = key
   const offset = o.atRoot ? ZERO_VECTOR : centre(item.object)
   root.params.position = { x: o.position.x - offset.x, y: o.position.y - offset.y, z: o.position.z - offset.z }
-  root.params.rotation = normalized(o.rotation)
+  root.params.rotation = normalizeQuat(o.rotation)
   if (o.flags !== undefined) {
     if (o.flags & C.REZ_FLAG_PHYSICAL) root.setStatus(C.STATUS_PHYSICS, true)
     if (o.flags & C.REZ_FLAG_PHANTOM) root.setStatus(C.STATUS_PHANTOM, true)
@@ -200,7 +180,7 @@ function rez(ctx: CallContext, name: string, o: Options): string {
     root.setStatus(C.STATUS_ROTATE_Z, !o.locks.z)
   }
   let velocity = o.velocityLocal ? rotateVector(o.velocity, root.params.rotation) : o.velocity
-  if (o.inherit) velocity = add(velocity, ctx.linkset.rez?.velocity ?? ctx.linkset.world?.sensorProperties.get(ctx.linkset)?.velocity ?? ZERO_VECTOR)
+  if (o.inherit) velocity = addVec(velocity, ctx.linkset.rez?.velocity ?? ctx.linkset.world?.sensorProperties.get(ctx.linkset)?.velocity ?? ZERO_VECTOR)
   const scale = Math.max(1, Math.abs(velocity.x) / 200, Math.abs(velocity.y) / 200, Math.abs(velocity.z) / 200)
   velocity = root.statusFlags & C.STATUS_PHYSICS ? { x: velocity.x / scale, y: velocity.y / scale, z: velocity.z / scale } : { ...ZERO_VECTOR }
   object.rez = {
@@ -235,7 +215,7 @@ function legacy(atRoot: boolean): BuiltinImpl {
   return (ctx, args) => {
     const o = defaults(ctx)
     o.position = args[1] as Vector; o.velocity = args[2] as Vector
-    o.rotation = normalized(args[3] as Rotation); o.param = args[4] as number; o.atRoot = atRoot
+    o.rotation = normalizeQuat(args[3] as Rotation); o.param = args[4] as number; o.atRoot = atRoot
     rez(ctx, args[0] as string, o)
     return undefined
   }
@@ -245,20 +225,17 @@ export const llRezAtRoot = legacy(true)
 export const llRezObjectWithParams: BuiltinImpl = (ctx, args) => {
   const o = options(ctx, args[1] as readonly LslValue[])
   if (typeof o === 'string') {
-    // In-world: only the owner sees it, before any sound or object error, and the call returns
-    // without the second's pause.
+    // Owner-only error before sound/object lookups; returns immediately without the 1 s delay.
     sayOwnerError(ctx, `llRezObjectWithParams ${o}`)
     return NULL_KEY
   }
-  // "" keeps the sound the object was saved with. A key other than NULL_KEY, or the name of a
-  // sound in the rezzer, sets it. REZ_SOUND is looked up first.
   if (o.sound?.sound) {
-    const sound = findSound(ctx, o.sound.sound)
+    const sound = resolveSound(ctx, o.sound.sound)
     if (!sound) return NULL_KEY
     o.sound = { ...o.sound, sound }
   } else o.sound = undefined
   if (o.collisionSound?.sound) {
-    const sound = findSound(ctx, o.collisionSound.sound)
+    const sound = resolveSound(ctx, o.collisionSound.sound)
     if (!sound) return NULL_KEY
     o.collisionSound = { sound, volume: Math.max(0, Math.min(1, Math.fround(o.collisionSound.volume))) }
   } else o.collisionSound = undefined
@@ -303,7 +280,7 @@ export const llDerezObject: BuiltinImpl = (ctx, args) => {
 }
 
 /** Initial rez velocity; this VM does not integrate physical motion. */
-export const llGetVel: BuiltinImpl = ctx => ctx.linkset.rez?.velocity ?? ctx.linkset.world?.sensorProperties.get(ctx.linkset)?.velocity ?? { ...ZERO_VECTOR }
+export const rezInitialVelocity: BuiltinImpl = ctx => ctx.linkset.rez?.velocity ?? ctx.linkset.world?.sensorProperties.get(ctx.linkset)?.velocity ?? { ...ZERO_VECTOR }
 
 /** The force supplied with REZ_ACCEL, in its requested coordinate frame. */
-export const llGetForce: BuiltinImpl = ctx => ctx.linkset.rez?.acceleration ?? { ...ZERO_VECTOR }
+export const rezInitialForce: BuiltinImpl = ctx => ctx.linkset.rez?.acceleration ?? { ...ZERO_VECTOR }

@@ -18,10 +18,10 @@ export type {
   StateInfo,
   StateHit,
 } from './coverage.js'
-export { Linkset, LINK_THIS, LINK_SET, LINK_ALL_OTHERS, LINK_ALL_CHILDREN, LINK_ROOT } from './linkset.js'
+export { Linkset } from './linkset.js'
 export type { LinksetOptions, TouchOptions, RezRecord, Attachment } from './linkset.js'
 export { World } from './world.js'
-export type { AvatarSitResponse, RayOptions, RayHit, WorldOptions, ParcelEffect, ParcelMedia, WorldParcelOptions, ParcelBounds, Parcel, WorldObjectOptions, WorldAvatarOptions, WorldAvatar, WorldEntity, SensorObjectProperties, RegionCorner, RegionSettings, Region, SkyRotation, EnvironmentAsset, EnvironmentChanges } from './world.js'
+export type { AvatarDestination, AvatarSitResponse, RayOptions, RayHit, WorldOptions, ParcelEffect, ParcelMedia, WorldParcelOptions, ParcelBounds, Parcel, WorldObjectOptions, WorldAvatarOptions, WorldAvatar, WorldEntity, SensorObjectProperties, RegionCorner, RegionSettings, Region, SkyRotation, EnvironmentAsset, EnvironmentChanges } from './world.js'
 export { Prim } from './prim.js'
 export { Experience } from './experience.js'
 export type { ExperienceOptions } from './experience.js'
@@ -65,7 +65,6 @@ export type { ViewerRequest } from './builtins/viewer.js'
 export type { CollisionFilter, CollisionSound } from './builtins/collision.js'
 
 export type { TeleportRequest } from './builtins/sit.js'
-export type { AvatarDestination } from './world.js'
 export type { GameControlInput } from './builtins/game-control.js'
 
 export type { PhysicsState, PhysicsRequest, PhysicsRequestName } from './builtins/physics.js'
@@ -73,28 +72,26 @@ export type { PhysicsState, PhysicsRequest, PhysicsRequestName } from './builtin
 export type { VehicleSettings, VehicleRequest, VehicleRequestName } from './builtins/vehicles.js'
 
 export { RLV_PROFILES } from './rlv/profiles.js'
-export { getRlvFov, changeRlvFov } from './rlv/camera.js'
+export { getRlvFov, changeRlvFov, getRlvCameraPosition, getRlvCameraLimits, setRlvCameraOrigins, setRlvCameraPreset } from './rlv/camera.js'
+export type { RlvCameraLimits, RlvCameraPreset } from './rlv/camera.js'
 export type { RlvProfile, ViewerProfile, ViewerConfig, ViewerState, ViewerAlert, RlvReference, RlvDiagnostic, RlvReply, RlvCommandRecord } from './rlv/profiles.js'
 export { RLV_MANIFEST } from './rlv/manifest.js'
-export type { RlvCommandContract, RlvCommandProfile, RlvEvidence, RlvComparison, RlvSupportDepth } from './rlv/manifest.js'
+export type { RlvCommandContract, RlvCommandForm, RlvCommandProfile, RlvEvidence, RlvComparison, RlvSupportDepth } from './rlv/manifest.js'
 
-export type { RlvCommandFields } from './rlv/parser.js'
-export type { RlvParameterKind, RlvParsedCommand } from './rlv/classifier.js'
+export { classifyRlvUnsupported } from './rlv/parser.js'
+export type { RlvCommandFields, RlvCommandOutcome, RlvParameterKind, RlvParsedCommand } from './rlv/parser.js'
 
 export { isValidReplyChannel, sendViewerReply } from './rlv/reply.js'
-export { getRlvStatus } from './rlv/status.js'
 export { getRlvCommands, getRlvCommandCoverage } from './rlv/getcommand.js'
-export { classifyRlvUnsupported } from './rlv/classifier.js'
-export type { RlvCommandOutcome } from './rlv/classifier.js'
-export type { RlvCommandForm } from './rlv/manifest.js'
+export { getRlvStatus } from './rlv/restrictions.js'
 export type { RlvRestriction } from './rlv/restrictions.js'
 
 export { RlvInventory, getRlvInventoryList, RLV_WEARABLE_TYPES } from './rlv/inventory.js'
 export type { RlvInventoryConfig, RlvInventoryEntry, RlvWornAttachment, RlvWearableType } from './rlv/inventory.js'
 
 export { RLV_ATTACHMENT_POINTS, RLVA_ATTACHMENT_SETTINGS, getRlvAttachmentReply, setRlvAttachmentBridge } from './rlv/attachments.js'
-export { sendAvatarChat, avatarChatLog } from './rlv/chat-actions.js'
-export type { AvatarChatAction, AvatarChatVolume } from './rlv/chat-actions.js'
+export { sendAvatarChat, avatarChatLog, playAvatarGesture, avatarGestureLog } from './rlv/chat-actions.js'
+export type { AvatarChatAction, AvatarChatVolume, AvatarGesture, AvatarGestureAction } from './rlv/chat-actions.js'
 
 export { attemptViewerDetach, attemptViewerAttach } from './rlv/detach.js'
 export type { RlvDetachOutcome } from './rlv/detach.js'
@@ -103,26 +100,18 @@ export { RlvSession } from './rlv/session.js'
 export type { RlvStartupPhase } from './rlv/session.js'
 
 export type { RlvTeleportAction } from './rlv/teleport.js'
-export type { RlvForceWearItemResult, RlvForceWearOutcome } from './rlv/forcewear.js'
+export type { RlvForceWearItemResult, RlvForceWearOutcome, RlvForceRemoveItemResult, RlvForceRemoveOutcome } from './rlv/forcewear.js'
 
 export { attemptRlvWearable } from './rlv/outfit.js'
 export type { RlvWearableActionOutcome } from './rlv/outfit.js'
-export type { RlvForceRemoveItemResult, RlvForceRemoveOutcome } from './rlv/forcewear.js'
 export { respondRlvInventoryOffer } from './rlv/offers.js'
 export type { RlvInventoryOfferDecision, RlvInventoryOfferResult } from './rlv/offers.js'
 
-export { getRlvCameraPosition, getRlvCameraLimits, setRlvCameraOrigins, setRlvCameraPreset } from './rlv/camera.js'
-export type { RlvCameraLimits, RlvCameraPreset } from './rlv/camera.js'
 export { getRlvViewerState } from './rlv/viewstate.js'
 export type { RlvViewerContext, RlvViewerEffect, RlvRenderParameters } from './rlv/viewstate.js'
 
-export { receivedChatLog, receivedIMLog } from './rlv/received.js'
-export type { ReceivedChat, ReceivedChatSpeaker, ReceivedIM } from './rlv/received.js'
-
-export { playAvatarGesture, avatarGestureLog } from './rlv/gesture.js'
-export type { AvatarGesture, AvatarGestureAction } from './rlv/gesture.js'
-export { attemptAvatarIM, avatarIMLog } from './rlv/im-actions.js'
-export type { AvatarIMAction } from './rlv/im-actions.js'
+export { receivedChatLog, receivedIMLog, attemptAvatarIM, avatarIMLog } from './rlv/received.js'
+export type { ReceivedChat, ReceivedChatSpeaker, ReceivedIM, AvatarIMAction } from './rlv/received.js'
 
 export { userTeleportLog, userTeleportRestrictions } from './rlv/teleport.js'
 export type { UserTeleportKind, UserTeleportAction } from './rlv/teleport.js'

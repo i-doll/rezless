@@ -8,9 +8,13 @@ import { renderSummary } from './format/summary.js'
 
 /** Which coverage artifacts to skip. */
 export interface CoverageWriteOptions {
+  /** Skip the per-file `lcov.info` write. */
   readonly disableLcov?: boolean
+  /** Skip the `coverage-final.json` write. */
   readonly disableIstanbul?: boolean
+  /** Skip the `coverage-summary.json` write. */
   readonly disableSummary?: boolean
+  /** Skip the browseable `html/` directory. */
   readonly disableHtml?: boolean
 }
 

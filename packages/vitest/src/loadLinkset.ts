@@ -1,8 +1,5 @@
-import { readFile } from 'node:fs/promises'
-import { parse, LslParseError } from '@rezless/parser'
 import {
   Script,
-  typecheck,
   Linkset,
   Prim,
   type ScriptOptions,
@@ -15,8 +12,7 @@ import {
   makeInventoryItem,
   InventoryType,
 } from '@rezless/vm'
-import { isCoverageEnabled } from './coverage-config.js'
-import { registerScript } from './coverage-registry.js'
+import { createScript, parseLslOrSlua, readSource } from './loadScript.js'
 
 export interface InlineSource {
   /** Script source code as a string. */
@@ -39,9 +35,9 @@ export interface ScriptInput extends Omit<ScriptOptions, 'source'> {
 export interface PrimInput extends PrimOptions {
   /** Scripts hosted on this prim. */
   readonly scripts?: ReadonlyArray<ScriptInput>
-  /** Non-script inventory items (notecards, textures, …). */
+  /** Non-script inventory items (notecards, textures, ...). */
   readonly inventory?: ReadonlyArray<InventoryItem>
-  /** Named inventory objects, each described with the same prim/script fixture syntax. */
+  /** Named inventory objects described with the same prim/script fixture syntax. */
   readonly objects?: Readonly<Record<string, ObjectInput>>
 }
 
@@ -51,16 +47,9 @@ export interface LinksetInput extends LinksetOptions {
   readonly prims: ReadonlyArray<PrimInput>
   /** Region position of the root prim. */
   readonly position?: Vector
-  /**
-   * Which permission requests are granted without a dialog, for every script
-   * here and in the objects in the prims' contents that doesn't set its own.
-   * Defaults to the world's setting.
-   */
+  /** Permission auto-grant rule inherited by scripts and inventory objects that don't set their own. */
   readonly autoGrantPermissions?: AutoGrantPermissions
-  /**
-   * The experience for every script here that doesn't set its own. Objects in
-   * the prims' contents don't take it; give them their own.
-   */
+  /** Experience inherited by scripts in this linkset that don't set their own. */
   readonly experience?: Experience
 }
 
@@ -71,57 +60,51 @@ export interface LoadedLinkset {
   readonly scripts: Readonly<Record<string, Script>>
 }
 
-async function readScriptSource(src: ScriptSource): Promise<{ source: string; filename: string }> {
-  if (typeof src === 'string') {
-    return { source: await readFile(src, 'utf8'), filename: src }
-  }
-  return { source: src.source, filename: src.filename ?? '<inline>' }
-}
-
-/**
- * Parse a script and build it on `prim`, stored under its inventory name and
- * not yet started. `numbered` appends a number to a name the prim already holds.
- */
-async function buildScript(prim: Prim, input: ScriptInput, numbered = false, linksetAutoGrant?: ScriptInput['autoGrantPermissions']): Promise<Script> {
-  const { source, filename } = await readScriptSource(input.source)
-  const slua = input.language === 'slua' || (input.language === undefined && /\.luau?$/i.test(filename))
-  const ast = slua ? null : parse(source, filename)
-  if (ast) {
-    const errors = ast.diagnostics.filter((d) => d.severity === 'error')
-    if (errors.length === 0) errors.push(...typecheck(ast.script, filename, input.functions))
-    if (errors.length > 0) throw new LslParseError(errors)
-  }
-  // Build options without the loadLinkset-only fields. The inventory
-  // `name` is also surfaced as `scriptName` so llGetScriptName /
-  // llSetScriptState / llResetOtherScript all agree on the script's
-  // identity.
-  const { source: _src, name: invName, language: _language, ...rest } = input
-  const coverage = rest.coverage ?? isCoverageEnabled()
-  const autoGrantPermissions = rest.autoGrantPermissions ?? linksetAutoGrant
-  const opts: ScriptOptions = { ...rest, filename, host: prim, source, coverage,
-    ...(autoGrantPermissions !== undefined ? { autoGrantPermissions } : {}) }
+async function buildScript(
+  prim: Prim,
+  input: ScriptInput,
+  numbered = false,
+  linksetAutoGrant?: ScriptInput['autoGrantPermissions'],
+  linksetExp?: Experience,
+): Promise<Script> {
+  const {
+    source: src,
+    name: invName,
+    language,
+    functions,
+    autoGrantPermissions: ownAutoGrant,
+    experience: ownExperience,
+    ...rest
+  } = input
+  const { source, filename } = await readSource(src)
+  const ast = parseLslOrSlua(source, filename, language, functions)
+  const autoGrantPermissions = ownAutoGrant ?? linksetAutoGrant
+  const experience = ownExperience ?? linksetExp
   const given = invName ?? rest.scriptName
   const inventoryName = numbered
     ? prim.freeInventoryName(given ?? filename.split('/').pop()!.replace(/\.(lsl|luau?)$/i, ''))
     : given
   if (numbered && !inventoryName) throw new Error('addScript: the script name has no ASCII characters')
-  if (inventoryName !== undefined) {
-    ;(opts as { -readonly [K in keyof ScriptOptions]: ScriptOptions[K] }).scriptName =
-      inventoryName
-  }
-  const s = ast ? new Script(ast.script, opts) : Script.fromSlua(source, opts)
-  if (coverage) registerScript(s)
+
+  const s = createScript(ast, source, {
+    ...rest,
+    filename,
+    host: prim,
+    ...(functions !== undefined ? { functions } : {}),
+    ...(autoGrantPermissions !== undefined ? { autoGrantPermissions } : {}),
+    ...(experience ? { experience } : {}),
+    ...(inventoryName !== undefined ? { scriptName: inventoryName } : {}),
+  })
   const item = prim.inventory.find((it) => it.script === s)
   if (item) item.name = s.scriptName
   return s
 }
 
 /**
- * Add a script to a prim as its owner does by dropping it in. The scripts
- * already in the prim get `changed(CHANGED_INVENTORY)`, then the new script
- * runs `state_entry` unless `running` is false. A name the prim already holds
- * gets a number appended. A script that one of their `changed` handlers
- * deletes is returned dead.
+ * Add a script to a prim as its owner does by dropping it in: existing scripts
+ * receive `changed(CHANGED_INVENTORY)`, then the new script runs `state_entry`
+ * unless `running` is false. Duplicate names get a number appended, and a script
+ * deleted by a `changed` handler is returned dead.
  */
 export async function addScript(prim: Prim, input: ScriptInput, opts: { running?: boolean } = {}): Promise<Script> {
   if (prim.linkset?.dead) throw new Error('addScript: the object no longer exists')
@@ -130,64 +113,63 @@ export async function addScript(prim: Prim, input: ScriptInput, opts: { running?
   return script
 }
 
-/**
- * Build a multi-prim, multi-script Linkset for tests. Each prim hosts one or
- * more scripts; the returned `scripts` map keys by inventory name.
- *
- * Existing single-script tests continue to use `loadScript`; this is the
- * additive multi-script path.
- */
+const LINKSET_OPTION_KEYS = [
+  'owner',
+  'startUnixTime',
+  'world',
+  'region',
+  'startParameter',
+  'startString',
+  'animesh',
+] as const satisfies ReadonlyArray<keyof LinksetOptions>
+
+/** Build a multi-prim, multi-script Linkset for tests; `scripts` keys by inventory name. */
 export async function loadLinkset(input: LinksetInput): Promise<LoadedLinkset> {
-  return build(input, input.owner)
+  return build(input)
 }
 
-/** `maker` is the creator of every prim of an object in contents that names none: the outermost owner. */
-async function build(input: LinksetInput, maker: string | undefined): Promise<LoadedLinkset> {
-  const linksetOpts: { -readonly [K in keyof LinksetOptions]: LinksetOptions[K] } = {}
-  if (input.owner !== undefined) linksetOpts.owner = input.owner
-  if (input.startUnixTime !== undefined) linksetOpts.startUnixTime = input.startUnixTime
-  if (input.world !== undefined) linksetOpts.world = input.world
-  if (input.region !== undefined) linksetOpts.region = input.region
-  if (input.startParameter !== undefined) linksetOpts.startParameter = input.startParameter
-  if (input.startString !== undefined) linksetOpts.startString = input.startString
-  if (input.animesh !== undefined) linksetOpts.animesh = input.animesh
-  const linkset = new Linkset(linksetOpts)
-  // Object.create(null) avoids prototype keys ('toString', 'constructor', …)
-  // false-positive-tripping the duplicate-name check below.
+async function build(
+  input: LinksetInput,
+  inheritedMaker?: string,
+  inheritedAutoGrant?: AutoGrantPermissions,
+): Promise<LoadedLinkset> {
+  const { prims: primInputs, position, autoGrantPermissions: ownAutoGrant, experience: linksetExp } = input
+  const linksetOpts: Record<string, unknown> = {}
+  for (const key of LINKSET_OPTION_KEYS) {
+    const value = input[key]
+    if (value !== undefined) linksetOpts[key] = value
+  }
+  const maker = inheritedMaker ?? (linksetOpts['owner'] as string | undefined)
+  const linksetAutoGrant = ownAutoGrant ?? inheritedAutoGrant
+  const linkset = new Linkset(linksetOpts as LinksetOptions)
+  // Object.create(null) avoids prototype keys ('toString', 'constructor', …) tripping the duplicate check.
   const scripts: Record<string, Script> = Object.create(null) as Record<string, Script>
   const prims: Prim[] = []
-  for (const primInput of input.prims) {
-    const primOpts: { -readonly [K in keyof PrimOptions]: PrimOptions[K] } = {}
-    if (primInput.key !== undefined) primOpts.key = primInput.key
-    if (primInput.name !== undefined) primOpts.name = primInput.name
-    if (primInput.description !== undefined) primOpts.description = primInput.description
-    if (primInput.creator !== undefined) primOpts.creator = primInput.creator
-    const prim = new Prim(primOpts)
+
+  for (const primInput of primInputs) {
+    const { scripts: scriptInputs, inventory, objects } = primInput
+    const prim = new Prim(primInput)
     linkset.addPrim(prim)
-    if (prims.length === 0 && input.position) prim.params.position = input.position
+    if (prims.length === 0 && position) prim.params.position = position
     prims.push(prim)
-    for (const item of primInput.inventory ?? []) {
-      prim.placeInventory(item)
-    }
-    for (const [name, definition] of Object.entries(primInput.objects ?? {})) {
-      const autoGrantPermissions = definition.autoGrantPermissions ?? input.autoGrantPermissions
-      const object = (await build({ ...definition,
-        ...(autoGrantPermissions !== undefined ? { autoGrantPermissions } : {}) }, maker)).linkset
+    for (const item of inventory ?? []) prim.placeInventory(item)
+
+    for (const [name, definition] of Object.entries(objects ?? {})) {
+      const object = (await build(definition, maker, linksetAutoGrant)).linkset
       if (!object.prims.length) throw new Error(`loadLinkset: inventory object '${name}' has no prims`)
       if (maker !== undefined) for (const objectPrim of object.prims) objectPrim.madeBy ??= maker
       prim.placeInventory(makeInventoryItem({ name, type: InventoryType.OBJECT, key: object.prims[0]!.key, object }))
     }
-    for (const sInput of primInput.scripts ?? []) {
-      const experience = sInput.experience ?? input.experience
-      const s = await buildScript(prim, experience ? { ...sInput, experience } : sInput, false, input.autoGrantPermissions)
-      const finalName = s.scriptName
-      if (finalName in scripts) {
+
+    for (const sInput of scriptInputs ?? []) {
+      const s = await buildScript(prim, sInput, false, linksetAutoGrant, linksetExp)
+      if (s.scriptName in scripts) {
         throw new Error(
-          `loadLinkset: duplicate script name '${finalName}' across prims; ` +
+          `loadLinkset: duplicate script name '${s.scriptName}' across prims; ` +
             `give each script a unique inventory name to avoid silent overwrites`,
         )
       }
-      scripts[finalName] = s
+      scripts[s.scriptName] = s
     }
   }
   return { linkset, prims, scripts }

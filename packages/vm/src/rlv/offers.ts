@@ -1,6 +1,6 @@
 import type { InventoryOffer } from '../builtins/give.js'
 import type { World, WorldAvatar } from '../world.js'
-import { sendInventoryOfferNotification } from './notify.js'
+import { sendInventoryOfferNotification } from './reply.js'
 
 export interface RlvInventoryOfferDecision {
   readonly accept: boolean

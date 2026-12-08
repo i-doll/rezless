@@ -3,11 +3,10 @@ import type { Linkset } from '../linkset.js'
 import { AGENT_FLYING, AGENT_ON_OBJECT, AGENT_SITTING, INVENTORY_ANIMATION, PERMISSION_TRIGGER_ANIMATION, PERMISSION_OVERRIDE_ANIMATIONS } from '../generated/constants.js'
 import { uniformList } from '../values/list-types.js'
 import { sayError, sayOwnerError } from './debug.js'
+import { getOrInit, isKey, sameKey } from './helpers.js'
 
-// https://wiki.secondlife.com/wiki/Internal_Animations
-// In-world: builtins.lsl tried all 139 viewer names on Aditi, SLua Tideland,
-// 2026-10-31. These 135 worked; the four *_new names did not.
-const BUILT_IN_ANIMATIONS = new Map<string, string>([
+// 135 of 139 viewer names work as avatar animations (https://wiki.secondlife.com/wiki/Internal_Animations; the 4 *_new names are object-animation only).
+export const BUILT_IN_ANIMATIONS = new Map<string, string>([
   ['aim_l_bow', '46bb4359-de38-4ed8-6a22-f1f52fe8f506'],
   ['aim_r_bazooka', 'b5b4a67d-0aee-30d2-72cd-77b333e932ef'],
   ['aim_r_handgun', '3147d815-6338-b932-f011-16b56d9ac18b'],
@@ -181,16 +180,14 @@ export interface AvatarAnimations {
   readonly overrides: Map<AnimationState, string>
 }
 
-// Use the existing clock to share avatar state across scripts and linksets in
-// a World, including scripts removed or reset. Outside a World, linksets have
-// their own clocks. The weak key lets a discarded test world be collected.
+// Share avatar state across scripts/linksets per clock; WeakMap lets discarded Worlds collect.
 const avatarsByClock = new WeakMap<object, Map<string, Map<string, AvatarAnimations>>>()
 
 export function animationAvatars(linkset: Linkset): Map<string, AvatarAnimations> {
   return regionAnimations(linkset.clock, linkset.region ?? '')
 }
 
-/** An avatar's animations go with it to another region. */
+/** An avatar's animations move with it on region change. */
 export function moveRegionAnimations(clock: object, from: string, to: string, agent: string): void {
   const key = agent.toLowerCase()
   const avatar = regionAnimations(clock, from).get(key)
@@ -200,17 +197,8 @@ export function moveRegionAnimations(clock: object, from: string, to: string, ag
 }
 
 export function regionAnimations(clock: object, region: string): Map<string, AvatarAnimations> {
-  let regions = avatarsByClock.get(clock)
-  if (!regions) {
-    regions = new Map()
-    avatarsByClock.set(clock, regions)
-  }
-  let avatars = regions.get(region)
-  if (!avatars) {
-    avatars = new Map()
-    regions.set(region, avatars)
-  }
-  return avatars
+  const regions = getOrInit(avatarsByClock, clock, () => new Map())
+  return getOrInit(regions, region, () => new Map())
 }
 
 function defaultAnimation(avatar: AvatarAnimations): string {
@@ -218,19 +206,14 @@ function defaultAnimation(avatar: AvatarAnimations): string {
 }
 
 function avatarFor(avatars: Map<string, AvatarAnimations>, agent: string): AvatarAnimations {
-  const key = agent.toLowerCase()
-  let avatar = avatars.get(key)
-  if (!avatar) {
-    avatar = { state: 'Standing', playing: new Set(), overrides: new Map() }
+  return getOrInit(avatars, agent.toLowerCase(), () => {
+    const avatar: AvatarAnimations = { state: 'Standing', playing: new Set(), overrides: new Map() }
     avatar.playing.add(defaultAnimation(avatar))
-    avatars.set(key, avatar)
-  }
-  return avatar
+    return avatar
+  })
 }
 
-// In-world: review-collision-repeat.lsl -> explicitly starting stand does not
-// preserve it across walking (Aditi, SLua Tideland, 2026-10-31).
-/** Set locomotion, keeping script-started animations with unrelated UUIDs. */
+/** Set locomotion, keeping script-started animations with unrelated UUIDs (explicitly starting stand does not survive walking). */
 export function setAnimationState(avatars: Map<string, AvatarAnimations>, agent: string, state: AnimationState): void {
   if (!Object.hasOwn(DEFAULT_ANIMATIONS, state)) throw new Error(`Unknown animation state '${state}'`)
   const avatar = avatarFor(avatars, agent)
@@ -239,12 +222,11 @@ export function setAnimationState(avatars: Map<string, AvatarAnimations>, agent:
   avatar.playing.add(defaultAnimation(avatar))
 }
 
-/** The simulator reports playing animation keys in UUID order. */
+/** Currently playing animation keys in sorted UUID order. */
 export function playingAnimations(avatars: Map<string, AvatarAnimations>, agent: string): string[] {
   return [...(avatars.get(agent.toLowerCase())?.playing ?? [])].sort()
 }
 
-/** Whether the script holds the permission, telling the owner alone when it doesn't. */
 function permitted(ctx: CallContext, permission: number, error: string): boolean {
   if (ctx.state.permissions.granted & permission) return true
   sayOwnerError(ctx, error)
@@ -275,14 +257,11 @@ export const llStartAnimation: BuiltinImpl = (ctx, args) => {
   return undefined
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
 export const llStopAnimation: BuiltinImpl = (ctx, args) => {
   if (!permitted(ctx, PERMISSION_TRIGGER_ANIMATION, 'Script trying to stop animations but PERMISSION_TRIGGER_ANIMATION permission not set')) return undefined
   const name = args[0] as string
-  // In-world: review-uuid-confirmed.lsl -> UUID-shaped inventory name stops
-  // its asset, not the raw UUID (Aditi, SLua Tideland, 2026-10-31).
-  const key = resolveAnimation(ctx, name) ?? (UUID.test(name) ? name.toLowerCase() : undefined)
+  // UUID-shaped inventory name stops its asset, not the raw UUID.
+  const key = resolveAnimation(ctx, name) ?? (isKey(name) ? name.toLowerCase() : undefined)
   if (key === undefined) sayError(ctx, `Could not find animation '${name}'.`)
   else permissionAvatar(ctx).playing.delete(key)
   return undefined
@@ -290,7 +269,7 @@ export const llStopAnimation: BuiltinImpl = (ctx, args) => {
 
 export const llGetAnimation: BuiltinImpl = (ctx, args) => {
   const key = (args[0] as string).toLowerCase()
-  const avatar = ctx.linkset.world?.avatars.find(a => a.key.toLowerCase() === key)
+  const avatar = ctx.linkset.world?.avatars.find(a => sameKey(a.key, key))
   if (avatar && avatar.region !== ctx.linkset.region) {
     return ctx.linkset.world!.departingAvatarInfo(avatar, ctx.linkset.region ?? '') === undefined ? '' : 'Init'
   }
@@ -298,7 +277,6 @@ export const llGetAnimation: BuiltinImpl = (ctx, args) => {
   const state = ctx.state.animations.get(key)?.state
   if (state) return state
   if (!avatar) return ''
-  // In-world: a standing avatar read "Standing" and a hovering one "Hovering".
   if (avatar.info & AGENT_SITTING) return avatar.info & AGENT_ON_OBJECT ? 'Sitting' : 'Sitting on Ground'
   return avatar.info & AGENT_FLYING ? 'Hovering' : 'Standing'
 }

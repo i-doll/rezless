@@ -6,15 +6,14 @@ import { NULL_KEY } from '../values/types.js'
 import { REZ_FLAG_DIE_ON_COLLIDE, REZ_FLAG_NO_COLLIDE_FAMILY, REZ_FLAG_NO_COLLIDE_OWNER, STATUS_PHANTOM } from '../generated/constants.js'
 import type { Linkset } from '../linkset.js'
 import { soundKey } from '../prim-params.js'
+import { isKey, sameKey } from './helpers.js'
 
 export interface CollisionFilter { name: string; key: string; accept: boolean }
-/** The prim's impact sound and volume. */
 export interface CollisionSound { sound: string; volume: number }
 
-const KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const llCollisionFilter: BuiltinImpl = (ctx, args) => {
   const key = String(args[1])
-  ctx.prim.collisionFilter = { name: String(args[0]), key: KEY.test(key) ? key.toLowerCase() : NULL_KEY, accept: Number(args[2]) !== 0 }
+  ctx.prim.collisionFilter = { name: String(args[0]), key: isKey(key) ? key.toLowerCase() : NULL_KEY, accept: Number(args[2]) !== 0 }
 }
 
 export const llVolumeDetect: BuiltinImpl = (ctx, args) => {
@@ -34,12 +33,7 @@ export const llCollisionSound: BuiltinImpl = (ctx, args) => {
 
 const IMPACT_GAIN = 0.75
 
-/**
- * Whether an impact is hard enough to play sounds: its speed in m/s times the
- * thinnest side of either object reaches 1. In-world, 0.5 m boxes played from
- * 2.18 m/s and not at 1.96, a 0.25 m cube not at 3.49 m/s, and nothing played on a
- * floor 0.1 m thick.
- */
+/** Impacts require speed * thinnestSide >= 1 to play sound (e.g. 0.5 m boxes play from ~2.18 m/s; 0.1 m floors stay silent). */
 const audible = (speed: number, thinnest: number) => speed * thinnest >= 1
 
 /** The thinnest side of an object's root prim, in metres. */
@@ -140,11 +134,6 @@ export function playLandSound(linkset: Linkset, speed: number) {
   else if (setting.sound !== NULL_KEY && setting.volume > 0) trigger(root, setting.sound, IMPACT_GAIN * setting.volume)
 }
 
-/** Opens this prim, root or child, to gifts its owner could not otherwise put there. */
-export const llAllowInventoryDrop: BuiltinImpl = (ctx, args) => {
-  ctx.prim.allowInventoryDrop = Number(args[0]) !== 0
-}
-
 export const llSetRemoteScriptAccessPin: BuiltinImpl = (ctx, args) => {
   ctx.prim.remoteScriptAccessPin = Number(args[0])
 }
@@ -163,9 +152,7 @@ function sameFamily(linkset: Linkset, key: string): boolean {
 export function withCollisionFilter(script: Script, event: string, payload: Record<string, unknown>, deliver: (payload: Record<string, unknown>) => void): void {
   const linkset = script.linkset
   const flags = linkset.rez?.flags ?? 0
-  // In-world, a die-on-collide object was deleted at its first collision, object, avatar or
-  // ground, before its collision_start or land_collision_start handler ran.
-  // A physical one that detected volume fell through the ground, with no land collision to die on.
+  // Volume-detect prims pass through objects and ground without triggering REZ_FLAG_DIE_ON_COLLIDE.
   const dies = !!(flags & REZ_FLAG_DIE_ON_COLLIDE) && !linkset.prims.some(p => p.volumeDetect)
   if (event.startsWith('land_collision')) {
     if (dies) return linkset.remove()
@@ -197,16 +184,14 @@ export function withCollisionFilter(script: Script, event: string, payload: Reco
     })
     if (!entries.length) return
   }
-  // In-world, it was deleted however llCollisionFilter was set, but a die-on-collide object that
-  // detected volume let an object fall through it, raised collision_start and stayed.
+  // Die-on-collide deletes immediately regardless of llCollisionFilter; volume-detect prims pass through objects and ground instead.
   if (dies) return linkset.remove()
-  // In-world, an object that detects volume raised collision_start and
-  // collision_end in its root's scripts only, even for a child it was entered through.
+  // Volume-detect objects raise collision_start and collision_end in root scripts only.
   if (script.host.volumeDetect && (event === 'collision' || script.host !== script.linkset.prims[0])) return
   const filter = script.host.collisionFilter
   if (!entries) return deliver(payload)
   const detected = entries.filter(entry => {
-    const matches = (!filter.name || entry.name === filter.name) && (filter.key === NULL_KEY || entry.key.toLowerCase() === filter.key)
+    const matches = (!filter.name || entry.name === filter.name) && (filter.key === NULL_KEY || sameKey(entry.key, filter.key))
     return matches === filter.accept
   })
   if (detected.length) deliver({ ...payload, detected, num_detected: detected.length })

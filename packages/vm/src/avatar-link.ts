@@ -1,6 +1,6 @@
 import type { WorldAvatar } from './world.js'
-import type { LslValue, Rotation, Vector } from './values/types.js'
-import { NULL_KEY, ZERO_ROTATION, ZERO_VECTOR } from './values/types.js'
+import type { LslValue } from './values/types.js'
+import { isRotation, isVector, NULL_KEY, ZERO_ROTATION, ZERO_VECTOR } from './values/types.js'
 import { mulRotationF32 } from './values/ops.js'
 import { storedRotation } from './prim-params.js'
 import {
@@ -14,28 +14,26 @@ import {
  * What an avatar link reads for the rules that describe a prim. Measured on
  * a seated avatar: it reads like an unset box of flesh that allows unsitting.
  */
-const FIXED: Readonly<Record<number, () => LslValue[]>> = {
-  [PRIM_DESC]: () => [''],
-  [PRIM_TEXT]: () => ['', ZERO_VECTOR, 1],
-  [PRIM_TYPE]: () => [0, 0, { x: 0, y: 1, z: 0 }, 0, ZERO_VECTOR, { x: 1, y: 1, z: 0 }, ZERO_VECTOR],
-  [PRIM_SLICE]: () => [{ x: 0, y: 1, z: 0 }],
-  [PRIM_MATERIAL]: () => [4],
-  [PRIM_PHYSICS]: () => [0],
-  [PRIM_PHANTOM]: () => [0],
-  [PRIM_TEMP_ON_REZ]: () => [0],
-  [PRIM_PHYSICS_SHAPE_TYPE]: () => [0],
-  [PRIM_CLICK_ACTION]: () => [0],
-  [PRIM_ALLOW_UNSIT]: () => [1],
-  [PRIM_SCRIPTED_SIT_ONLY]: () => [0],
-  [PRIM_SIT_FLAGS]: () => [2],
-  [PRIM_SIT_TARGET]: () => [0, ZERO_VECTOR, ZERO_ROTATION],
-  [PRIM_OMEGA]: () => [ZERO_VECTOR, 0, 0],
-  [PRIM_POINT_LIGHT]: () => [0, ZERO_VECTOR, 0, 0, 0],
-  [PRIM_FLEXIBLE]: () => [0, 0, 0, 0, 0, 0, ZERO_VECTOR],
-  [PRIM_REFLECTION_PROBE]: () => [0, 0, 0, 0],
-  [PRIM_HEALTH]: () => [0],
-  [PRIM_DAMAGE]: () => [0, 0],
-  [PRIM_COLLISION_SOUND]: () => [NULL_KEY, 1],
+const FIXED: Readonly<Record<number, readonly LslValue[]>> = {
+  [PRIM_DESC]: [''],
+  [PRIM_TEXT]: ['', ZERO_VECTOR, 1],
+  [PRIM_MATERIAL]: [4],
+  [PRIM_PHYSICS]: [0],
+  [PRIM_PHANTOM]: [0],
+  [PRIM_TEMP_ON_REZ]: [0],
+  [PRIM_PHYSICS_SHAPE_TYPE]: [0],
+  [PRIM_CLICK_ACTION]: [0],
+  [PRIM_ALLOW_UNSIT]: [1],
+  [PRIM_SCRIPTED_SIT_ONLY]: [0],
+  [PRIM_SIT_FLAGS]: [2],
+  [PRIM_SIT_TARGET]: [0, ZERO_VECTOR, ZERO_ROTATION],
+  [PRIM_OMEGA]: [ZERO_VECTOR, 0, 0],
+  [PRIM_POINT_LIGHT]: [0, ZERO_VECTOR, 0, 0, 0],
+  [PRIM_FLEXIBLE]: [0, 0, 0, 0, 0, 0, ZERO_VECTOR],
+  [PRIM_REFLECTION_PROBE]: [0, 0, 0, 0],
+  [PRIM_HEALTH]: [0],
+  [PRIM_DAMAGE]: [0, 0],
+  [PRIM_COLLISION_SOUND]: [NULL_KEY, 1],
 }
 
 /**
@@ -50,14 +48,11 @@ export function readAvatarLinkParam(avatar: WorldAvatar, param: number): LslValu
     case PRIM_ROTATION: return [avatar.rotation]
     case PRIM_POS_LOCAL: return [avatar.sitPlacement!.position]
     case PRIM_ROT_LOCAL: return [avatar.sitPlacement!.rotation]
-    default: return FIXED[param]?.() ?? null
+    case PRIM_TYPE: return [0, 0, { x: 0, y: 1, z: 0 }, 0, ZERO_VECTOR, { x: 1, y: 1, z: 0 }, ZERO_VECTOR]
+    case PRIM_SLICE: return [{ x: 0, y: 1, z: 0 }]
+    default: return FIXED[param] ? [...FIXED[param]] : null
   }
 }
-
-const isVector = (v: LslValue | undefined): v is Vector =>
-  typeof v === 'object' && v !== null && !Array.isArray(v) && 'x' in v && !('s' in v)
-const isRotation = (v: LslValue | undefined): v is Rotation =>
-  typeof v === 'object' && v !== null && !Array.isArray(v) && 's' in v
 
 /**
  * Apply one PRIM_* rule to a seated avatar's link. Only the four position
@@ -69,15 +64,15 @@ export function writeAvatarLinkParam(avatar: WorldAvatar, param: number, value: 
   switch (param) {
     case PRIM_POSITION:
     case PRIM_POS_LOCAL:
-      if (!isVector(value)) return null
+      if (value === undefined || !isVector(value)) return null
       avatar.sitPlacement = { ...placed, position: value }
       return 1
     case PRIM_ROT_LOCAL:
-      if (!isRotation(value)) return null
+      if (value === undefined || !isRotation(value)) return null
       avatar.turnSeated(storedRotation(value))
       return 1
     case PRIM_ROTATION: {
-      if (!isRotation(value)) return null
+      if (value === undefined || !isRotation(value)) return null
       // As for a child prim: a rotation equal to the local one changes nothing,
       // and any other is stored as PRIM_ROT_LOCAL stores it and taken times the root's.
       const same = (['x', 'y', 'z', 's'] as const).every((k) => Math.fround(value[k]) === Math.fround(placed.rotation[k]))

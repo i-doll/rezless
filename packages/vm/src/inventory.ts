@@ -186,7 +186,7 @@ export function makeInventoryItem(
     creator: partial.creator ?? (partial.object ? objectCreator(partial.object) : NULL_KEY),
     description: partial.description ?? '',
     acquireTimeMs: partial.acquireTimeMs ?? 0,
-    permMask: partial.permMask ?? DEFAULT_PERMS,
+    permMask: partial.permMask ?? { ...DEFAULT_PERMS },
   }
   if (partial.script !== undefined) item.script = partial.script
   if (partial.notecardLines !== undefined) item.notecardLines = partial.notecardLines

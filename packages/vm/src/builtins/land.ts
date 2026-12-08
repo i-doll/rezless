@@ -7,6 +7,7 @@ import { parcelDetailLuaKind } from './slua-result-kinds.js'
 import { findObjectPrim } from './object-reads.js'
 import { llScriptDanger } from './region.js'
 import { sayError } from './debug.js'
+import { isNonNullKey, sameKey } from './helpers.js'
 import { nextDataserverKey } from './dataserver.js'
 import { PERMISSION_DEBIT, PERMISSION_RETURN_OBJECTS, PERMISSION_PRIVILEGED_LAND_ACCESS } from '../generated/constants.js'
 import {
@@ -23,7 +24,6 @@ const EMPTY_PARCEL: Parcel = {
   media: { texture: NULL_KEY, url: '', type: '', width: 0, height: 0, description: '', loop: 0 },
   bounds: { min: { x: 0, y: 0 }, max: { x: 256, y: 256 } },
 }
-const sameKey = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const positionArg = (args: Parameters<BuiltinImpl>[1]) => args[0] as Vector
 
 function parcelAt(ctx: CallContext, position: Vector): Parcel {
@@ -133,7 +133,7 @@ export const llGetParcelDetails: BuiltinImpl = (ctx, args) => {
 
 export const llOverMyLand: BuiltinImpl = (ctx, args) => {
   const id = args[0] as string
-  if (id === NULL_KEY || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return 0
+  if (!isNonNullKey(id)) return 0
   const prim = findObjectPrim(ctx, id)
   let position = prim?.regionPosition()
   if (!position) {
@@ -153,8 +153,7 @@ function effect(ctx: CallContext, name: string, args: readonly LslValue[], accep
     owner: ctx.linkset.owner, time: ctx.state.clock.now, accepted,
     ...(result === undefined ? {} : { result }) })
 }
-const validKey = (key: unknown): key is string => typeof key === 'string' && key !== NULL_KEY &&
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key)
+const validKey = (key: unknown): key is string => typeof key === 'string' && isNonNullKey(key)
 const permission = (ctx: CallContext, bit: number) => !!(ctx.state.permissions.granted & bit) &&
   sameKey(ctx.state.permissions.agent, ctx.linkset.owner)
 const current = (ctx: CallContext) => parcelAt(ctx, ctx.prim.regionPosition())

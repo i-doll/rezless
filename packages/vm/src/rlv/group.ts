@@ -1,9 +1,10 @@
 import type { Prim } from '../prim.js'
 import type { WorldAvatar } from '../world.js'
 import { NULL_KEY } from '../values/types.js'
-import { rlvIntegerPrefix, type RlvParsedCommand } from './classifier.js'
+import { rlvIntegerPrefix, type RlvParsedCommand } from './parser.js'
 import type { ViewerProfile } from './profiles.js'
-import { isValidReplyChannel, sendViewerReply } from './reply.js'
+import { isValidReplyChannel, replyAndLog } from './reply.js'
+import { isRlvUuid } from './common.js'
 
 /** Group abilities from the "Parcel Content" folder that let a member see others' land impact. */
 export type GroupReturnPower = 'returnGroupOwned' | 'returnGroupSet' | 'returnNonGroup'
@@ -37,7 +38,6 @@ function groupLocked(avatar: WorldAvatar, issuer?: string): boolean {
 }
 
 const throttles = new WeakMap<object, { until: number; owner: string | null }>()
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** Exact matches win; otherwise the last case-insensitive prefix wins. */
 function matchName<T extends { readonly name: string }>(entries: readonly T[], name: string): T | undefined {
@@ -58,9 +58,7 @@ export function dispatchGroupCommand(avatar: WorldAvatar, prim: Prim, parsed: Rl
     if (channel === undefined || !isValidReplyChannel(viewer.profile, channel)) return false
     const text = avatar.group.toLowerCase() === NULL_KEY ? 'none'
       : avatar.groups.find(group => group.key.toLowerCase() === avatar.group.toLowerCase())?.name ?? ''
-    const reply = sendViewerReply(prim.linkset!, avatar, channel, text, command)!
-    viewer.commandLog.push({ command, sourcePrim: prim.key, parsed, status: 'replied', reply })
-    return true
+    return replyAndLog(prim.linkset!, prim, avatar, channel, text, command, parsed)
   }
   if (parsed.behaviour !== 'setgroup' || parsed.kind !== 'force') return false
   const record = (outcome?: 'failed-lock' | 'failed-option' | 'failed-throttled') => {
@@ -78,7 +76,7 @@ export function dispatchGroupCommand(avatar: WorldAvatar, prim: Prim, parsed: Rl
   const options = parsed.option.split(';')
   if (!parsed.option || options.length > 2) return record('failed-option')
   const name = options[0]!
-  const group = uuid.test(name) ? avatar.groups.find(group => group.key.toLowerCase() === name) : matchName(avatar.groups, name)
+  const group = isRlvUuid(name, true) ? avatar.groups.find(group => group.key.toLowerCase() === name) : matchName(avatar.groups, name)
   const none = name === 'none' || name === NULL_KEY
   if (!none && !group) return record('failed-option')
   const now = prim.linkset!.clock.now

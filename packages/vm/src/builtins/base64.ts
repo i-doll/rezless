@@ -89,16 +89,6 @@ export function decodeUtf8Lenient(bytes: Uint8Array): string {
   return out
 }
 
-/**
- * llIntegerToBase64(integer x) — encodes the 32-bit big-endian
- * representation of x as 6 base64 chars (24 bits → 4 chars × 6 bits, padded
- * to 4 chars per encoding round). LSL's specific output is 8 chars: e.g.
- *   llIntegerToBase64(0)    → "AAAAAA=="
- *   llIntegerToBase64(0xFF) → "AAAA/w=="  (no — actually "/w==" right-aligned)
- *
- * The reference output is the standard base64 encoding of the 4-byte
- * big-endian integer.
- */
 export const llIntegerToBase64: BuiltinImpl = (_ctx, args) => {
   const x = toInt32((args[0] as number | undefined) ?? 0)
   const buf = Buffer.alloc(4)

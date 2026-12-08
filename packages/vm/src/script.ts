@@ -236,13 +236,13 @@ export class Script {
   /** Set when the object was detached while a handler of this script was on the call stack. */
   detachedInHandler = false
   /**
-   * Set when the handler that was running at a detach went on to call llResetScript. In-world
-   * that handler runs on only after the wear, so the reset drops the wear's rez and attach events.
+   * Set when the handler running at a detach went on to call llResetScript. That remainder
+   * runs after wear, so the reset drops the wear's rez and attach events.
    */
   resetPastWear = false
   /**
-   * Changes to siblings' running state made by the rest of a handler that was running at a
-   * detach. In-world that rest runs after the wear, so they apply after the wear's events.
+   * Changes to siblings' running state made by the rest of a handler running at a detach;
+   * they run after wear and apply after the wear's events.
    */
   readonly pastWearChanges: Array<{ name: string; running?: boolean; reset?: true }> = []
   /** Set when such a script came out of inventory: the attach event of that wear is dropped too. */
@@ -418,10 +418,7 @@ export class Script {
     }
   }
 
-  /**
-   * A state transition leaves on_damage before lifecycle handlers execute.
-   * In-world (main grid, 2026-11-23): state_exit and state_entry read no llDetectedDamage.
-   */
+  /** State transitions leave `on_damage` before lifecycle handlers run (`state_exit`/`state_entry` see no `llDetectedDamage`). */
   private clearDamageAdjustment(): boolean {
     const stack = this.state.detectedStack
     const context = stack.at(-1)
@@ -437,34 +434,26 @@ export class Script {
     registerCombatAvatar(this, id, avatar)
   }
 
-  /** Current virtual time in milliseconds since linkset construction. */
   /** The linkset holding this script's prim; it changes when the prim is linked or unlinked. */
   get linkset(): Linkset {
     return this.host.linkset!
   }
 
+  /** Current virtual time in milliseconds since linkset construction. */
   get now(): number {
     return this.linkset.clock.now
   }
 
-  /**
-   * Advance the linkset clock by `ms` and fire every queued event whose
-   * scheduled time is ≤ the new now (across all scripts in the linkset).
-   * Convenience pass-through to `linkset.advanceTime`.
-   */
+  /** Advance the linkset clock by `ms` and fire all due events across the linkset. */
   advanceTime(ms: number): void {
     this.linkset.advanceTime(ms)
   }
 
-  /**
-   * Configured recurring timer interval in seconds, or 0 if no timer is
-   * registered. Mirrors `llSetTimerEvent`'s most recent argument.
-   */
+  /** Configured recurring timer interval in seconds, or 0 if unset. */
   get timerInterval(): number {
     return this.clockView.timerIntervalMs / 1000
   }
 
-  /** Current LSL state name. */
   get currentState(): string {
     return this.state.currentState
   }
@@ -537,18 +526,15 @@ export class Script {
           : typedList([HTTP_BODY_TRUNCATED, req.bodyMaxLength], ['integer', 'integer']),
       body: cut,
     }
-    const started = this.host.scripts.filter((s) => s.handles('http_response'))
-    for (const s of this.host.scripts) this.clockView.scheduleOn(s, this.now, 'http_response', payload)
-    this.linkset.settle(started)
+    this.broadcastAndSettle('http_response', payload)
   }
 
-  /** Convenience: respond to the most recent HTTP request. */
   respondToLastHttp(response: {
     status: number
     body?: string
     metadata?: ReadonlyArray<unknown>
   }): void {
-    const req = this.state.httpRequests[this.state.httpRequests.length - 1]
+    const req = this.state.httpRequests.at(-1)
     if (!req) throw new Error('no HTTP request to respond to')
     this.respondToHttp(req.key, response)
   }
@@ -630,17 +616,19 @@ export class Script {
     const req = this.state.dataserverRequests.find((r) => r.key === key)
     if (!req) throw new Error(`unknown dataserver request key: ${key}`)
     req.fulfilled = true
-    const payload = { queryid: key, data: value }
-    const started = this.host.scripts.filter((s) => s.handles('dataserver'))
-    for (const s of this.host.scripts) this.clockView.scheduleOn(s, this.now, 'dataserver', payload)
-    this.linkset.settle(started)
+    this.broadcastAndSettle('dataserver', { queryid: key, data: value })
   }
 
-  /** Convenience: respond to the most recent dataserver request. */
   respondToLastDataserver(value: string): void {
-    const req = this.state.dataserverRequests[this.state.dataserverRequests.length - 1]
+    const req = this.state.dataserverRequests.at(-1)
     if (!req) throw new Error('no dataserver request to respond to')
     this.respondToDataserver(req.key, value)
+  }
+
+  private broadcastAndSettle(event: string, payload: Record<string, unknown>): void {
+    const started = this.host.scripts.filter((s) => s.handles(event))
+    for (const s of this.host.scripts) this.clockView.scheduleOn(s, this.now, event, payload)
+    this.linkset.settle(started)
   }
 
   /** Permission requests made with llRequestPermissions, oldest first. */
@@ -763,9 +751,7 @@ export class Script {
     held.granted = granted
     held.agent = req.agent
     if (!(granted & PERMISSION_TAKE_CONTROLS)) this.state.controls.taken = null
-    const started = this.handles('run_time_permissions') ? [this] : []
-    this.clockView.schedule(this.now, 'run_time_permissions', { perm: granted })
-    this.linkset.settle(started)
+    this.fireAndSettle('run_time_permissions', { perm: granted })
   }
 
   /** Answer a permission dialog with No: the most recent one, or `request`. See `grantPermissions`. */
@@ -837,9 +823,7 @@ export class Script {
     const held = level & taken.controls
     const changed = edge & taken.controls
     if (held === 0 && changed === 0) return
-    const started = this.handles('control') ? [this] : []
-    this.clockView.schedule(this.now, 'control', { id: this.state.permissions.agent, level: held, edge: changed })
-    this.linkset.settle(started)
+    this.fireAndSettle('control', { id: this.state.permissions.agent, level: held, edge: changed })
   }
 
   /**
@@ -851,18 +835,14 @@ export class Script {
     const key = agent.toLowerCase()
     const state = receiveGameControl(key, input)
     const avatars = gameControlAvatars(this.linkset)
-    // In-world: a held state the viewer kept sending raised one event when it began and one when it was let go.
+    // Only emit when held controller state changes.
     if (sameGameControl(avatars.get(key), state)) return
     avatars.set(key, state)
     const linksets = this.linkset.peers.length ? this.linkset.peers : [this.linkset]
     const targets = linksets.flatMap(l => l.allScripts()).filter(s => s.running && !s.dead && !s.clockView.inInventory
       && s.state.permissions.granted & PERMISSION_GAME_CONTROL && s.state.permissions.agent.toLowerCase() === key)
     for (const s of targets) {
-      // In-world: a script that slept in another handler, or in a game_control handler worn
-      // again since, read new input at once. One asleep in its game_control handler kept that
-      // event's values until the next game_control ran. One in a state with no handler kept
-      // reading what it read before. One asleep in touch_start while a release from an earlier
-      // sleep waited read that release through a new press.
+      // Asleep in game_control keeps its event's snapshot unless worn again or waiting on an older event's release.
       const since = s.handlerStartedAt
       const older = since !== undefined && s.linkset.clock.pendingEvents().some(e => e.target === s && e.event === 'game_control' && e.payload['heldFor'] !== since)
       if (s.handles('game_control') && !s.inGameControl && !older) s.state.gameControlSnapshot = state.mode
@@ -1121,20 +1101,9 @@ export class Script {
     if (this.state.lifecycle.dead) return
     if (!this.running) return
     if (this.waitsToStart) return
-    if (!this.started) {
-      this.started = true
-      forgetMoving(this)
-      if (this.slua) {
-        // The script's top level is its state_entry.
-        this.beginSluaMain()
-        this.linkset.settle([this])
-        if (eventName === 'state_entry') return
-      }
-      const entry = this.handlersByState.get(this.state.currentState)?.get('state_entry')
-      if (entry && eventName !== 'state_entry') {
-        this.begin(entry, [], {})
-        this.linkset.settle([this])
-      }
+    if (!this.started && this.boot(eventName !== 'state_entry')) {
+      this.linkset.settle([this])
+      if (this.slua && eventName === 'state_entry') return
     }
     withCollisionFilter(this, eventName, payload, p => {
       const started = this.handles(eventName) ? [this] : []
@@ -1185,21 +1154,16 @@ export class Script {
     const copy = this.sluaSource === undefined ? new Script(this.ast, { ...this.options, host, coverage: false }) : this.freshSluaCopy(host)
     Object.assign(copy.mocks, this.mocks)
     copy.state.permissions.autoGrant = this.state.permissions.autoGrant
-    // In-world: a stopped LSL or SLua script came out of a take, a Take Copy or llDerezObject
-    // reset. Started, it ran state_entry of the default state with its globals back at their
-    // start and the default memory limit, and no on_rez. A sleep it was stopped in never ended.
+    // Stopped scripts come out of inventory reset (without on_rez), clearing globals, memory limit, and sleep.
     const reset = !this.running && (!this.crashed || !this.crashedRunning) && !this.dead
-    // In-world: an LSL handler that was asleep when the object was taken finished its sleep
-    // after the rez, with its locals and llDetected* data, and ran to its end before on_rez.
+    // Sleeping LSL handlers finish with their locals and detected data ahead of on_rez.
     if (!opts.fresh && !reset && this.task?.lsl) this.carrySleepingHandler(copy, { ...this.task, lsl: this.task.lsl })
     if (!this.slua) copy.state.coverage = this.state.coverage
     if (opts.fresh) return copy
     copy.detachedInHandler = this.detachedInHandler
     copy.resetPastWear = this.resetPastWear
     copy.pastWearChanges.push(...this.pastWearChanges)
-    // In-world: a click stuck on a script kept raising touch in the object rezzed from a take, reading face -1.
-    // A click still held at the take stayed stuck there, and another avatar's first click on the
-    // copy raised touch_start (2 runs of 2).
+    // Held clicks remain stuck across take/rez (face -1, no touch_start for another click from same avatar).
     for (const [by, click] of this.heldClicks) {
       const { lastTouch: _, ...kept } = click
       copy.heldClicks.set(by, { ...kept, detected: touchThroughInventory(click.detected), released: true })
@@ -1207,11 +1171,9 @@ export class Script {
     copy.running = this.running && !this.dead
     resumeHeldTouches(copy)
     if (this.slua) {
-      // In-world: an SLua script comes out of inventory as it went in.
+      // SLua scripts resume out of inventory with their exact Lua VM state intact.
       const carryOn = copy.slua!.adopt(this.slua)
-      // In-world: code that was asleep when the object was taken finished its sleep after the rez
-      // (time in inventory did not count) and ran to its end before on_rez. A touch handler
-      // still read who had touched it.
+      // Sleeping SLua handlers resume ahead of on_rez with inventory time excluded.
       if (this.task?.slua && (this.slua.running || this.sluaAsleep)) {
         // The copy gets the event's data, not the host's bookkeeping for the original's delivery.
         const slua = { event: this.task.slua.event, payload: eventData(this.task.slua.event, this.task.slua.payload) }
@@ -1245,31 +1207,24 @@ export class Script {
     copy.rezzedCrashed = this.rezzedCrashed
     copy.stuck = this.stuck
     Object.assign(copy.state.random, this.state.random)
-    // In-world: a copy rezzed by its new owner held nothing, even a permission the new owner had
-    // granted, and said changed(CHANGED_OWNER) after on_rez. A copy for the same owner keeps it.
-    // A fixture object with no owner counts as the rezzer's own.
+    // Rezzing under a new non-null owner clears permissions and queues CHANGED_OWNER after on_rez.
     const from = this.linkset.owner.toLowerCase()
     const foreign = from !== NULL_KEY && host.linkset!.owner.toLowerCase() !== from
-    // A saved object keeps the mark for every rez, as `unseated` does.
+    // Saved objects keep the flag for each rez; rezzed ones consume it.
     copy.ownerChangedAtRez = foreign || (this.ownerChangedAtRez && !this.linkset.world)
     if (!foreign) {
       copy.state.permissions.granted = this.state.permissions.granted
       copy.state.permissions.agent = this.state.permissions.agent
-      // In-world: a copy of an object nobody sat on or wore still sent control events for the
-      // controls the original took, without a new llTakeControls.
+      // Controls survive copy unless the avatar sits on or wears the original.
       copy.state.controls.taken = this.state.controls.taken
       const agent = this.state.permissions.agent.toLowerCase()
-      // A copy made while the permission avatar sits on the original holds what a stand leaves,
-      // and one of an object that is worn or detached what a detach leaves.
       if (this.linkset.world?.avatars.some(a => a.key.toLowerCase() === agent && a.sittingOn?.linkset === this.linkset)) copy.releaseSeat()
       else if (this.clockView.inInventory || this.linkset.attachment) copy.dropSeatPermissions()
     }
     copy.state.listens.push(...structuredClone(this.state.listens))
     copy.state.listenHandleCounter = this.state.listenHandleCounter
     copy.clockView.timerIntervalMs = this.clockView.timerIntervalMs
-    // In-world: a timer set 3 s before a detach fired 7 s after the object was rezzed from
-    // inventory. Time in inventory does not count. A script that is down keeps how long its
-    // tick has been overdue.
+    // Exclude time spent in inventory while preserving overdue lag if stopped.
     const left = this.clockView.timerNextFireMs - this.clockView.stoppedAt
     copy.clockView.timerNextFireMs = copy.now + (this.running ? Math.max(0, left) : left)
     copy.clockView.timerFramesFromMs = this.running && left < 0 ? copy.now : this.clockView.timerFramesFromMs + copy.now - this.clockView.stoppedAt
@@ -1281,30 +1236,20 @@ export class Script {
       const request = host.linkset!.prims[0]!.targetMotion[kind]
       if (request?.owner.prim === this.host.key && request.owner.script === this.instanceId) request.owner = { prim: host.key, script: copy.instanceId }
     }
-    // In-world: a chat line and a touch that were waiting for a sleeping handler came out of
-    // inventory with the script and ran in the rezzed copy, after on_rez.
+    // Release queued during an asleep handler is dropped across take/copy; carry remaining waiting events.
     const waiting = (opts.waiting ?? []).filter(e => e.target === this && cameUp(e) <= this.now && e.event !== '__reset')
-    // A full queue has no room for the event `unseated` brings, so it keeps its own.
     const merge = !!opts.unseated && waiting.length < MAX_PENDING_EVENTS
     for (const e of waiting) {
-      // A copy that came back without its controls has no use for a waiting control event.
       if (e.event === 'control' && !(copy.state.permissions.granted & PERMISSION_TAKE_CONTROLS)) continue
-      // In-world: a release waiting for a game_control handler asleep at a take never ran in the
-      // rezzed copy.
+      // Pending game_control releases from a sleeping handler never survive into the rezzed copy.
       if (e.event === 'game_control') continue
-      // In-world: a seat sat on during the sleep and taken from under its sitter got one
-      // changed(CHANGED_LINK) in the copy, the one `unseated` brings. An earlier stand event
-      // keeps only the other changes that were merged into it.
+      // Unseating supplies a fresh CHANGED_LINK; strip CHANGED_LINK from any earlier stand change, and preserve busy touch isolation.
       const data = eventData(e.event, e.payload)
       const stand = merge && (e.event === 'changed' || e.event === '__unseated')
       if (stand) {
         data['changes'] = (data['changes'] as number) & ~CHANGED_LINK
         if (!data['changes']) continue
       }
-      // In-world: the touch events a click in the busy part left waiting came through the take and
-      // ran first in the copy, and a later click in the copy's sleep stayed a click of its own
-      // (LSL and SLua 7 runs or more each). Another avatar's touch that came up in it while that
-      // avatar still held on stayed alone (LSL 2 runs of 2, SLua 1 run).
       const carried = carriedTouch(e, this.task, false, lostInSlua(this, e, this.task))
       copy.clockView.schedule(copy.now, stand ? 'changed' : e.event, data, !!carried || this.linkset.clock.heldBack(e, this.task?.startedAt), { carried, busy: keepsBusy(e, this.task), rezzes: e.rezzes })
     }
@@ -1314,17 +1259,13 @@ export class Script {
 
   /** Queue rez lifecycle events after restoring the inventory script's saved data. */
   queueRez(): void {
-    // A detached attachment comes back from inventory without the controls and camera control it held.
     const detached = this.clockView.inInventory
-    // In-world: a worn script that was detached and worn again read -1 until its next game_control,
-    // even in the game_control handler it slept in through the detach.
+    // Attached scripts clear game_control snapshot across detach/wear until the next game_control event.
     this.state.gameControlSnapshot = null
     this.inGameControl = false
-    // An SLua copy enters its sleeping handler only when it wakes, after this.
     this.clearedGameControl = this.task?.slua?.payload
     if (detached) {
-      // In-world: input carried into a state with no game_control handler never ran after a
-      // detach and a wear.
+      // Input carried into a state without a game_control handler never fires across detach/wear.
       this.waitingGameControl = undefined
       this.dropSeatPermissions()
       this.state.detectedStack.forEach((context, i, stack) => {
@@ -1335,12 +1276,8 @@ export class Script {
     this.unseated = false
     const ownerChanged = this.ownerChangedAtRez
     this.ownerChangedAtRez = false
-    // A crashed LSL script runs again when its object comes out of inventory.
-    // Rezzed or attached from an inventory item, it runs state_entry of the
-    // state it was in, with its globals, then on_rez. A crashed SLua script
-    // stays crashed and its new prim says the error again.
-    // In-world: a crashed LSL script that was stopped and started again came out saying nothing,
-    // and stayed down through resets until it was recompiled.
+    // Crashed LSL scripts revive on rez (unless stopped and started while crashed, which stays halted);
+    // SLua scripts remain crashed and re-emit the error.
     if (this.crashed && this.slua) {
       this.sayCrash()
       this.rezzedCrashed = true
@@ -1352,13 +1289,11 @@ export class Script {
       this.isRunning = true
       this.crashed = false
       this.started = true
-      // A worn object that was detached and is worn again runs on without state_entry.
       if (!this.clockView.inInventory) this.clockView.schedule(this.now, 'state_entry')
     }
     const detachedInHandler = this.detachedInHandler
     this.detachedInHandler = false
-    // In-world: a handler that was running at the detach ran on after the wear and ended in
-    // llResetScript. The script then ran state_entry and got no on_rez, chat line or attach event.
+    // Carried handler running at detach finishing in llResetScript drops wear's on_rez, chat, and attach.
     if (this.resetPastWear) {
       this.resetPastWear = false
       this.quietAttach = true
@@ -1367,10 +1302,7 @@ export class Script {
       return
     }
     if (!this.running) return
-    // In-world: the events a script brought out of inventory ran after on_rez. A script that
-    // came out with 64 events waiting ran them all and got no on_rez; one with 63 got it.
-    // A script that is not asleep, and was not in a handler at the detach, has no such events:
-    // what it has queued stays ahead.
+    // Carried events from an interrupted handler run after on_rez; if 64 already wait, on_rez itself is dropped.
     const clock = this.linkset.clock
     const held = !!this.task || detachedInHandler
     const before = this.task
@@ -1381,23 +1313,18 @@ export class Script {
     const waiting = held ? clock.pendingEvents().filter(e => e.target === this) : []
     if (held) clock.purgeTarget(this)
     const room = MAX_PENDING_EVENTS - waiting.length
-    // A start that had not run yet still comes first.
     for (const e of waiting) if (e.event === 'state_entry') clock.schedule(this, this.now, e.event, e.payload)
     if (!this.started) {
       this.started = true
       forgetMoving(this)
       this.clockView.schedule(this.now, 'state_entry')
     }
-    // In-world: an object rezzed with start parameter 2, taken back and rezzed with 3 inside one
-    // sleep ran on_rez(2), the events that were waiting, and on_rez(3) where it had come in.
+    // Re-rezzes inside an earlier sleep preserve the original on_rez order ahead of the new on_rez.
     const rezzed = waiting.some(e => e.event === 'on_rez')
     if (room > 0 && !rezzed) this.clockView.schedule(this.now, 'on_rez', { start_param: this.startParameter })
-    // A worn object coming back from inventory restores its timer later, in resumeFromInventory.
     if (revived && !this.clockView.inInventory) this.clockView.catchUpTimer(false)
-    // In-world: a crashed script rezzed by another object ran state_entry a frame after the call
-    // and on_rez a frame later; its next ticks came 4 s, 8 s and 12 s after on_rez and its next
-    // scans 7 s and 14 s after it. Its start is when on_rez runs.
     if (revived && room > 0 && !this.clockView.inInventory) {
+      // Revived scripts rezzed by another object anchor timers and sensors at on_rez (after state_entry +1 frame).
       this.startsAtRez = true
       holdOwedSensor(this)
     }
@@ -1406,19 +1333,12 @@ export class Script {
       const detected = e.payload['detected']
       const payload = detached && isTouch(e.event) && Array.isArray(detected)
         ? { ...e.payload, detected: throughInventory(e.event, detected) } : e.payload
-      // An event that is not due yet is judged when it is.
       const at = Math.max(e.at, this.now)
       const carried = e.at <= this.now ? carriedTouch(e, before, detached, lostInSlua(this, e, before)) : undefined
       clock.schedule(this, at, e.event, payload, e.at <= this.now ? !!carried || clock.heldBack(e, this.task?.startedAt) : undefined, at, { carried, busy: keepsBusy(e, before), rezzes: before && e.at <= this.now ? (e.rezzes ?? 0) + 1 : undefined })
     }
     if (room > 0 && rezzed) this.clockView.schedule(this.now, 'on_rez', { start_param: this.startParameter })
-    // In-world: an object saved from under a sitter raises changed(CHANGED_LINK) after on_rez each
-    // time it is rezzed, and after attach when it is worn.
-    // In-world: a seat taken from under its sitter twice inside one sleep ran both on_rez events
-    // and then one changed(CHANGED_LINK).
-    // In-world: a given item rezzed by its new owner said changed(CHANGED_OWNER) after on_rez, and
-    // one worn by them after attach. A seat taken from under its sitter and given away said one
-    // changed(CHANGED_OWNER | CHANGED_LINK).
+    // Seated copies raise CHANGED_LINK after on_rez (coalescing repeated takes and combining with CHANGED_OWNER).
     const changes = (ownerChanged ? CHANGED_OWNER : 0) | (unseated ? CHANGED_LINK : 0)
     if (unseated) this.clockView.schedule(this.now, '__unseated', { changes })
     else if (ownerChanged) this.clockView.schedule(this.now, '__ownerChanged', { changes })
@@ -1456,16 +1376,19 @@ export class Script {
     }
   }
 
-  private boot(): void {
+  private boot(runEntry = true): boolean {
     this.started = true
     this.waiting = false
     forgetMoving(this)
     if (this.slua) {
       this.beginSluaMain()
-      return
+      return true
     }
-    const entry = this.handlersByState.get('default')?.get('state_entry')
-    if (entry) this.begin(entry, [], {})
+    if (!runEntry) return false
+    const entry = this.handlersByState.get(this.state.currentState)?.get('state_entry')
+    if (!entry) return false
+    this.begin(entry, [], {})
+    return true
   }
 
   /**
@@ -1487,9 +1410,8 @@ export class Script {
   }
 
   /**
-   * A stopped script that goes into inventory with its object comes back reset, its
-   * `state_entry` waiting for the start. In-world: so did a crashed one that was stopped, by a
-   * take or a detach, and an SLua one did not say its error again.
+   * Stopped scripts entering inventory come back reset with `state_entry` queued for start
+   * (stopped crashed scripts reset silently without re-reporting SLua errors).
    */
   resetIntoInventory(): void {
     if (this.running || this.dead || (this.crashed && this.crashedRunning)) return
@@ -1533,10 +1455,8 @@ export class Script {
   }
 
   /**
-   * Whether the copy the viewer's Duplicate makes of this script runs. In-world: the copy of a
-   * crashed LSL script ran when its checkbox was on, stuck or not. The copy of a crashed SLua
-   * script ran only once it had been stopped and started again, or taken and rezzed or worn from
-   * inventory, since the crash.
+   * Whether the copy Viewer Duplicate makes runs: crashed LSL scripts run if their Running box
+   * was checked; crashed SLua scripts run only if stopped/started or re-rezzed since the crash.
    */
   get runsWhenDuplicated(): boolean {
     if (!this.crashed) return this.running
@@ -1645,26 +1565,23 @@ export class Script {
     }
     // Land collisions released from a sleep read where the prim is when they run.
     if (payload['__here']) payload = { ...payload, pos: this.host.regionPosition() }
-    if (this.slua) {
-      // SLua has no states: the "first event" is running the script itself.
+    const engine = this.slua
+    if (engine) {
       if (event === 'state_entry') {
         // Only the start (or a reset) runs the script's top level.
-        if (!this.slua.started) this.beginSluaMain()
+        if (!engine.started) this.beginSluaMain()
         return
       }
-      if (!this.slua.handles(event)) return
-      if (DELAYED_EVENTS.has(event)) this.clockView.delayedEventRan()
-      this.clockView.touchDelivered(event)
-      const engine = this.slua
-      const args = bindPayload(event, payload)
-      this.step({ run: this.runHandler(event, () => this.sluaRun(engine.dispatch(event, args)), payload), startedAt: this.now, wakeAt: 0, slua: { event, payload } })
-      return
+      if (!engine.handles(event)) return
     }
-    const handler = this.handlersByState.get(this.state.currentState)?.get(event)
-    if (!handler) return
+    const handler = engine ? undefined : this.handlersByState.get(this.state.currentState)?.get(event)
+    if (!engine && !handler) return
     if (DELAYED_EVENTS.has(event)) this.clockView.delayedEventRan()
     this.clockView.touchDelivered(event)
-    this.begin(handler, bindPayload(event, payload), payload)
+    const args = bindPayload(event, payload)
+    if (engine) {
+      this.step({ run: this.runHandler(event, () => this.sluaRun(engine.dispatch(event, args)), payload), startedAt: this.now, wakeAt: 0, slua: { event, payload } })
+    } else this.begin(handler!, args, payload)
   }
 
   /** Whether the script handles `event` now: a handler in the current LSL state, or an SLua LLEvents handler. */
@@ -1687,8 +1604,8 @@ export class Script {
   private busyRun = false
 
   /**
-   * Whether the running handler has been busy since `at`. In-world, a script taken or detached
-   * in a sleep that followed a busy part came back as if the handler had only slept.
+   * Whether the running handler has been busy since `at` (scripts taken or detached while
+   * sleeping after a busy spell return without prior spin history).
    */
   spunSince(at: number): boolean {
     return this.busy || (this.task?.spunUntil ?? -Infinity) > at
@@ -1721,22 +1638,14 @@ export class Script {
     return this.stepping?.startedAt
   }
 
-  /**
-   * In-world: a sleep did not run down while the worn object was in inventory. `since` is when
-   * it went there; a handler that started later has only been asleep since its own start.
-   */
+  /** Shift wake/start timestamps forward so sleeps do not tick down while worn objects sit in inventory. */
   postponeWake(since: number): void {
     if (!this.task) return
     const ms = this.now - Math.max(since, this.task.startedAt)
     this.task = { ...this.task, startedAt: this.task.startedAt + ms, wakeAt: this.task.wakeAt + ms }
   }
 
-  /**
-   * When `task` started and wakes on `copy`'s clock, and whether it is busy until then. A sleep
-   * does not run down in inventory. In-world, a handler busy in a loop on llGetTime when its
-   * object was taken, or a copy of it, went on busy after the rez, and llGetTime had not moved
-   * while it was in inventory.
-   */
+  /** Rebase handler task timing onto `copy`'s clock; sleeps and `llGetTime()` pause while in inventory while busy loops stay busy. */
   private sleepIn(copy: Script, task: Task): Pick<Task, 'startedAt' | 'wakeAt' | 'busy'> {
     const now = Math.max(this.clockView.stoppedAt, task.startedAt)
     return { startedAt: copy.now - (now - task.startedAt), wakeAt: copy.now + Math.max(0, task.wakeAt - now), ...(task.busy && { busy: true }) }
@@ -1751,8 +1660,7 @@ export class Script {
       this.clockView.sleptUntilMs = this.now
       this.clockView.sleptIn = task.slua?.event ?? task.lsl?.handler.name
     }
-    // In-world: a touch that came up in a sleep ran ahead of the link message and the changed the
-    // handler raised after it woke, in LSL and SLua.
+    // Touches arriving during sleep run ahead of link messages and changed events raised after wake in LSL and SLua.
     this.step(task, task.busy ? undefined : new Set(this.linkset.clock.pendingEvents()))
   }
 
@@ -1853,8 +1761,7 @@ export class Script {
     body: () => Generator<Suspension, boolean, unknown>,
     payload: Record<string, unknown>,
   ): Generator<Suspension, boolean, unknown> {
-    // In-world: outside game_control the functions still read the last event's values, after a
-    // state change or reset too.
+    // Outside game_control (including after state changes or reset), accessors return the last event's snapshot.
     const values = payload['gameControlSnapshot'] as GameControlSnapshot | undefined
     const gameControl = event === 'game_control' && values !== undefined && payload !== this.clearedGameControl
     if (gameControl) {
@@ -1916,7 +1823,7 @@ export class Script {
         // state_exit and state_entry run outside the game_control handler that changed state.
         const fromGameControl = this.inGameControl
         this.inGameControl = false
-        // In-world (main grid, 2026-11-23): the other scripts' final_damage ran 46 ms before state_exit.
+        // Sibling scripts' final_damage runs 2 frames (~46 ms) before state_exit when leaving on_damage.
         if (this.clearDamageAdjustment()) yield { until: this.now + 2 * SIM_FRAME_MS }
         if (this.state.lifecycle.removed) return false
         const target = e.target
@@ -1940,9 +1847,8 @@ export class Script {
         }
         stopSensors(this)
         this.state.listens.length = 0
-        // In-world: input that waited for a game_control handler that then changed state ran in
-        // the next state with a game_control handler, after its state_entry. Input that waited
-        // for a listen handler that changed state never ran.
+        // Waiting game_control input carried across state changes runs after the target state's state_entry;
+        // input waiting behind other handlers (e.g. listen) is dropped on state change.
         const input = fromGameControl ? this.linkset.clock.takeDue(this, 'game_control', e => e.payload['heldFor'] === this.gameControlSince).at(-1)?.payload : undefined
         if (input) this.waitingGameControl = input
         this.linkset.clock.landContactRestarted(this, false)
@@ -2190,15 +2096,7 @@ function throughInventory(event: string, detected: ReadonlyArray<DetectedEntry>)
 
 const isTouch = (event: string | undefined) => event === 'touch_start' || event === 'touch' || event === 'touch_end'
 
-/**
- * How a take or a detach carries `e`, if it does: a touch event that came up before the busy part
- * of `task` ended, or was held as busy in the sleep after it, or one carried already. In-world, a
- * click by another avatar made in the spin or in the sleep after it, while a click from the spin
- * waited, came through a detach and wear, or a take, as a click of its own after the first (LSL
- * 6 runs of 6, SLua 7 of 7). A click from before the handler came through too, but a click on
- * the worn object did not merge into it (LSL and SLua 1 run each), nor into the avatar's own click
- * from the spin (LSL and SLua 7 runs or more each): only a held-back click takes in a later one.
- */
+/** Touch event carried from a busy phase or spin across take/detach, if applicable. */
 function carriedTouch(e: QueuedEvent, task: Task | null | undefined, detached: boolean, lost: boolean): Carried | undefined {
   if (e.carried) return e.carried
   if (!isTouch(e.event) || task?.spunUntil === undefined) return undefined
@@ -2207,22 +2105,11 @@ function carriedTouch(e: QueuedEvent, task: Task | null | undefined, detached: b
   return { late, takesIn: !!e.held && cameUp(e) > task.startedAt, behind: !!e.held, ...(detached && { detached }), ...(lost && { lost }) }
 }
 
-/**
- * Whether an SLua script loses `e` through a take or a detach. In-world, SLua lost the touch of
- * a click held back behind another click in a handler that spun, and kept its touch_start and
- * touch_end, through a detach and wear (7 runs of 7) or a take (12 runs of 12); worn without the
- * detach the touch ran (2 runs of 2), and LSL kept it. Taken and rezzed or detached and worn a
- * second time in the same sleep, SLua ran the touch again (9 runs of 9), and a third time
- * lost it again (1 run).
- */
+/** SLua drops held-back `touch` events on odd inventory carry counts after a spin. */
 const lostInSlua = (s: Script, e: QueuedEvent, task: Task | null | undefined) =>
   s.language === 'slua' && e.event === 'touch' && !!e.held && !!e.busy && task?.spunUntil !== undefined
 
-/**
- * Whether a take or a detach keeps `e` from taking in other avatars' clicks: a touch event that
- * came up while `task` was busy or waited from the moment it began. In-world, another avatar's
- * click on an SLua copy did not join such a touch, as it would not have in the original (1 run).
- */
+/** Busy-held or pre-existing touch events do not absorb clicks from other avatars after carry. */
 const keepsBusy = (e: QueuedEvent, task: Task | null | undefined) => isTouch(e.event) && (!!e.busy || !!task && cameUp(e) <= task.startedAt)
 
 /** A copy of an event's payload without the keys the host keeps for itself (`__...`), as it reads after inventory. */
@@ -2292,9 +2179,7 @@ function indexHandlers(ast: Ast): Map<string, Map<string, EventHandler>> {
 function initGlobals(env: Env, globals: ReadonlyArray<GlobalVariable>): void {
   for (const g of globals) {
     let init: EvalResult | undefined
-    if (g.init) {
-      init = literalToEval(env, g.init)
-    }
+    if (g.init) init = literalToEval(env, g.init)
     env.declare(g.name, g.typeName as LslType, init)
   }
 }
@@ -2359,18 +2244,9 @@ function literalToEval(
 }
 
 function literalToNumber(env: Env, expr: import('@rezless/parser').Expression): number | null {
-  if (expr.kind === 'IntegerLiteral') return expr.value | 0
-  if (expr.kind === 'FloatLiteral') return expr.value
-  if (expr.kind === 'Identifier') {
-    const v = lookupGlobal(env, expr.name)
-    return v && typeof v.value === 'number' ? v.value : null
-  }
-  if (expr.kind === 'UnaryExpression' && expr.operator === '-') {
-    // literalToEval knows whether the operand is an integer, so -2147483648 wraps.
-    const r = literalToEval(env, expr)
-    return r && typeof r.value === 'number' ? r.value : null
-  }
-  return null
+  if (expr.kind === 'UnaryExpression' && expr.operator !== '-') return null
+  const r = literalToEval(env, expr)
+  return r && typeof r.value === 'number' ? r.value : null
 }
 
 function lookupGlobal(env: Env, name: string): EvalResult | undefined {
@@ -2414,8 +2290,8 @@ function buildConstantsEnv(): Env {
   return env
 }
 
-/** The (empty) LSL program an SLua script carries for the parts of Script that read one. */
 const SLUA_MEMORY_LIMIT = 131072
+/** The (empty) LSL program an SLua script carries for the parts of Script that read one. */
 const SLUA_PLACEHOLDER: Ast = parse('default {}', '<slua>').script
 
 /** A copy of a global's value or list element. structuredClone would drop a NaN's sign. */

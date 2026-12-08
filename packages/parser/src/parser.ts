@@ -10,8 +10,6 @@ import type {
   Statement,
   BlockStatement,
   Expression,
-  CallExpression,
-  ExpressionStatement,
   VariableDeclaration,
   IfStatement,
   WhileStatement,
@@ -20,7 +18,6 @@ import type {
   ReturnStatement,
   BinaryOp,
   AssignmentOp,
-  UpdateExpression,
   GlobalVariable,
   TypeName,
   VectorLiteral,
@@ -49,6 +46,20 @@ function typeName(t: Token): TypeName {
 }
 
 const ASSIGN_OPS = new Set<AssignmentOp>(['=', '+=', '-=', '*=', '/=', '%='])
+
+const BINARY_PRECEDENCE: ReadonlyArray<ReadonlyArray<BinaryOp>> = [
+  ['||', '&&'],
+  ['|'],
+  ['^'],
+  ['&'],
+  ['==', '!='],
+  ['<', '>', '<=', '>='],
+  ['<<', '>>'],
+  ['+', '-'],
+  ['*', '/', '%'],
+]
+const PREC_SHIFT = 6
+const PREC_MUL = 8
 
 class Parser {
   private pos = 0
@@ -88,15 +99,13 @@ class Parser {
 
   private parseTopLevel(): GlobalVariable | FunctionDeclaration | State | null {
     const t = this.peek()
-    // typed → either function or global var
-    if (t.kind === 'keyword' && TYPE_KEYWORDS.has(t.text)) {
+    if (this.atTypeKeyword()) {
       const next = this.tokens[this.pos + 2]
       if (next && next.kind === 'lparen') {
         return this.parseFunctionDeclaration()
       }
-      return this.parseGlobalVariable()
+      return this.parseDecl('GlobalVariable', 'global variable')
     }
-    // bare IDENT( → void function
     if (t.kind === 'identifier') {
       const next = this.tokens[this.pos + 1]
       if (next && next.kind === 'lparen') {
@@ -105,7 +114,6 @@ class Parser {
       this.diag(`expected state, function, or global at top level (got '${t.text}')`, t.loc)
       return null
     }
-    // states
     if (t.kind === 'keyword' && (t.text === 'default' || t.text === 'state')) {
       return this.parseState()
     }
@@ -126,6 +134,21 @@ class Parser {
     const name = this.expectName('expected function name')
     if (!name) return null
     if (!this.expect('lparen', "expected '(' after function name")) return null
+    const params = this.parseParamList()
+    if (!params) return null
+    const body = this.parseBlock()
+    if (!body) return null
+    return {
+      kind: 'FunctionDeclaration',
+      loc: startLoc,
+      returnType,
+      name: name.text,
+      params,
+      body,
+    }
+  }
+
+  private parseParamList(): Param[] | null {
     const params: Param[] = []
     if (!this.check('rparen')) {
       while (!this.isEOF()) {
@@ -140,24 +163,17 @@ class Parser {
       }
     }
     if (!this.expect('rparen', "expected ')' to close parameter list")) return null
-    const body = this.parseBlock()
-    if (!body) return null
-    return {
-      kind: 'FunctionDeclaration',
-      loc: startLoc,
-      returnType,
-      name: name.text,
-      params,
-      body,
-    }
+    return params
   }
 
-  // ---- Top level ----
-
-  private parseGlobalVariable(): GlobalVariable | null {
-    const t = this.expectKeyword(TYPE_KEYWORDS, 'expected global variable type')
-    if (!t) return null
-    const name = this.expectName('expected global variable name')
+  private parseDecl(kind: 'GlobalVariable', label: string): GlobalVariable | null
+  private parseDecl(kind: 'VariableDeclaration', label: string): VariableDeclaration | null
+  private parseDecl(
+    kind: 'GlobalVariable' | 'VariableDeclaration',
+    label: string,
+  ): GlobalVariable | VariableDeclaration | null {
+    const t = this.advance()
+    const name = this.expectName(`expected ${label} name`)
     if (!name) return null
     let init: Expression | null = null
     if (this.checkOp('=')) {
@@ -166,9 +182,9 @@ class Parser {
       if (!e) return null
       init = e
     }
-    if (!this.expect('semi', "expected ';' after global variable declaration")) return null
+    if (!this.expect('semi', `expected ';' after ${label} declaration`)) return null
     return {
-      kind: 'GlobalVariable',
+      kind,
       loc: t.loc,
       typeName: typeName(t),
       name: name.text,
@@ -212,21 +228,8 @@ class Parser {
     const id = this.expect('identifier', 'expected event handler name')
     if (!id) return null
     if (!this.expect('lparen', "expected '(' after event handler name")) return null
-
-    const params: Param[] = []
-    if (!this.check('rparen')) {
-      while (!this.isEOF()) {
-        const p = this.parseParam()
-        if (!p) return null
-        params.push(p)
-        if (this.check('comma')) {
-          this.advance()
-          continue
-        }
-        break
-      }
-    }
-    if (!this.expect('rparen', "expected ')' to close parameter list")) return null
+    const params = this.parseParamList()
+    if (!params) return null
     const body = this.parseBlock()
     if (!body) return null
 
@@ -241,7 +244,7 @@ class Parser {
 
   private parseParam(): Param | null {
     const t = this.peek()
-    if (t.kind !== 'keyword' || !TYPE_KEYWORDS.has(t.text)) {
+    if (!this.atTypeKeyword()) {
       this.diag(`expected parameter type, got '${t.text}'`, t.loc)
       return null
     }
@@ -250,8 +253,6 @@ class Parser {
     if (!name) return null
     return { kind: 'Param', loc: t.loc, typeName: typeName(t), name: name.text }
   }
-
-  // ---- Statements ----
 
   private parseBlock(): BlockStatement | null {
     const open = this.expect('lbrace', "expected '{' to open block")
@@ -269,12 +270,10 @@ class Parser {
   private parseStatement(): Statement | null {
     const t = this.peek()
 
-    // Variable declaration: `type IDENT [= expr] ;`
     if (this.atTypeKeyword()) {
-      return this.parseVariableDeclaration()
+      return this.parseDecl('VariableDeclaration', 'variable')
     }
 
-    // Block
     if (t.kind === 'lbrace') return this.parseBlock()
 
     if (t.kind === 'semi') {
@@ -303,16 +302,10 @@ class Parser {
 
     if (t.kind === 'at') return this.parseLabel()
 
-    // Expression statement
     const expr = this.parseExpression()
     if (!expr) return null
     if (!this.expect('semi', "expected ';' after expression statement")) return null
-    const stmt: ExpressionStatement = {
-      kind: 'ExpressionStatement',
-      loc: expr.loc,
-      expression: expr,
-    }
-    return stmt
+    return { kind: 'ExpressionStatement', loc: expr.loc, expression: expr }
   }
 
   /** The body of an if, else or loop, which can't be a bare declaration. */
@@ -321,33 +314,18 @@ class Parser {
     return this.parseStatement()
   }
 
-  private parseVariableDeclaration(): VariableDeclaration | null {
-    const t = this.advance() // type keyword
-    const name = this.expectName('expected variable name')
-    if (!name) return null
-    let init: Expression | null = null
-    if (this.checkOp('=')) {
-      this.advance()
-      const e = this.parseExpression()
-      if (!e) return null
-      init = e
-    }
-    if (!this.expect('semi', "expected ';' after variable declaration")) return null
-    return {
-      kind: 'VariableDeclaration',
-      loc: t.loc,
-      typeName: typeName(t),
-      name: name.text,
-      init,
-    }
+  private parseCondition(kw: 'if' | 'while'): Expression | null {
+    if (!this.expect('lparen', `expected '(' after '${kw}'`)) return null
+    const test = this.parseExpression()
+    if (!test) return null
+    if (!this.expect('rparen', `expected ')' after ${kw} condition`)) return null
+    return test
   }
 
   private parseIf(): IfStatement | null {
-    const start = this.advance() // 'if'
-    if (!this.expect('lparen', "expected '(' after 'if'")) return null
-    const test = this.parseExpression()
+    const start = this.advance()
+    const test = this.parseCondition('if')
     if (!test) return null
-    if (!this.expect('rparen', "expected ')' after if condition")) return null
     const consequent = this.parseBody()
     if (!consequent) return null
     let alternate: Statement | null = null
@@ -360,18 +338,16 @@ class Parser {
   }
 
   private parseWhile(): WhileStatement | null {
-    const start = this.advance() // 'while'
-    if (!this.expect('lparen', "expected '(' after 'while'")) return null
-    const test = this.parseExpression()
+    const start = this.advance()
+    const test = this.parseCondition('while')
     if (!test) return null
-    if (!this.expect('rparen', "expected ')' after while condition")) return null
     const body = this.parseBody()
     if (!body) return null
     return { kind: 'WhileStatement', loc: start.loc, test, body }
   }
 
   private parseDoWhile(): DoWhileStatement | null {
-    const start = this.advance() // 'do'
+    const start = this.advance()
     const body = this.parseBody()
     if (!body) return null
     if (!(this.peek().kind === 'keyword' && this.peek().text === 'while')) {
@@ -379,10 +355,8 @@ class Parser {
       return null
     }
     this.advance()
-    if (!this.expect('lparen', "expected '(' after 'while'")) return null
-    const test = this.parseExpression()
+    const test = this.parseCondition('while')
     if (!test) return null
-    if (!this.expect('rparen', "expected ')' after while condition")) return null
     if (!this.expect('semi', "expected ';' after do-while statement")) return null
     return { kind: 'DoWhileStatement', loc: start.loc, body, test }
   }
@@ -465,15 +439,12 @@ class Parser {
     return out
   }
 
-  // ---- Expressions (precedence climbing) ----
-  // Lowest precedence at top, highest at bottom.
-
   private parseExpression(): Expression | null {
     return this.parseAssignment()
   }
 
   private parseAssignment(): Expression | null {
-    const left = this.parseLogical()
+    const left = this.parseBinary()
     if (!left) return null
     if (this.peek().kind === 'op' && ASSIGN_OPS.has(this.peek().text as AssignmentOp)) {
       const op = this.advance()
@@ -490,43 +461,14 @@ class Parser {
     return left
   }
 
-  private parseLogical(): Expression | null {
-    return this.parseBinaryLeft(['||', '&&'], () => this.parseBitwiseOr())
-  }
-  private parseBitwiseOr(): Expression | null {
-    return this.parseBinaryLeft(['|'], () => this.parseBitwiseXor())
-  }
-  private parseBitwiseXor(): Expression | null {
-    return this.parseBinaryLeft(['^'], () => this.parseBitwiseAnd())
-  }
-  private parseBitwiseAnd(): Expression | null {
-    return this.parseBinaryLeft(['&'], () => this.parseEquality())
-  }
-  private parseEquality(): Expression | null {
-    return this.parseBinaryLeft(['==', '!='], () => this.parseRelational())
-  }
-  private parseRelational(): Expression | null {
-    return this.parseBinaryLeft(['<', '>', '<=', '>='], () => this.parseShift())
-  }
-  private parseShift(): Expression | null {
-    return this.parseBinaryLeft(['<<', '>>'], () => this.parseAdditive())
-  }
-  private parseAdditive(): Expression | null {
-    return this.parseBinaryLeft(['+', '-'], () => this.parseMultiplicative())
-  }
-  private parseMultiplicative(): Expression | null {
-    return this.parseBinaryLeft(['*', '/', '%'], () => this.parseCast())
-  }
-
-  private parseBinaryLeft(
-    ops: ReadonlyArray<BinaryOp>,
-    next: () => Expression | null,
-  ): Expression | null {
-    let left = next()
+  private parseBinary(level = 0): Expression | null {
+    if (level >= BINARY_PRECEDENCE.length) return this.parseCast()
+    const ops = BINARY_PRECEDENCE[level]!
+    let left = this.parseBinary(level + 1)
     if (!left) return null
     while (this.peek().kind === 'op' && (ops as ReadonlyArray<string>).includes(this.peek().text)) {
       const op = this.advance()
-      const right = next()
+      const right = this.parseBinary(level + 1)
       if (!right) return null
       left = {
         kind: 'BinaryExpression',
@@ -605,9 +547,8 @@ class Parser {
     if (t.kind === 'op') {
       if (t.text === '-' || t.text === '!' || t.text === '~') {
         this.advance()
-        // Operand may be a cast: `!(integer)s`, `-(float)x`. SL's grammar
-        // binds `-` looser than `*`, `/` and `%`: `-a * b` is `-(a * b)`.
-        const arg = t.text === '-' ? this.parseMultiplicative() : this.parseCast()
+        // SL binds unary `-` looser than `*`, `/` and `%`: `-a * b` is `-(a * b)`.
+        const arg = t.text === '-' ? this.parseBinary(PREC_MUL) : this.parseCast()
         if (!arg) return null
         return {
           kind: 'UnaryExpression',
@@ -620,14 +561,7 @@ class Parser {
         this.advance()
         const arg = this.parseUnary()
         if (!arg) return null
-        const upd: UpdateExpression = {
-          kind: 'UpdateExpression',
-          loc: t.loc,
-          operator: t.text,
-          prefix: true,
-          argument: arg,
-        }
-        return upd
+        return { kind: 'UpdateExpression', loc: t.loc, operator: t.text, prefix: true, argument: arg }
       }
     }
     return this.parsePostfix()
@@ -636,19 +570,11 @@ class Parser {
   private parsePostfix(): Expression | null {
     let expr = this.parsePrimary()
     if (!expr) return null
-    // Postfix: ++ / -- / .x / .y / .z / .s
     while (true) {
       const t = this.peek()
       if (t.kind === 'op' && (t.text === '++' || t.text === '--')) {
         this.advance()
-        const upd: UpdateExpression = {
-          kind: 'UpdateExpression',
-          loc: t.loc,
-          operator: t.text,
-          prefix: false,
-          argument: expr,
-        }
-        expr = upd
+        expr = { kind: 'UpdateExpression', loc: t.loc, operator: t.text, prefix: false, argument: expr }
         continue
       }
       if (t.kind === 'dot') {
@@ -688,13 +614,7 @@ class Parser {
         this.advance()
         const args: Expression[] = this.parseExpressionList('rparen')
         if (!this.expect('rparen', "expected ')' to close call argument list")) return null
-        const call: CallExpression = {
-          kind: 'CallExpression',
-          loc: t.loc,
-          callee: t.text,
-          args,
-        }
-        return call
+        return { kind: 'CallExpression', loc: t.loc, callee: t.text, args }
       }
       return { kind: 'Identifier', loc: t.loc, name: t.text }
     }
@@ -763,12 +683,12 @@ class Parser {
 
   /** Comparison chain that ends at a `>` with no operand after it, consuming that `>`. */
   private parseLastComponent(): { value: Expression; closed: boolean } | null {
-    let left = this.parseShift()
+    let left = this.parseBinary(PREC_SHIFT)
     if (!left) return null
     while (this.peek().kind === 'op' && ['<', '>', '<=', '>='].includes(this.peek().text)) {
       const op = this.advance()
       if (op.text === '>' && !this.atComparisonOperand()) return { value: left, closed: true }
-      const right = this.parseShift()
+      const right = this.parseBinary(PREC_SHIFT)
       if (!right) return null
       left = { kind: 'BinaryExpression', loc: left.loc, operator: op.text as BinaryOp, left, right }
     }
@@ -782,8 +702,6 @@ class Parser {
     if (t.kind === 'keyword') return t.text === 'print'
     return ['identifier', 'integer', 'float', 'string', 'lparen', 'lbracket'].includes(t.kind)
   }
-
-  // ---- token helpers ----
 
   private peek(): Token {
     return this.tokens[this.pos]!
@@ -832,25 +750,9 @@ class Parser {
     return t
   }
 
-  private expectOp(text: string, message: string): Token | null {
-    const t = this.peek()
-    if (t.kind === 'op' && t.text === text) return this.advance()
-    this.diag(`${message} (got '${t.text}')`, t.loc)
-    return null
-  }
-
-  private expectKeyword(allowed: ReadonlySet<string>, message: string): Token | null {
-    const t = this.peek()
-    if (t.kind === 'keyword' && allowed.has(t.text)) return this.advance()
-    this.diag(`${message} (got '${t.text}')`, t.loc)
-    return null
-  }
-
   private diag(message: string, loc: SourceLocation): void {
     this.diags.push({ severity: 'error', message, filename: this.filename, loc })
   }
-
-  // ---- recovery ----
 
   private recoverToTopLevel(): void {
     while (!this.isEOF()) {

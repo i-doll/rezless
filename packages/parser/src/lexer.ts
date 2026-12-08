@@ -1,14 +1,11 @@
 import type { SourceLocation, Diagnostic } from './diagnostics.js'
 
 export type TokenKind =
-  // literals
   | 'integer'
   | 'float'
   | 'string'
-  // identifiers / keywords
   | 'identifier'
   | 'keyword'
-  // punctuation
   | 'lparen'
   | 'rparen'
   | 'lbrace'
@@ -20,9 +17,8 @@ export type TokenKind =
   | 'dot'
   | 'colon'
   | 'at'
-  // operators (kept as raw text so the parser can disambiguate later)
+  // Operators kept as raw text so the parser can disambiguate unary/binary/assignment.
   | 'op'
-  // end of input
   | 'eof'
 
 export interface Token {
@@ -125,23 +121,29 @@ export function lex(
     diagnostics.push({ severity: 'error', message, filename, loc: at })
   }
 
+  function readWhile(pred: (c: string) => boolean): string {
+    let out = ''
+    while (i < source.length && pred(source[i]!)) {
+      out += source[i]
+      advance()
+    }
+    return out
+  }
+
   while (i < source.length) {
     const ch = source[i]!
     const start = loc()
 
-    // Whitespace
     if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
       advance()
       continue
     }
 
-    // Line comment
     if (ch === '/' && source[i + 1] === '/') {
       while (i < source.length && source[i] !== '\n') advance()
       continue
     }
 
-    // Block comment
     if (ch === '/' && source[i + 1] === '*') {
       advance(2)
       while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
@@ -155,9 +157,7 @@ export function lex(
       continue
     }
 
-    // String literal. Second Life turns `\n` into a newline and `\t` into
-    // four spaces, and keeps any other escaped character as-is. An `L`
-    // prefix also makes a string, whose value keeps the opening quote.
+    // SL turns \n into newline and \t into four spaces; L"..." keeps the opening quote.
     if (ch === '"' || (ch === 'L' && source[i + 1] === '"')) {
       let value = ''
       if (ch === 'L') {
@@ -183,7 +183,7 @@ export function lex(
       if (i >= source.length) {
         pushErr('unterminated string literal', start)
       } else {
-        advance() // closing quote
+        advance()
       }
       tokens.push({
         kind: 'string',
@@ -194,22 +194,14 @@ export function lex(
       continue
     }
 
-    // Number literal — integer or float
     if (isDigit(ch) || (ch === '.' && isDigit(source[i + 1] ?? ''))) {
-      let s = ''
-      // Hex
       if (ch === '0' && (source[i + 1] === 'x' || source[i + 1] === 'X')) {
-        s += source[i] // 0
-        s += source[i + 1] // x
+        let s = `${ch}${source[i + 1]}`
         advance(2)
-        const digitsStart = s.length
-        while (i < source.length && /[0-9a-fA-F]/.test(source[i]!)) {
-          s += source[i]
-          advance()
-        }
-        // Bare `0x` with no hex digits is malformed. Emit a diagnostic and
-        // emit a zero-valued token so downstream code never sees NaN.
-        if (s.length === digitsStart) {
+        const digits = readWhile((c) => /[0-9a-fA-F]/.test(c))
+        s += digits
+        // Emit 0 on bare 0x so downstream code never sees NaN.
+        if (!digits) {
           pushErr('malformed hex literal — expected at least one hex digit after 0x', start)
           tokens.push({ kind: 'integer', text: s, loc: start, value: 0 })
         } else {
@@ -218,23 +210,14 @@ export function lex(
         continue
       }
       let isFloat = false
-      while (i < source.length && isDigit(source[i]!)) {
-        s += source[i]
-        advance()
-      }
+      let s = readWhile(isDigit)
       if (source[i] === '.') {
         isFloat = true
         s += '.'
         advance()
-        while (i < source.length && isDigit(source[i]!)) {
-          s += source[i]
-          advance()
-        }
+        s += readWhile(isDigit)
       }
-      // Exponent. Peek ahead before committing — only treat `e` as an
-      // exponent marker if at least one digit (with optional sign in
-      // between) actually follows. `1e;` → integer 1 + identifier `e`,
-      // not a malformed float with text/value disagreement.
+      // Require a following digit before treating 'e'/'E' as an exponent (`1e;` is int + ident).
       if (source[i] === 'e' || source[i] === 'E') {
         let j = i + 1
         if (source[j] === '+' || source[j] === '-') j++
@@ -246,14 +229,10 @@ export function lex(
             s += source[i]
             advance()
           }
-          while (i < source.length && isDigit(source[i]!)) {
-            s += source[i]
-            advance()
-          }
+          s += readWhile(isDigit)
         }
       }
-      // Second Life takes an `f`/`F` suffix, but only on a float with a
-      // decimal point. On `1e5f` or `7f` the `f` lexes as an identifier.
+      // Suffix 'f'/'F' only applies to floats with a decimal point (`1e5f` stays float + ident).
       let text = s
       if (s.includes('.') && (source[i] === 'f' || source[i] === 'F')) {
         text += source[i]
@@ -263,42 +242,30 @@ export function lex(
         kind: isFloat ? 'float' : 'integer',
         text,
         loc: start,
-        // LSL floats are 32-bit.
         value: isFloat ? Math.fround(Number.parseFloat(s)) : integerValue(s),
       })
       continue
     }
 
-    // Identifier / keyword
     if (isIdStart(ch)) {
-      let s = ''
-      while (i < source.length && isIdCont(source[i]!)) {
-        s += source[i]
-        advance()
-      }
+      const s = readWhile(isIdCont)
       const kind: TokenKind = KEYWORDS.has(s) ? 'keyword' : 'identifier'
       tokens.push({ kind, text: s, loc: start })
       continue
     }
 
-    // Punctuation
     if (PUNCT_MAP[ch]) {
       tokens.push({ kind: PUNCT_MAP[ch], text: ch, loc: start })
       advance()
       continue
     }
 
-    // Operators (multi-char first)
-    let matched = false
-    for (const op of MULTI_OPS) {
-      if (source.startsWith(op, i)) {
-        tokens.push({ kind: 'op', text: op, loc: start })
-        advance(op.length)
-        matched = true
-        break
-      }
+    const multi = MULTI_OPS.find((op) => source.startsWith(op, i))
+    if (multi) {
+      tokens.push({ kind: 'op', text: multi, loc: start })
+      advance(multi.length)
+      continue
     }
-    if (matched) continue
     if (SINGLE_OPS.has(ch)) {
       tokens.push({ kind: 'op', text: ch, loc: start })
       advance()

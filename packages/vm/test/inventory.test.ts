@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import { parse } from '@rezless/parser'
 import { makeInventoryItem, InventoryType } from '../src/inventory.js'
+import { Script } from '../src/script.js'
 import { NULL_KEY } from '../src/values/types.js'
 import { PERM_ALL } from '../src/generated/constants.js'
 
@@ -59,5 +61,26 @@ describe('makeInventoryItem', () => {
     expect(InventoryType.NOTECARD).toBe(7)
     expect(InventoryType.SCRIPT).toBe(10)
     expect(InventoryType.TEXTURE).toBe(0)
+  })
+
+  it('llGetInventoryDesc returns an item description or empty string when missing', () => {
+    const s = new Script(
+      parse(`
+        string found;
+        string missing;
+        default {
+          state_entry() {
+            found = llGetInventoryDesc("memo");
+            missing = llGetInventoryDesc("absent");
+          }
+        }
+      `).script,
+    )
+    s.host.placeInventory(
+      makeInventoryItem({ name: 'memo', type: InventoryType.NOTECARD, description: 'a swatch' }),
+    )
+    s.start()
+    expect(s.global('found')).toBe('a swatch')
+    expect(s.global('missing')).toBe('')
   })
 })

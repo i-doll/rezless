@@ -54,17 +54,10 @@ export const cameUp = (e: QueuedEvent) => e.raisedAt ?? e.at
  * them, ahead of the held-back click, each in the order it runs. Events of a held kind keep their
  * place.
  *
- * In-world, LSL ran on_rez, the carried click, then every other event in the order it came, then
- * the held-back click: a listen from the sleep before the take, the detach's attach, the attach of
- * the wear, a listen after the rez, the on_rez and attach of a second or third rez, and listens
- * between and after those (1 to 3 runs per case). SLua ran on_rez first and then, at each rez,
- * reversed what was waiting, the carried click included, each later on_rez keeping its place; what
- * came after a rez followed. After one rez: the detach's attach, a listen from before the detach,
- * the carried click, the attach of the wear, a listen after the rez (2 runs). After two: a second
- * listen between the rezzes, the first, the carried click, a listen from before the first take,
- * the second on_rez and what came after it (1 to 3 runs per case). After three: a listen between
- * the second and third rezzes, the carried click, the second on_rez, a listen between the first
- * and second rezzes, the third on_rez (1 run).
+ * In SL, LSL runs on_rez, the carried click, then every other event in arrival order,
+ * then the held-back click (prior sleep listens, detach attach, wear attach, post-rez
+ * listens, and subsequent on_rez/attach events). SLua runs on_rez first and, on each rez,
+ * reverses waiting events (including carried clicks) while keeping later on_rez order.
  */
 function aroundCarried(plain: ReadonlyArray<QueuedEvent>, rezzes: number, slua: boolean): [QueuedEvent[], QueuedEvent[]] {
   if (!rezzes) return [[...plain], []]
@@ -95,11 +88,10 @@ const carriedRezzes = (events: ReadonlyArray<QueuedEvent>) => Math.max(0, ...eve
 const HELD_ORDER: ReadonlyMap<string, number> = new Map([
   ['timer', 0], ['sensor', 1], ['no_sensor', 1],
   ['at_target', 2], ['not_at_target', 2], ['at_rot_target', 2], ['not_at_rot_target', 2],
-  // In-world: land_collision_start ran ahead of a collision_start that came up before it.
+  // land_collision_start runs ahead of a collision_start that came up before it.
   ['land_collision_start', 2.5], ['collision_start', 3], ['collision', 3],
   ['touch_start', 4], ['touch', 5], ['touch_end', 6], ['changed', 7], ['__unseated', 7], ['__ownerChanged', 7],
-  // In-world: game_control ran after a touch, a stand's changed and collision_start and before
-  // collision_end, whichever came first.
+  // game_control runs after touch, stand changed, and collision_start, and before collision_end.
   ['game_control', 8],
   ['collision_end', 9], ['land_collision', 9], ['land_collision_end', 9],
 ])
@@ -126,6 +118,7 @@ const counted = (events: ReadonlyArray<QueuedEvent>) => events.filter((e) => !HE
 
 /** `changed` and the events a rez raises that run as `changed`. */
 const CHANGED_EVENTS: ReadonlySet<string> = new Set(['changed', '__unseated', '__ownerChanged'])
+const changedName = (event: string) => CHANGED_EVENTS.has(event) ? 'changed' : event
 
 type TouchKind = 'touch_start' | 'touch' | 'touch_end'
 const TOUCH_KINDS: ReadonlyArray<TouchKind> = ['touch_start', 'touch', 'touch_end']
@@ -134,22 +127,10 @@ interface DetectedTouch { readonly key?: string }
 /**
  * Merge events that wait together: held back in a sleep, or behind llMinEventDelay.
  *
- * In-world: three clicks by one avatar on faces 0, 2 and 4 while a handler slept gave one
- * touch_start that read face 0, and one touch and one touch_end that read face 4. A click
- * made while only the touch_end of the click before it was held back changed that touch_end
- * and added nothing. Clicks by i doll, fivebot and i doll in one sleep gave one touch_start(2)
- * listing them in the order of each one's first click, and one touch(2) and one touch_end(2)
- * in the order of each one's last click. A colour change, an item dropped into the prim, and
- * a sit and a stand gave one changed(35). `held` is in the order the events came up; the
- * touch events become one event of each kind, in that order, where the first of them was,
- * and an event that merges into an earlier one takes its place.
- *
- * In-world: a prim dropped onto the platform twice in one sleep gave one collision_start, one
- * collision and one collision_end, each detecting the platform once. Dropped onto the platform
- * and then onto another prim gave one of each listing both, in the order they were first hit.
- * A collision event merges into the first held one of its kind, and a key it detects again
- * takes the place of the earlier entry: the other prim, moved between the drops, read where
- * it was for the second.
+ * Wait-merging rules (sleeps or llMinEventDelay):
+ * - Repeated clicks from one avatar merge into one touch_start (first face), one touch, and one touch_end (last face).
+ * - Multi-avatar clicks coalesce in each avatar's first click order for touch_start and each avatar's last click order for touch/touch_end.
+ * - Distinct changed flags bit-OR into a single changed event; keyed object collisions merge in first-seen order, with later entries replacing earlier ones for the same key.
  */
 function mergeHeld(events: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
   const held = mergeIntoCarried(events)
@@ -161,8 +142,7 @@ function mergeHeld(events: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
   let gameControl: number | undefined
   let landEnd: number | undefined
   for (const e of held) {
-    // In-world: a release and a new press sent while the handler slept gave one game_control,
-    // for the press.
+    // A release followed by a press during sleep coalesces into one game_control for the press.
     if (e.event === 'game_control') {
       if (gameControl === undefined) gameControl = merged.push(e) - 1
       else merged[gameControl] = { ...merged[gameControl]!, payload: e.payload }
@@ -227,14 +207,8 @@ function mergeHeld(events: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
 }
 
 /**
- * `held` with each new touch event merged into the last touch event of its kind carried out of
- * a busy part through a take or a detach. In-world: after a detach and wear, fivebot's click on
- * the worn object merged into the touch_start, touch and touch_end of i doll's click, the last
- * carried, and not into those of fivebot's own earlier click, LSL and SLua 2 runs of 2 each.
- * A click whose kind had no carried event kept its own: on a copy that carried only i doll's
- * touch, fivebot's touch_start and touch_end ran on their own after it. Nor did a click merge
- * into a carried click that was not held back: fivebot's click on the copy or the worn object
- * after its own click from the spin stayed a click of its own, LSL and SLua 7 runs or more each.
+ * Merge each new touch event into the last carried held-back touch event of its kind
+ * (never into unheld carried clicks, and missing kinds stay standalone).
  */
 function mergeIntoCarried(held: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
   const out: QueuedEvent[] = []
@@ -277,16 +251,8 @@ function mergeIntoCarried(held: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
 }
 
 /**
- * `held`, released after a take or a detach that carried some of its touch events, as SLua runs
- * it. In-world, SLua ran each run of touch events last to first, a run ending at a touch_end or
- * where the events that came up by the end of the spin gave way to those from the sleep after
- * it: fivebot's touch_end, touch and touch_start, then i doll's touch_end and touch_start (13 runs
- * of 13 after a take or a detach and wear); i doll's touch and touch_start from the spin, then a
- * touch_end listing both and fivebot's touch_start from the sleep (3 runs of 3). A click after
- * the rez ran after them and lost its touch. It ran in order when it merged into a click carried
- * from the spin or came while a click was stuck (3 runs), and last to first after a click from
- * before the spin (13 runs of 13), which its touch_start marked late at the press gives. After a
- * plain sleep SLua kept their order (1 run).
+ * Order carried touch events for SLua: reverses each run (up to touch_end or busy/sleep boundary)
+ * while dropping uncarried `touch` repeats unless merged from a spin/stuck click.
  */
 function sluaCarriedOrder(held: ReadonlyArray<QueuedEvent>, carriedAs: ReadonlyMap<QueuedEvent, Carried>): QueuedEvent[] {
   const out = held.filter((e) => e.event !== 'touch' || carriedAs.has(e))
@@ -332,9 +298,7 @@ function touchGroup(parts: ReadonlyArray<TouchPart>, first: QueuedEvent): Queued
   }
   const tag = {}
   return TOUCH_KINDS.flatMap((kind): QueuedEvent[] => {
-    // In-world: a touch_end two releases in a sleep merged into listed the avatars in the order
-    // they let go, whether or not one pressed while the handler spun, in LSL and SLua, with or
-    // without a detach and wear.
+    // Merged touch_end lists avatars in release order in both LSL and SLua.
     const kept = [...clicks.values()].flatMap((click) => click[kind] ?? []).sort((x, y) => x.at - y.at || x.seq - y.seq)
     if (!kept.length) return []
     const payload = { num_detected: kept.length, detected: kept.map((p) => p.entry), __at: kept.map((p) => p.at), [TOUCH_GROUP]: tag }
@@ -342,23 +306,15 @@ function touchGroup(parts: ReadonlyArray<TouchPart>, first: QueuedEvent): Queued
   })
 }
 
-const TOUCH_EVENTS: ReadonlySet<string> = new Set(['touch_start', 'touch', 'touch_end'])
-/**
- * Marks a touch_start that waits behind the touch_end: one raised while the touch_start handler ran
- * on, or in SLua while touch events carried through a take or a detach waited. `'merged'` marks
- * one that waits behind only a touch_end that lists its avatar among others.
- */
+const TOUCH_EVENTS: ReadonlySet<string> = new Set(TOUCH_KINDS)
+/** Marks a touch_start waiting behind another avatar's touch_end. */
 export const LATE_TOUCH_START = '__late'
-/** Marks a touch moved ahead of a touch_start that came up before it: it keeps that place. */
+/** Marks a touch moved ahead of an earlier touch_start: it keeps that place. */
 const TOUCH_AHEAD = '__ahead'
 /** Marks the touch events one merge made, which keep their order when released. */
 const TOUCH_GROUP = '__touches'
 
-/**
- * `events` by time, with each merged group of touch events kept in its order. In-world, a click
- * in a touch handler's sleep after another avatar's release kept its touch_start, which sorting
- * it behind the touch_end that avatar's release merged into would lose.
- */
+/** Sort by time while keeping merged touch groups together in canonical touch_start/touch/touch_end order so releases cannot overtake starts. */
 function byTimeKeepingTouches(events: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
   const sorted = [...events].sort((a, b) => a.at - b.at)
   const groups = new Map<unknown, number[]>()
@@ -374,33 +330,21 @@ function byTimeKeepingTouches(events: ReadonlyArray<QueuedEvent>): QueuedEvent[]
 }
 const SENSOR_EVENTS: ReadonlySet<string> = new Set(['sensor', 'no_sensor'])
 
-/** The kind an event is merged and held back by. */
-const heldKind = (event: string) => CHANGED_EVENTS.has(event) ? 'changed' : event === 'no_sensor' ? 'sensor' : event
+const heldKind = (event: string) => event === 'no_sensor' ? 'sensor' : changedName(event)
 
 /**
- * Events a busy handler holds back, as a sleep does, when one of their kind already waits for
- * it; the others, and the first of each kind, wait in the order they came up. Held events are
- * released behind them, also in the order they came up. In-world, a handler that spun in a loop
- * got two changed events for two or three drops or gifts, the first click whole and the later
- * clicks merged, two timer events for one to seven ticks, two sensor events for four scans and
- * two changed events for two colour changes, or for a drop and a colour change.
+ * Events held back by a busy handler when one of their kind is already waiting (first of each kind
+ * stays in arrival order; e.g. 2 changed events for multiple drops/recolors, merged later clicks,
+ * 2 ticks across multiple intervals, 2 sensor events across multiple scans).
  */
 const BUSY_HELD: ReadonlySet<string> = new Set([...CHANGED_EVENTS, ...TOUCH_EVENTS, 'timer', ...SENSOR_EVENTS,
   'collision', 'collision_end', 'game_control'])
 
-/**
- * Events a busy handler drops when one of their kind already waits for it. In-world, a second
- * contact with land gave no land collision events at all, and a target crossed and left, or reached, gave only the
- * not_at_target or not_at_rot_target that waited from before.
- */
+/** Events dropped by a busy handler when one of their kind is already waiting (e.g. second land contact, redundant target events). */
 const BUSY_DROPPED: ReadonlySet<string> = new Set(['land_collision_start', 'land_collision', 'land_collision_end',
   'at_target', 'not_at_target', 'at_rot_target', 'not_at_rot_target'])
 
-/**
- * The kind a busy handler holds back or drops an event by. In-world, a collision_end that came
- * up while the contact's first collision waited was held back with the later collision events,
- * so a collision_end also waits behind a collision.
- */
+/** Equivalence key used by busy handlers to group holding/dropping (collision_end shares holding state with collision). */
 function busyKind(event: string): string {
   if (event === 'not_at_target') return 'at_target'
   if (event === 'not_at_rot_target') return 'at_rot_target'
@@ -412,12 +356,7 @@ const COLLISION_EVENTS: ReadonlySet<string> = new Set(COLLISION_ORDER)
 const detectedKeys = (payload: Record<string, unknown>) =>
   ((payload['detected'] as ReadonlyArray<{ key?: string }> | undefined) ?? []).flatMap((d) => d.key ? [d.key.toLowerCase()] : [])
 
-/**
- * In-world: a box dropped onto bare land once or twice in sleeps of 6, 10 and 16 s, six runs,
- * got one land_collision_start and one land_collision_end each time, and four land_collision in
- * five of them (one in the other), where a drop without the sleep gave about 27. Every one read
- * the box's position when it ran, back where it had been lifted to, not where it touched down.
- */
+/** Land drops during a long sleep coalesce to one start, one end, and up to four land_collision events (reading live position on fire). */
 const LAND_EVENTS: ReadonlySet<string> = new Set(['land_collision_start', 'land_collision', 'land_collision_end'])
 
 /** The avatars the touch events in `events` list. */
@@ -460,9 +399,8 @@ function landTailOf(tail: LandTail, script: Script): LandTail {
 const WAITS_BEHIND: ReadonlySet<string> = new Set([...TOUCH_EVENTS, 'timer'])
 
 /**
- * Events llMinEventDelay spaces out; other events are not delayed. In-world: with
- * llMinEventDelay(4.0) and a 1 s repeating sensor, sensor events ran 4, 8 and 12 s after the
- * call, and a timer due at 16 s waited behind a no_sensor that ran 15.1 s in under a 3 s delay.
+ * Events llMinEventDelay spaces out; other events are not delayed (delayed events queue through
+ * at delay boundaries while unrelated events run normally).
  */
 export const DELAYED_EVENTS: ReadonlySet<string> = new Set(['timer', 'touch_start', 'sensor', 'no_sensor'])
 
@@ -493,9 +431,7 @@ const sleepFrames = (ms: number) => framesFor(ms, sleepSlack(ms))
 
 /**
  * How long a sleep or forced delay of `ms` that starts at `now` lasts: to the first simulator
- * frame on or after its end, counting frames from `from`, the start of the handler, and to the
- * next frame at least. In-world, a sleep woke on the first frame on or after it fell due, counted
- * from the frame of the call, also after a spin that ended part way through a frame.
+ * frame on or after its end, counting from the call frame even after a mid-frame spin.
  */
 export function waitFrames(now: number, from: number, ms: number) {
   const past = (now - from) % SIM_FRAME_MS
@@ -511,17 +447,11 @@ function delayedUntil(e: QueuedEvent): number {
 }
 
 /**
- * Events that run whenever they are due, however recently the script's last handler ended. A
- * change in running state held from a handler that was busy at a detach waits its turn: in-world,
- * the worn script ran on_rez and attach before it.
+ * Events exempt from handler pacing (only __reset; held running-state changes after a detach still wait behind on_rez and attach).
  */
 const PACING_EXEMPT: ReadonlySet<string> = new Set(['__reset'])
 
-/**
- * Events of which LSL runs a second waiting one two simulator frames after the first. In-world,
- * two waiting changed events and the ticks of a timer set shorter than two frames ran 2 frames
- * apart in LSL and 1 in SLua.
- */
+/** Events whose second queued occurrence runs 2 simulator frames apart in LSL vs 1 in SLua. */
 const LSL_TWO_FRAMES: ReadonlySet<string> = new Set(['changed', 'timer'])
 
 
@@ -614,16 +544,13 @@ export class LinksetClock {
    * later, at `dueAt`, keeps what it was judged then.
    */
   schedule(target: Script, at: number, event: string, payload: Record<string, unknown> = {}, held?: boolean, dueAt = at, { carried, busy: keptBusy = false, rezzes }: { carried?: Carried | undefined; busy?: boolean; rezzes?: number | undefined } = {}): void {
-    // In-world: an event a handler raised, such as a link message, chat or a change, ran a frame
-    // later at the earliest, in every script; a link message sent before llUnSit ran ahead of its
-    // changed. Control events are not events a script runs, except the ones that run as changed.
+    // Events raised inside a handler run at least one frame later; control events aren't script events except changed aliases.
     const raised = !event.startsWith('__') || CHANGED_EVENTS.has(event)
     const notBefore = held === undefined && !this.requeueing && this.handlersRunning > 0 && raised ? this.now + SIM_FRAME_MS : 0
     if (event !== '__reset' && !target.running) return
-    // In-world: an event raised at a script that had not started yet was lost.
+    // Events arriving before a script starts are dropped.
     if (!target.hasStarted && !event.startsWith('__')) return
-    // In-world: the end of a land contact that came at the wake ran behind the held land_collision
-    // events paced out after it.
+    // A land contact ending at wake runs behind the held land_collision events paced out after it.
     if (LAND_EVENTS.has(event) && held === undefined) {
       for (const e of this.queue) if (this.paced(target, e) && e.at > dueAt) dueAt = e.at
     }
@@ -638,18 +565,14 @@ export class LinksetClock {
         held = busy = COLLISION_EVENTS.has(event) ? collision : BUSY_HELD.has(event) && this.waitsFor(target, event)
       } else if (wakeAt !== undefined && wakeAt > this.now) {
         held = true
-        // In-world: in the sleep of a handler that was busy first, a click or a change whose kind
-        // waited from the busy part kept the order it came up in, as one held while busy does.
+        // In sleep after a busy phase, events whose kind waited while busy retain arrival order.
         busy = BUSY_HELD.has(event) && this.waitsFor(target, event, target.handlerStartedAt)
       }
     }
     held &&= HELD_ORDER.has(event)
     if (dueAt > at) held ??= false
     const queued: QueuedEvent = { at: dueAt, ...(dueAt > at && { raisedAt: at }), ...(notBefore > dueAt && { notBefore }), target, event, payload, ...(held !== undefined && { held }), ...((target.busy && at <= Math.max(wakeAt ?? 0, this.now) || held && busy || !!carried || keptBusy) && { busy: true }), ...(carried && { carried }), ...(rezzes && { rezzes }) }
-    // In-world: a release in the first sleep of a game_control handler and a press in its second
-    // gave one event, for the press. A release that waited from a listen handler's sleep and a
-    // press in the sleep of the touch_start handler that ran next gave two. The first input of a
-    // handler that was busy kept its place and its values through the sleep that followed.
+    // A game_control press overwrites an earlier waiting input from the same handler's sleep, while busy-held input keeps its slot.
     if (held && event === 'game_control') {
       const since = target.handlerStartedAt
       const waiting = this.queue.findIndex((e) => e.target === target && e.event === event && !(e.busy && e.held === false) && e.payload['heldFor'] === since && e.at <= this.now)
@@ -666,29 +589,16 @@ export class LinksetClock {
     this.queue.push(queued)
   }
 
-  /**
-   * Queue `event` as `schedule` would now, due a simulator frame later. In-world, a prim change
-   * from a script call came a frame after the call: behind a link message sent straight after
-   * it, ahead of one sent after a sleep or a spin, and into the state the script changed to.
-   */
+  /** Queue `event` one simulator frame later (behind messages sent after it, into any post-call state change). */
   scheduleNextFrame(target: Script, event: string, payload: Record<string, unknown>): void {
     this.schedule(target, this.now, event, payload, undefined, this.now + SIM_FRAME_MS)
   }
 
-  /** Whether `target` holds as many queued events as it can. */
   private full(target: Script): boolean {
-    let pending = target.parkedEvents.filter(e => !HELD_CONTROL.has(e.event)).length
-    for (const e of this.queue) if (e.target === target && !HELD_CONTROL.has(e.event)) pending++
-    return pending >= MAX_PENDING_EVENTS
+    return this.pending(target) >= MAX_PENDING_EVENTS
   }
 
-  /**
-   * Whether a busy handler holds a collision event back, or undefined when it drops it. In-world,
-   * the first contact's collision_start, first collision and collision_end, when none of its
-   * collisions was held, ran where they came up; a later contact was held whole and merged with
-   * the held events. A collision_start from an object already in a held collision was dropped.
-   * Each object's contact is judged by its own events.
-   */
+  /** Per-object collision hold rule while busy: first contact runs in arrival order, overlapping later contacts merge/hold, duplicate starts drop. */
   private busyCollisionHeld(target: Script, event: string, payload: Record<string, unknown>): boolean | undefined {
     const waiting = this.queue.filter((e) => e.target === target && e.at <= this.now && COLLISION_EVENTS.has(e.event))
     const keys = detectedKeys(payload)
@@ -707,14 +617,7 @@ export class LinksetClock {
       && kinds.includes(busyKind(e.event)))
   }
 
-  /**
-   * Queue a touch event. Under llMinEventDelay touch events that wait merge as clicks held back
-   * in a sleep do. In-world, with llMinEventDelay(1.0) or (2.0), two or three 0.1 s clicks by
-   * one avatar on faces 1, 2 and 3 in a row gave touch_start and touch reading face 1, then one
-   * touch and one touch_end reading the last face, a full delay after touch_start. A 0.1 s
-   * click by i doll and then one by fivebot gave i doll's touch_start and touch, then a delay
-   * later fivebot's touch_start(1), and touch(2) and touch_end(2) listing both by last click.
-   */
+  /** Queue a touch event, merging waiting clicks under `llMinEventDelay` (touch_start keeps first face, touch/touch_end take last). */
   scheduleTouch(target: Script, event: string, payload: Record<string, unknown>, held?: false): void {
     // A sleeping script's events go through the sleep's own merge in schedule().
     if (target.clockView.minEventDelayMs > 0 && target.running && target.wakeAt === undefined) {
@@ -724,19 +627,11 @@ export class LinksetClock {
     this.schedule(target, this.now, event, payload, held)
   }
 
-  /**
-   * Merge `queued` into the events `before` that wait for `target`, in place of the first of
-   * them. Returns false, leaving the queue alone, when nothing waits; and drops the event when
-   * the merge needs room the target's queue has run out of.
-   */
+  /** Merge `queued` into `before` in place, or drop if the target queue has no room. */
   private mergeWaiting(target: Script, before: ReadonlyArray<QueuedEvent>, queued: QueuedEvent): boolean {
     if (!before.length) return false
     const after = mergeHeld([...before, queued])
-    if (after.length > before.length) {
-      let pending = target.parkedEvents.filter(e => !HELD_CONTROL.has(e.event)).length
-      for (const e of this.queue) if (e.target === target && !HELD_CONTROL.has(e.event)) pending++
-      if (pending + after.length - before.length > MAX_PENDING_EVENTS) return true
-    }
+    if (after.length > before.length && this.pending(target) + after.length - before.length > MAX_PENDING_EVENTS) return true
     const at = this.queue.indexOf(before[0]!)
     for (const e of before) this.queue.splice(this.queue.indexOf(e), 1)
     this.queue.splice(at, 0, ...after)
@@ -795,25 +690,7 @@ export class LinksetClock {
     this.now += ms
   }
 
-  /**
-   * Pop and return the next due event (`at <= horizon`, default `now`) considering all queued
-   * one-shots, every script's recurring timer and every sleeping script's wake
-   * (a synthetic `__wake` event). Returns `null` when no event is ready. A
-   * sleeping script gets no events but `__reset` until it finishes, and wakes
-   * at its wake time or, if paused past it, on resume. At the same instant a
-   * queued event comes first, then a timer, then a wake.
-   *
-   * Recurring timers fire once per script per interval; their next fire
-   * timestamp is advanced by `at + interval` (not `now + interval`) so that
-   * long advances catch up on every missed fire. Ticks that fall due while
-   * the script is busy (e.g. in llSleep) collapse into one event delivered
-   * when it finishes. The next keeps the schedule if that is still ahead, and
-   * otherwise the interval restarts from there.
-   *
-   * Under llMinEventDelay, a timer or touch_start waits until the delay since
-   * the last of them has passed, and a held click's touch until its own delay has;
-   * the touch events queued behind one that waits wait too.
-   */
+  /** Pop and return the next due event, timer tick, or `__wake` up to `horizon`. */
   takeNextDue(scripts: ReadonlyArray<Script>, horizon = this.now): QueuedEvent | null {
     for (;;) {
       let next = this.takeNextEventOrTask(scripts, horizon)
@@ -834,16 +711,7 @@ export class LinksetClock {
   /** Scripts reset during a land contact, owed a land_collision_start ahead of its next land_collision. */
   private readonly restarted = new WeakSet<Script>()
 
-  /**
-   * Whether `e`, just taken, is a land_collision the script doesn't get. In-world, a held
-   * contact's land_collision events ran one per physics step in about 0.2 s after the wake, so
-   * the events that ran first left room for fewer of them: four, one fewer for every two events
-   * ahead of them, at least one. A handler that slept ahead of them cut one, as its wake counts
-   * as an event here. When the contact went on past the wake, the next live land_collision
-   * events, one more than the held ones that ran, gave nothing. A copy rezzed from an object
-   * taken while they waited counts its own events from the rez: in-world it ran on_rez, then
-   * four, three or one land_collision as two link messages, six, or none waited with them.
-   */
+  /** Held-contact land_collision capacity (~0.2 s at 1/physics-step): starts at 4 and loses 1 per 2 preceding events (min 1); also suppresses ran+1 subsequent live ticks. */
   private dropsLandCollision(e: QueuedEvent): boolean {
     // A stopped script keeps the event for when it runs again; it is judged then.
     if (!e.target.running) return false
@@ -852,7 +720,7 @@ export class LinksetClock {
     // A copy taken asleep starts counting at the wake of the handler it was taken in. An event
     // with no handler never runs.
     const counts = e.event === '__wake' ? before !== undefined
-      : e.event !== 'land_collision_start' && e.target.handles(CHANGED_EVENTS.has(e.event) ? 'changed' : e.event)
+      : e.event !== 'land_collision_start' && e.target.handles(changedName(e.event))
     this.ran.set(e.target, ran + (counts ? 1 : 0))
     this.landEventCame(e.target, e.event)
     const released = e.payload['__here'] as LandTail | true | undefined
@@ -894,15 +762,12 @@ export class LinksetClock {
   }
 
   /**
-   * A reset or state change of `script`. Either ends the drop of the live land_collision events
-   * of a contact whose held ones ran. In-world, a script reset during a land contact got a new
-   * land_collision_start at the next physics step, then every land_collision; a script that
-   * changed state got every land_collision and no new start.
+   * Reset or state change ends live land_collision suppression for prior held contacts;
+   * a script reset mid-contact receives a fresh land_collision_start on the next physics step.
    */
   landContactRestarted(script: Script, reset: boolean): void {
     this.openContacts.delete(script)
-    // In-world: a script reset while it slept through the start of a contact got the new start
-    // too. Land events due but not taken yet count; ones still to come don't.
+    // A reset while sleeping through a contact start still gets the new start; count only due events.
     const due = this.queue.filter((e) => e.target === script && e.at <= this.now && LAND_EVENTS.has(e.event))
       .reduce<QueuedEvent | undefined>((last, e) => !last || e.at >= last.at ? e : last, undefined)
     // A held end that a later contact reopened isn't the end of the contact going on.
@@ -942,8 +807,7 @@ export class LinksetClock {
     let bestTimerWaited = Infinity
     let waking: Script | null = null
     let wakeAt = Infinity
-    // In-world: the first tick that fell due while a handler was busy waited where it came up, and
-    // the later ones gave one event that ran where the last of them came up among the held events.
+    // First tick due while busy stays at arrival slot; later ticks coalesce into one event at the final held position.
     let ticking: Script | null = null
     let tickAt = Infinity
     for (const s of scripts) {
@@ -968,8 +832,7 @@ export class LinksetClock {
       // A tick that falls due while one standing for the later ticks of a busy handler waits goes into it.
       if (v.timerIntervalMs > 0 && v.timerNextFireMs <= horizon && !this.queue.some((e) => standsFor(e, s))) {
         const waited = Math.max(v.timerNextFireMs, v.busyUntilMs, v.delayHolds(v.timerNextFireMs) ? v.delayedUntilMs : 0)
-        // In-world: a crashed script with an overdue tick, rezzed again, ran state_entry and on_rez
-        // first: a tick waits behind the start it belongs to.
+        // Overdue timer ticks on a revived crashed script wait behind state_entry and on_rez.
         const ahead = queued.get(s)
         const first = ahead && this.queue[ahead.index]!
         const starting = first?.notBefore !== undefined && (first.event === 'state_entry' || first.event === 'on_rez') && first.at <= v.timerNextFireMs
@@ -1006,8 +869,7 @@ export class LinksetClock {
       return 'task'
     }
 
-    // In-world: a sensor result and a timer tick of one script that fell due together ran the
-    // timer first, also when both waited for llMinEventDelay.
+    // When a sensor result and timer tick are due together (including under llMinEventDelay), the timer runs first.
     const waiting = bestIdx === -1 ? undefined : this.queue[bestIdx]!
     const own = waiting && SENSOR_EVENTS.has(waiting.event) ? waiting.target : undefined
     const ownTimer = own?.clockView
@@ -1025,11 +887,7 @@ export class LinksetClock {
       bestTimerAt = bestAt
       bestTimerWaited = Math.max(ownTimer.timerNextFireMs, ownTimer.busyUntilMs, ownTimer.delayedUntilMs)
     }
-    // A tick that could have run before an event came up runs ahead of it.
-    // In-world: a timer ticked on time while at_target and at_rot_target events, checked as it fell
-    // due, took every frame; under llMinEventDelay a timer ran a frame ahead of a held click's touch
-    // on the same beat. A tick that llMinEventDelay lets through with other events runs first: a
-    // touch_start that waited for the delay ran a frame behind the tick on the timer's beat.
+    // A tick that could have run before an event came up runs ahead of it (also ahead of target checks and delayed events).
     const tickFirst = !!waiting && waiting.target === bestTimerScript && bestTimerAt - bestAt < 1e-6 &&
       (bestTimerWaited < waiting.at || bestTimerWaited === waiting.at && TARGET_EVENTS.has(waiting.event) ||
         (waiting.event === 'touch' || DELAYED_EVENTS.has(waiting.event)) && delayedUntil(waiting) > 0)
@@ -1042,17 +900,14 @@ export class LinksetClock {
       if (ev.event === 'timer' && typeof due === 'number') {
         const passed = ev.payload['__passedAt']
         const interval = ev.payload['__interval']
-        // In-world: a held tick that a call let run after more than one interval left no lag.
+        // A held tick pushed past more than one full interval by a call resets its lag to 0.
         const once = typeof interval !== 'number' || due + interval > at
         tv.timerLate(once ? (typeof passed === 'number' ? passed : Math.min(at, bestWaited)) - due : 0)
       } else {
-        // In-world: a 0.1 s timer through a spin that ended on frame 12 ran the first held tick on
-        // frame 13 and the one for the later ticks on 15, and ticked again on 20, 24 and 29: that
-        // one stood for a tick due more than an interval before it ran, and the timer counted from
-        // it. A 0.3 s timer whose later tick ran within an interval kept its schedule.
+        // Coalesced busy ticks overdue by >= 1 interval restart the schedule from when the placeholder runs; within an interval keep schedule.
         const first = ev.event === 'timer' ? ev.payload[STANDS_FOR] : undefined
         if (typeof first === 'number' && first + tv.timerIntervalMs <= at + 1e-6) tv.timerRestarted(at)
-        // In-world: a tick that waited behind another handler had the lag it had when that handler started.
+        // A tick that waited behind another handler keeps its lag from when that handler started.
         const started = Math.min(at, bestWaited)
         if (tv.timerIntervalMs > 0 && tv.timerNextFireMs <= bestAt) tv.timerPassedAt ??= Math.max(started, tv.timerNextFireMs)
         for (const e of this.queue) {
@@ -1065,19 +920,7 @@ export class LinksetClock {
     if (bestTimerScript && bestTimerAt <= wakeAt) {
       const at = bestTimerAt
       const v = bestTimerScript.clockView
-      // A tick held back while the script was down keeps the old schedule if that is still ahead.
-      // A tick's lag counts the frames it waited behind the script's last handler, but not the
-      // wait for the frame it fell due in. In-world, the second of two ticks at a start ran 45 ms
-      // after the first and its lag took those 45 ms; the last tick of a 30 ms LSL timer, two
-      // frames after the one before, left a lag that started the next timer's first tick early.
-      // A tick that fell due in a sleep came up on the frame the script woke on: in-world, a 0.1 s
-      // timer through a 0.25 s sleep that woke on frame 12 ticked on 13, then 17, 21 and 26, also
-      // when link messages ran ahead of the held tick.
-      // One held in an LSL timer handler's own sleep came up two frames after the wake, as a tick
-      // behind a tick does: in-world, a 0.1 s timer whose handler slept 0.25 s and woke on 16 ran
-      // the held tick on 18 and counted from it, and with two or four link messages ahead of the
-      // held tick still counted from 18. A tick held behind the saved tick of a reattach counted
-      // from when it ran.
+      // Held timer ticks restart +2 frames after an LSL timer sleep wake (+1 in SLua); other handlers restart on wake.
       let restartAt = at
       if (v.sleptUntilMs === v.busyUntilMs && v.busyUntilMs > v.timerNextFireMs && bestTimerWaited <= v.busyUntilMs) {
         const wake = Math.max(v.timerFrameMs, v.timerFrameAt(v.busyUntilMs))
@@ -1091,67 +934,49 @@ export class LinksetClock {
     return waking && { at: wakeAt, target: waking, event: '__wake', payload: {} }
   }
 
-  /**
-   * Each script's next queued event and when it runs: the one due first, once the script's last
-   * handler is a frame behind it. Of those due together the first queued runs first, except that
-   * one that came up earlier goes ahead of one judged before it came up: in-world, link messages
-   * sent after a colour change ran ahead of the change, which came up a frame after the call.
-   */
+  /** Each script's next queued event and when it is due, respecting frame pacing and target yielding. */
   private nextEvents(): Map<Script, { index: number; due: number; waited: number; delayed: number; undelayed: number }> {
-    // The first event of a script that llMinEventDelay holds back, and when it may run: the
-    // events queued behind it wait for it.
+    type NextEntry = { index: number; due: number; waited: number; delayed: number; undelayed: number }
     const heldFrom = new Map<Script, { index: number; until: number }>()
     for (let i = 0; i < this.queue.length; i++) {
       const e = this.queue[i]!
       const until = delayedUntil(e)
       if (until > e.at && WAITS_BEHIND.has(e.event) && !heldFrom.has(e.target)) heldFrom.set(e.target, { index: i, until })
     }
-    const next = new Map<Script, { index: number; due: number; waited: number; delayed: number; undelayed: number }>()
-    const resets = new Map<Script, { index: number; due: number; waited: number; delayed: number; undelayed: number }>()
+    const next = new Map<Script, NextEntry>()
+    const resets = new Map<Script, NextEntry>()
     for (let i = 0; i < this.queue.length; i++) {
       const e = this.queue[i]!
       const v = e.target.clockView
-      // An event that waited for its target's handler is due when that handler finished.
-      let due = Math.max(e.at, v.busyUntilMs)
-      const held = heldFrom.get(e.target)
-      // In-world: a link message sent while a touch_start waited for llMinEventDelay ran at once,
-      // and the click's touch and touch_end waited behind the touch_start.
-      const delayed = e.event === '__reset' ? 0 : Math.max(delayedUntil(e), held && i >= held.index && WAITS_BEHIND.has(e.event) ? held.until : 0)
-      let undelayed = due
-      due = Math.max(due, delayed)
-      const waited = due
-      // Picked by the one-frame pace; the second frame an LSL changed or tick may wait is added below.
-      if (!PACING_EXEMPT.has(e.event)) {
-        due = Math.max(due, v.nextEventAt(''))
-        undelayed = Math.max(undelayed, v.nextEventAt(''))
-      }
       if (e.target.handling || !(e.event === '__reset' || (e.event === '__running' && !e.target.running) ||
           (e.target.wakeAt === undefined && !e.target.detachedInHandler))) continue
+      let due = Math.max(e.at, v.busyUntilMs)
       if (PACING_EXEMPT.has(e.event)) {
+        // PACING_EXEMPT holds only '__reset', which never carries a delay (delayed: 0).
         const reset = resets.get(e.target)
-        if (!reset || due < reset.due) resets.set(e.target, { index: i, due, waited, delayed, undelayed })
+        if (!reset || due < reset.due) resets.set(e.target, { index: i, due, waited: due, delayed: 0, undelayed: due })
         continue
       }
+      const held = heldFrom.get(e.target)
+      const delayed = Math.max(delayedUntil(e), held && i >= held.index && WAITS_BEHIND.has(e.event) ? held.until : 0)
+      // Picked by the one-frame pace; the second frame an LSL changed or tick may wait is added below.
+      const undelayed = Math.max(due, v.nextEventAt(''))
+      const waited = Math.max(due, delayed)
+      due = Math.max(waited, v.nextEventAt(''))
       const mine = next.get(e.target)
       const first = mine && this.queue[mine.index]!
-      // Of events due together, a target check's event yields to any other that came up since the
-      // script's last handler:
-      // in-world, a timer and a repeating sensor kept time while at_target and at_rot_target events
-      // took every frame.
+      // Target checks due together yield to non-target events raised since the script's last handler (reset runs ahead when due simultaneously).
       if (!mine || due < mine.due || due === mine.due && (first!.raisedAt !== undefined && e.at < first!.at ||
           TARGET_EVENTS.has(first!.event) && !TARGET_EVENTS.has(e.event) && e.at >= v.lastEndedAt)) {
         next.set(e.target, { index: i, due, waited, delayed, undelayed })
       }
     }
-    // The one picked runs no sooner than the frame after the handler that raised it; the events
-    // queued behind it wait for it.
+    // Selected events wait at least one frame after the handler that raised them.
     for (const [script, e] of next) {
       const { event, notBefore = 0 } = this.queue[e.index]!
       e.due = Math.max(e.due, notBefore, script.clockView.nextEventAt(event))
       e.undelayed = Math.max(e.undelayed, notBefore, script.clockView.nextEventAt(event))
     }
-    // A reset runs when it is due, ahead of an event still waiting for its frame: in-world, a link
-    // message sent just before llResetOtherScript never reached the reset script.
     for (const [script, reset] of resets) {
       const mine = next.get(script)
       if (!mine || reset.due <= mine.due) next.set(script, reset)
@@ -1194,18 +1019,14 @@ export class LinksetClock {
     const early = waited.filter((e) => !raised.includes(e))
     const carried = carriedRezzes(early.filter((e) => this.heldBack(e, since)))
     const [before, after] = aroundCarried(this.byDue(early.filter((e) => !this.heldBack(e, since))), carried, script.language === 'slua')
-    // In-world: a link message the handler sent itself after a wake ran behind the carried click,
-    // ahead of the held-back click, LSL and SLua 2 runs of 2 each.
+    // Self-sent messages after wake run between carried and held-back clicks.
     const behindCarried = carried ? raised.filter((e) => !HELD_ORDER.has(e.event)) : []
     const ahead = before.map(plain)
     const attach = [...after, ...behindCarried].map(plain)
     this.queue.push(...ahead)
     let released = this.release(script, early.filter((e) => this.heldBack(e, since)), false, raised.length ? raised : undefined, attach)
     const rest = raised.filter((e) => !behindCarried.includes(e))
-    // In-world: with no take or detach, a land contact held in the sleep ran inside the click of
-    // the avatar that clicked first in the spin, ahead of the other avatar's click held back from
-    // the spin: touch_start, touch, land_collision_start, touch_end, then the rest of the contact,
-    // LSL and SLua 1 run each.
+    // Without inventory transfer, a held land contact runs inside a spin click ahead of another held-back click.
     const end = ahead.find((e) => e.event === 'touch_end')
     const behind = early.filter((e) => TOUCH_EVENTS.has(e.event) && this.heldBack(e, since))
     const fromSpin = behind.filter((e) => e.event === 'touch_start').length === 1 && behind.some((e) => e.event === 'touch_end') && behind.every((e) => cameUp(e) <= (spunUntil ?? -Infinity))
@@ -1217,9 +1038,7 @@ export class LinksetClock {
       this.queue.splice(this.queue.indexOf(end!), 1, ...inside, end!, ...land.filter((e) => !inside.includes(e)))
     }
     this.fit(rest, MAX_PENDING_EVENTS - this.pending(script) - counted(released), (e) => this.heldBack(e, since))
-    // In-world: a land contact held through a sleep ran land_collision_start, the link message
-    // sent after the wake, a land_collision, the change made after the wake a frame later, then
-    // the other land_collision events and land_collision_end: one per physics step after the wake.
+    // Post-wake land_collision steps pace out one per physics step behind post-wake messages/changes.
     const steps = raised.length ? released.filter((e) => e.event === 'land_collision' || e.event === 'land_collision_end') : []
     this.queue.push(...released.filter((e) => !steps.includes(e)))
     this.queue.push(...rest.filter((e) => !this.heldBack(e, since)).map(plain))
@@ -1232,10 +1051,8 @@ export class LinksetClock {
   }
 
   /**
-   * `events` in queue order, with each one that came up before it fell due, and is due by now,
-   * moved behind those that came up before it fell due. In-world, a child busy in an earlier
-   * handler got a link message sent straight after llUnSit, llSetLinkColor or llBreakLink ahead
-   * of the changed the call raised a frame later.
+   * Sort `events` keeping events raised early ahead of delayed calls (e.g. a link message
+   * sent right after llUnSit/llSetLinkColor/llBreakLink runs before the 1-frame changed event).
    */
   private byDue(events: QueuedEvent[]): QueuedEvent[] {
     const out = [...events]
@@ -1250,23 +1067,17 @@ export class LinksetClock {
   }
 
   /**
-   * When a handler wakes in its middle, the events held back so far join the queue, except
-   * those of a kind that an earlier wake released and that still waits: those stay held back
-   * until the handler ends. In-world, a colour change in each of three sleeps gave two
-   * changed events, and changes held in the first sleep ran ahead of chat from the second.
-   * A sensor result is one kind: a no_sensor held in a second sleep stayed held while the
-   * sensor event released at the first wake waited. They go ahead of the events raised since
-   * the handler last woke: those not in `queued`, the queue as it was at that wake.
+   * Release held events on mid-handler wake except kinds already waiting from an earlier wake
+   * (sensor and no_sensor share one kind; ordered before post-wake events raised since).
    */
   releaseAtWake(script: Script, since: number, queued?: ReadonlySet<QueuedEvent>): void {
     const kind = (e: QueuedEvent) => heldKind(e.event)
     const waited = this.queue.filter((e) => e.target === script && cameUp(e) <= this.now)
     const waiting = new Set(waited.filter((e) => HELD_ORDER.has(e.event) && !this.heldBack(e, since)).map(kind))
-    // In-world: a contact held whole while busy stayed whole through the sleep that followed.
+    // Contacts held whole while busy remain whole through the subsequent sleep.
     const contact = (e: QueuedEvent) => e.busy === true && COLLISION_EVENTS.has(e.event) && this.heldBack(e, since)
     const contactStays = waited.some((e) => contact(e) && waiting.has(kind(e)))
-    // In-world: a click held back behind a carried click stayed behind a listen from a later sleep
-    // and a link message sent after the wake, LSL and SLua 2 runs of 2 each.
+    // Clicks held back behind a carried click stay behind later wake events.
     const held = waited.filter((e) => this.heldBack(e, since) && !waiting.has(kind(e)) && !(contactStays && contact(e)) && !e.carried?.behind)
     const isRaised = (e: QueuedEvent) => queued !== undefined && e.target === script && !queued.has(e)
     const raised = this.queue.filter(isRaised)
@@ -1329,13 +1140,10 @@ export class LinksetClock {
    * sleep is queued even with nothing else held, and takes its room ahead of them.
    */
   private release(script: Script, events: QueuedEvent[], timerWaits: boolean, raised?: ReadonlyArray<QueuedEvent>, attach: ReadonlyArray<QueuedEvent> = []): QueuedEvent[] {
-    // In-world: taken and rezzed or detached and worn twice inside one sleep, SLua ran both clicks
-    // first to last, the held-back one with its touch, 9 runs of 9; three times, last to first
-    // again without that touch, 1 run.
+    // Parity of inventory carries within one sleep flips SLua's held-back touch retention.
     const forward = carriedRezzes(events) % 2 === 0
     if (script.language === 'slua' && !forward) events = events.filter((e) => !e.carried?.lost)
-    // In-world: a handler busy and then asleep ran what it held in the sleep in the held order, a
-    // change held in the busy part among them, unless all of it was held as when busy.
+    // Events held solely while busy stay in arrival order; mixed busy+sleep holds sort by held order.
     const inOrder = events.every((e) => e.busy)
     const merged = mergeHeld(byTimeKeepingTouches(events))
     // The contact goes on past the wake when no end of it was held.
@@ -1344,18 +1152,9 @@ export class LinksetClock {
     const held = kept.map(({ at, target, event, payload }): QueuedEvent => ({ at, target, event, held: false, ...(at > this.now && { raisedAt: this.now }),
       payload: LAND_EVENTS.has(event) ? { ...payload, __here: true } : payload }))
     const carriedAs = new Map(held.flatMap((e, i) => kept[i]!.carried ? [[e, kept[i]!.carried!] as const] : []))
-    // In-world: the touch events carried out of a busy part through a take or a detach, but not
-    // those held back behind one of their kind, ran first after on_rez, in the order they came:
-    // another avatar's touch ran ahead of the touch_start and touch_end of a click on the copy
-    // (LSL 2 runs of 2, SLua 1 run), and a tick that fell due after the wear ran between
-    // fivebot's click and i doll's held-back click (LSL 2 runs of 2).
+    // Carried touch events (excluding held-back clicks) run right after on_rez in arrival order.
     const first = held.filter((e) => carriedAs.has(e) && !carriedAs.get(e)!.behind)
-    // In-world: a land contact held in the sleep, begun before the detach or after the wear, ran
-    // inside fivebot's carried click: touch_start, touch, land_collision_start, touch_end, then
-    // land_collision and land_collision_end, LSL 3 runs of 3; SLua ran all six last to first,
-    // 4 runs of 4. A contact with the platform begun after the wear ran collision_start and
-    // collision ahead of the touch_end, LSL and SLua 3 runs of 3 each. After a take and wear the
-    // land contact ran after the attach instead, LSL and SLua 2 runs of 2 each.
+    // Held land contacts after detach+wear interleave with a single carried click.
     const oneClick = clicksBy(first).size === 1 && first.some((e) => e.event === 'touch_end')
     const contact = !raised && oneClick && [...carriedAs.values()].some((c) => c.behind && c.detached) ? heldContact(held, true) : []
     if (contact.length) {
@@ -1374,54 +1173,30 @@ export class LinksetClock {
       else this.openContacts.delete(script)
     }
     const v = script.clockView
-    // In-world: a 3 s timer, a click in each of two 8 s sleeps in a row -> timer, the first
-    // click, timer, the second click. The ticks that fell due during one sleep give one event,
-    // released with the other held events. With nothing else held the tick is left to
-    // takeNextDue, which gives one tick after several sleeps, as measured on the main grid. A tick
-    // that fell due in a 4 s sleep ran ahead of a link message sent after the wake.
-    // In-world: with the tick from the sleep queued, the 64th of 64 link messages the handler
-    // sent itself after the wake was lost, and 63 all ran after the tick.
+    // An overdue timer tick releases with held events (leaving room ahead of post-wake events); with nothing held, takeNextDue handles it.
     let pending = script.parkedEvents.length + events.length + attach.length
     for (const e of this.queue) if (e.target === script && !raised?.includes(e)) pending++
-    // In-world: a 1 s timer through a handler busy for 6 s and then asleep for 6 s gave two timer
-    // events: the tick held in the busy part stands for those in the sleep.
     const busyTick = events.some((e) => e.busy && e.event === 'timer')
     if ((held.length || raised) && pending < MAX_PENDING_EVENTS && script.running && v.timerIntervalMs > 0 && v.timerNextFireMs <= this.now &&
         !timerWaits && (busyTick || !held.some((e) => e.event === 'timer'))) {
       if (!busyTick) held.push({ at: this.now, target: script, event: 'timer', payload: {}, held: false })
-      // As in takeNextDue: an overdue tick keeps the old schedule if that is still ahead.
-      // In-world: its lag is how late it was at the wake, even when another handler held it longer.
       v.timerFired(this.now)
     }
-    // In-world: a box that fell onto land and was lifted off it while asleep woke to
-    // land_collision_start, one land_collision, the game_control that waited, the other
-    // land_collision events and land_collision_end. A box that slid down a prim onto land woke to
-    // land_collision_start, collision_start, collision, one land_collision, the game_control, a
-    // second land_collision and collision_end: six of eight runs over two probes, three of them
-    // with collision_end come before the land contact. A single land_collision ran behind changed.
+    // Held land collisions slot its first hit after `changed` and second after `game_control`.
     const isLate = lateIn(held)
     const rank = (e: QueuedEvent) => e === lands[0] ? HELD_ORDER.get('changed')! + 0.5
       : e === lands[1] ? HELD_ORDER.get('game_control')! + 0.5
       : isLate(e) ? HELD_ORDER.get('touch_end')! + 0.5
       : e.payload[TOUCH_AHEAD] ? HELD_ORDER.get('touch_start')! - 0.5
-      // In-world: a change held in the sleep, before the detach or after the wear, ran between
-      // fivebot's click and i doll's held-back click, LSL and SLua 1 run each. After a take and
-      // wear, a land contact's first land_collision ran ahead of that click too, LSL and SLua 2
-      // runs of 2 each.
       : carriedAs.get(e)?.behind ? HELD_ORDER.get('changed')! + 0.5 + HELD_ORDER.get(e.event)! / 100 : HELD_ORDER.get(e.event)!
     if (!inOrder) held.sort((a, b) => rank(a) - rank(b))
     else {
-      // Held in the order they came, a late touch_start still runs behind the touch_end held with it.
+      // Held in arrival order, a late touch_start still runs behind its paired touch_end.
       const end = held.map((e) => e.event).lastIndexOf('touch_end')
       const late = end < 0 ? [] : held.slice(0, end).filter(isLate)
       if (late.length) held.splice(0, end + 1, ...held.slice(0, end + 1).filter((e) => !late.includes(e)), ...late)
     }
-    // In-world: the attach of the wear ran right after fivebot's carried click, ahead of a change
-    // held in the sleep and of i doll's held-back click, LSL 8 runs of 8 and SLua 7 of 7, with
-    // and without a land contact. After a take and wear the same, LSL and SLua 4 runs of 4 each,
-    // two of them taken from under a sitter. With no held-back click it ran after the carried
-    // events that came up by the end of the spin and ahead of those from the sleep, and ahead of
-    // a click on the worn object, LSL and SLua 1 to 6 runs per case.
+    // `attach` runs between carried clicks and held-back events.
     if (first.length || attach.length) held.splice(0, held.length, ...first, ...attach, ...held.filter((e) => !first.includes(e)))
     if (carriedAs.size && script.language === 'slua' && !forward) held.splice(0, held.length, ...sluaCarriedOrder(held, carriedAs))
     for (const [i, e] of held.entries()) {
@@ -1429,9 +1204,7 @@ export class LinksetClock {
       const { [LATE_TOUCH_START]: _, [TOUCH_AHEAD]: __, ...payload } = e.payload
       held[i] = { ...e, payload }
     }
-    // In-world: a busy handler's held collision, collision_end and a later contact's
-    // collision_start ran as collision_start, collision, collision_end. With a change held in
-    // the sleep that followed, the change ran first and the contact after it.
+    // Busy-held collisions reorder into collision_start, collision, collision_end.
     const collisions = events.filter((e) => COLLISION_EVENTS.has(e.event))
     if (collisions.length && collisions.every((e) => e.busy)) {
       const slots = held.flatMap((e, i) => COLLISION_EVENTS.has(e.event) ? [i] : [])
@@ -1442,19 +1215,10 @@ export class LinksetClock {
     return held
   }
 
-  /**
-   * Remove every queued event whose target is `script` and that is due by
-   * `upTo` (default: all of them), except events named `keep`. Used on reset
-   * and state change.
-   */
+  /** Remove queued events for `script` due by `upTo`, except names in `keep`. */
   purgeTarget(script: Script, upTo = Infinity, keep: readonly string[] = []): void {
-    // In-world: a script reset during a contact it had held events of got every live
-    // land_collision after the reset.
     if (upTo === Infinity) this.openContacts.delete(script)
-    for (let i = this.queue.length - 1; i >= 0; i--) {
-      const e = this.queue[i]!
-      if (e.target === script && e.at <= upTo && !keep.includes(e.event)) this.queue.splice(i, 1)
-    }
+    this.purgeWhere((e) => e.target === script && e.at <= upTo && !keep.includes(e.event))
   }
 
   /** Remove and return the queued `event`s due by now whose target is `script` and that `match`, in queue order. */
@@ -1466,10 +1230,7 @@ export class LinksetClock {
 
   /** Remove every queued `event` whose target is `script`. */
   purgeEvent(script: Script, event: string): void {
-    for (let i = this.queue.length - 1; i >= 0; i--) {
-      const e = this.queue[i]!
-      if (e.target === script && e.event === event) this.queue.splice(i, 1)
-    }
+    this.purgeWhere((e) => e.target === script && e.event === event)
   }
 }
 
@@ -1554,14 +1315,10 @@ export class ScriptClockView {
   /** When the script's last handler ended, and the event it ran. */
   private lastEnd: { at: number; event: string } | undefined
 
-  /**
-   * A handler ended. In-world, a script ran its queued events one simulator frame apart, the
-   * first a frame after the handler that ran before it ended, in LSL and SLua, each script on
-   * its own: link messages, chat, changed, a timer tick, clicks and collisions alike.
-   */
+  /** Record handler end; per-script queued events wait at least 1 simulator frame behind handler exit in LSL and SLua. */
   handlerEnded(event: string): void {
     if (this.lastEnd?.event === RESTART && this.lastEnd.at === this.linksetClock.now) return
-    this.lastEnd = { at: this.linksetClock.now, event: CHANGED_EVENTS.has(event) ? 'changed' : event }
+    this.lastEnd = { at: this.linksetClock.now, event: changedName(event) }
   }
 
   /** When the script's last handler ended, or a reset started it again. */
@@ -1574,10 +1331,7 @@ export class ScriptClockView {
     return this.lastEnd?.event
   }
 
-  /**
-   * A reset starts the script again now: its next event comes a frame later, whatever ran before,
-   * also when the handler that reset it ends after the reset.
-   */
+  /** A reset starts the script again now: its next event waits one frame after reset. */
   restarted(): void {
     this.lastEnd = { at: this.linksetClock.now, event: RESTART }
   }
@@ -1585,7 +1339,7 @@ export class ScriptClockView {
   /** The earliest time the script may run `event` next. */
   nextEventAt(event: string): number {
     if (!this.lastEnd) return 0
-    const kind = CHANGED_EVENTS.has(event) ? 'changed' : event
+    const kind = changedName(event)
     const frames = kind === this.lastEnd.event && LSL_TWO_FRAMES.has(kind) && this.self().language === 'lsl' ? 2 : 1
     return this.lastEnd.at + frames * SIM_FRAME_MS
   }
@@ -1603,10 +1357,8 @@ export class ScriptClockView {
   }
 
   /**
-   * A delayed event runs. In-world, under llMinEventDelay(0.105) with a 0.1 s timer and a 0.1 s
-   * repeating sensor, a tick and the sensor result ran on frames 5 and 6, then 10 and 11: the
-   * delay counts from the frame it last let events through, on simulator frames, and every
-   * delayed event due by then goes through with it, a frame apart.
+   * Under llMinEventDelay, a delayed event runs on whole simulator frames from the previous
+   * delayed batch, firing queued delayed events at that boundary a frame apart.
    */
   delayedEventRan(): void {
     if (this.now < this.delayedUntilMs) return
@@ -1693,18 +1445,13 @@ export class ScriptClockView {
     const from = late === undefined && !follows ? restartAt : at
     this.timerNextFireMs = kept > at ? kept : from + this.timerIntervalMs
     this.timerFramesFromMs = kept > at ? keptFrom : from
-    // In-world: a tick held through one interval, by a sleep or llMinEventDelay, kept the
-    // schedule and left its lateness as the lag; one held through more left neither.
+    // Held ticks waiting <= 1 interval keep schedule and carry lateness as lag; > 1 interval drop lag.
     if (late === undefined) {
       this.timerLate(kept > at ? (passed ?? lagAt) - due : 0)
       return
     }
-    // A start that missed more than one tick leaves no lag, and nor does a tick that ran after
-    // the next was due on the schedule it had, unless a tick follows it: then the start's lag
-    // stays until that tick runs. In-world, a timer set again in the caught-up tick after a 4, 5
-    // or 6 s sleep queued at a start 1 s late came 1 s early. A tick a call made due leaves how
-    // late it was, unless that is a full interval or more: in-world, a 1 s timer due 2 s before
-    // it ran left none.
+    // Overdue restart ticks drop lag if missed by > 1 interval unless followed immediately by an owed tick;
+    // a llSetTimerEvent call before a caught-up tick drops lag when overdue >= 1 interval.
     const overdue = !bySet && at >= this.owedNextMs
     const lags = bySet ? kept > at : !overdue || this.owedWhileStopped
     this.timerLagMs = lags && this.owedTickLags ? Math.max(0, (overdue ? this.owedStartMs : passed ?? lagAt) - late) : 0
@@ -1715,10 +1462,7 @@ export class ScriptClockView {
       this.timerFramesFromMs = this.owedStartMs
     }
     if (bySet || (setDue === undefined && !this.owedWhileStopped)) return
-    // In-world: after a start that missed more than one tick, the next came an interval after the
-    // start, and after a call before the caught-up tick ran, on the call's schedule. A script that
-    // slept in a waiting handler while that tick fell due woke to the caught-up tick and then that
-    // one. One stopped during its own sleep woke to one, unless a waiting handler set the timer.
+    // Restarting after multiple missed ticks runs the caught-up tick then another one interval from start (or call schedule).
     const running = setDue ?? (kept > this.owedStartMs ? kept : this.owedStartMs + this.timerIntervalMs)
     this.timerNextFireMs = running
     this.timerFramesFromMs = setDue !== undefined ? this.setFramesFromMs : kept > this.owedStartMs ? keptFrom : this.owedStartMs
@@ -1764,10 +1508,7 @@ export class ScriptClockView {
     }
     this.timerNextFireMs = this.now
     this.timerFramesFromMs = this.now
-    // In-world: an LSL script started with llSetScriptState has the lag from the start, also when
-    // a waiting event turns the timer off before the tick; with more than one tick missed it has
-    // none. Neither had a crashed script that came back in a rez. An SLua script's timer, which
-    // LLTimers sets, lags the same way.
+    // LSL scripts started via llSetScriptState and SLua LLTimers carry single-interval lag unless >1 tick missed or revived from crash.
     this.owedBySet = false
     this.timerPassedAt = undefined
     this.owedStartMs = this.now
@@ -1782,8 +1523,7 @@ export class ScriptClockView {
       this.cancelTimer()
       return
     }
-    // A tick that fell due and has not run yet still runs, and leaves how late it ran as the lag.
-    // In-world: one that follows a caught-up tick did not run once that tick's handler set the timer.
+    // Pending unfollowed tick still fires and sets lag; ticks following a caught-up tick skip once restarted.
     if (this.timerIntervalMs > 0 && this.timerNextFireMs <= this.now && this.timerLateDueMs === undefined && !this.followsOwed) {
       // Its due time is bookkeeping: a copy in inventory drops it, and with it the lag.
       const passed = this.timerPassedAt === undefined ? {} : { __passedAt: this.timerPassedAt }
@@ -1819,11 +1559,7 @@ export class ScriptClockView {
     return this.minEventDelayMs > 0 && !this.touchAfterStart ? this.touchDelayedUntilMs : 0
   }
 
-  /**
-   * Under llMinEventDelay, held `touch` events are spaced from `touch_start` and from each other,
-   * in whole simulator frames. In-world: under llMinEventDelay(0.3) a held click's touch events
-   * came 0.311 s apart, under 0.25 0.267 s, under 0.5 0.511 s.
-   */
+  /** Held `touch` events are spaced from `touch_start` and each other in whole simulator frames (e.g. 0.3 s delay -> ~0.311 s, 0.25 s -> ~0.267 s). */
   touchDelivered(event: string): void {
     if (event === 'touch_start') {
       this.touchDelayedUntilMs = this.now + sleepFrames(this.minEventDelayMs)
@@ -1839,7 +1575,7 @@ export class ScriptClockView {
     this.minEventDelayMs = Math.max(0, ms)
     this.delayedUntilMs = this.now + sleepFrames(this.minEventDelayMs)
     this.delayPassedMs = -Infinity
-    // In-world: llMinEventDelay(1.0) in touch_start held a held click's second touch until 1.0 s after the call.
+    // A delay set inside touch_start delays the second held touch until delayedUntilMs.
     this.touchDelayedUntilMs = this.delayedUntilMs
   }
 
@@ -1873,7 +1609,7 @@ export class ScriptClockView {
 
   pauseForInventory(): void {
     this.inventorySince = this.now
-    // In-world: a worn script detached during a timer lag and worn again had none.
+    // Detaching and re-wearing clears accumulated timer lag.
     this.timerLagMs = 0
     this.timerPassedAt = undefined
     this.followsOwed = false

@@ -1,12 +1,13 @@
 import type { Linkset } from '../linkset.js'
 import type { Prim } from '../prim.js'
 import type { WorldAvatar } from '../world.js'
-import type { RlvParsedCommand } from './classifier.js'
+import type { RlvParsedCommand } from './parser.js'
 import type { RlvProfile } from './profiles.js'
 import { getRlvAttachmentPoint, getRlvAttachmentGroup, RLV_ATTACHMENT_POINTS, isRlvAttachmentBridge, getRlvSavedPoint, rlvForceDetachBlock } from './attachments.js'
 import { isRlvBodypart, isRlvStrippable, isRlvInventoryWearLocked } from './outfit.js'
 import { isRlvDetachLocked as locked, isRlvPointLocked } from './detach.js'
 import { kokuaPoint, collectRlvWearItems, getRlvInventoryFolder, resolveRlvThisFolders, RLV_WEARABLE_TYPES, type RlvInventoryEntry } from './inventory.js'
+import { isRlvUuid, wornAttachments } from './common.js'
 
 export interface RlvForceWearItemResult {
   readonly itemId: string
@@ -284,15 +285,15 @@ export function dispatchForceRemoveCommand(issuer: Linkset, prim: Prim, avatar: 
   const recursive = parsed.behaviour === 'detachall' || parsed.behaviour === 'detachallthis'
   if (thisForm && selectedFolders === undefined) { record(profile === 'rlva' ? 'failed-option' : 'no-op'); return true }
   const point = getRlvAttachmentPoint(option)
-  const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(option)
+  const uuid = isRlvUuid(option, true)
   // Shared folders take precedence over group names, but not points or UUIDs.
   const group = profile === 'rlva' && folderId === undefined ? getRlvAttachmentGroup(option) : undefined
   if (!thisForm && folderRemoval && parsed.behaviour !== 'remoutfit' && !recursive && (!option || point !== undefined || uuid || group)) {
-    const objects = issuer.peers.filter(object => !object.dead && object.attachment?.avatar.toLowerCase() === avatar.key.toLowerCase() &&
+    const objects = wornAttachments(issuer.peers, avatar.key).filter(object =>
       (!uuid || profile === 'rlv' || object.owner.toLowerCase() === avatar.key.toLowerCase()) &&
       (!option || (uuid ? (profile === 'rlva' ? object.prims.slice(0, 1) : object.prims).some(p => p.key.toLowerCase() === option)
         : group ? RLV_ATTACHMENT_POINTS.some(point => point.id === object.attachment!.point && group.includes(point.group))
-        : object.attachment.point === point)))
+        : object.attachment!.point === point)))
     const decisions = objects.map(object => ({ object, reason: rlvForceDetachBlock(avatar, object),
       itemId: inventory.attachmentItem(object.prims[0]!.key)?.id ?? object.prims[0]!.key }))
     record('no-op')

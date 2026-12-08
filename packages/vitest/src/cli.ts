@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-import * as fs from 'node:fs'
 import * as path from 'node:path'
-import type { CoverageReport } from '@rezless/vm'
 import { renderConsoleSummary } from './format/console.js'
 import { aggregateReports } from './coverage-aggregate.js'
+import { clearWorkerDumps, defaultDumpDir, readWorkerDumps } from './coverage-registry.js'
 import { splitByLanguage, writeCoverage } from './coverage-write.js'
 
 interface Options {
@@ -19,7 +18,7 @@ function parseArgs(argv: ReadonlyArray<string>): Options {
   const opts: Options = {
     outputDir: path.join(process.cwd(), 'coverage', 'lsl'),
     sluaOutputDir: path.join(process.cwd(), 'coverage', 'slua'),
-    dumpDir: process.env['LSL_COVERAGE_DIR'] ?? path.join(process.cwd(), '.rezless-coverage'),
+    dumpDir: defaultDumpDir(),
     keepDumps: false,
     silent: false,
     includeFixtures: false,
@@ -34,24 +33,35 @@ function parseArgs(argv: ReadonlyArray<string>): Options {
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
-    if (a === '--output' || a === '-o') {
-      opts.outputDir = requireValue(a, i)
-      i++
-    } else if (a === '--slua-output') {
-      opts.sluaOutputDir = requireValue(a, i)
-      i++
-    } else if (a === '--dump-dir') {
-      opts.dumpDir = requireValue(a, i)
-      i++
-    } else if (a === '--keep-dumps') opts.keepDumps = true
-    else if (a === '--silent') opts.silent = true
-    else if (a === '--include-fixtures' || a === '--include-inline') opts.includeFixtures = true
-    else if (a === '-h' || a === '--help') {
-      process.stdout.write(USAGE)
-      process.exit(0)
-    } else {
-      process.stderr.write(`unknown argument: ${a}\n${USAGE}`)
-      process.exit(2)
+    switch (a) {
+      case '--output':
+      case '-o':
+        opts.outputDir = requireValue(a, i++)
+        break
+      case '--slua-output':
+        opts.sluaOutputDir = requireValue(a, i++)
+        break
+      case '--dump-dir':
+        opts.dumpDir = requireValue(a, i++)
+        break
+      case '--keep-dumps':
+        opts.keepDumps = true
+        break
+      case '--silent':
+        opts.silent = true
+        break
+      case '--include-fixtures':
+      case '--include-inline':
+        opts.includeFixtures = true
+        break
+      case '-h':
+      case '--help':
+        process.stdout.write(USAGE)
+        process.exit(0)
+        break
+      default:
+        process.stderr.write(`unknown argument: ${a}\n${USAGE}`)
+        process.exit(2)
     }
   }
   return opts
@@ -82,26 +92,12 @@ Workflow:
   pnpm exec rezless-coverage
 `
 
-function readDumps(dumpDir: string): CoverageReport[] {
-  if (!fs.existsSync(dumpDir)) return []
-  const out: CoverageReport[] = []
-  for (const name of fs.readdirSync(dumpDir)) {
-    if (!name.endsWith('.json')) continue
-    const full = path.join(dumpDir, name)
-    try {
-      const parsed = JSON.parse(fs.readFileSync(full, 'utf8')) as CoverageReport[]
-      for (const r of parsed) out.push(r)
-    } catch (e) {
-      process.stderr.write(`rezless-coverage: skipping malformed dump ${full}: ${(e as Error).message}\n`)
-    }
-  }
-  return out
-}
-
 function main(): void {
   const opts = parseArgs(process.argv.slice(2))
 
-  const dumps = readDumps(opts.dumpDir)
+  const dumps = readWorkerDumps(opts.dumpDir, (full, err) => {
+    process.stderr.write(`rezless-coverage: skipping malformed dump ${full}: ${err.message}\n`)
+  })
   if (dumps.length === 0) {
     process.stderr.write(
       `rezless-coverage: no dumps found in ${opts.dumpDir}.\n` +
@@ -132,17 +128,7 @@ function main(): void {
     process.stdout.write('\n' + written.map((file) => `Wrote ${file}\n`).join(''))
   }
 
-  if (!opts.keepDumps) {
-    for (const name of fs.readdirSync(opts.dumpDir)) {
-      if (name.endsWith('.json')) {
-        try {
-          fs.unlinkSync(path.join(opts.dumpDir, name))
-        } catch {
-          /* ignore */
-        }
-      }
-    }
-  }
+  if (!opts.keepDumps) clearWorkerDumps(opts.dumpDir)
 }
 
 main()

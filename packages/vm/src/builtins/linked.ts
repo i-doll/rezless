@@ -1,5 +1,5 @@
 import type { BuiltinImpl } from '../runtime.js'
-import { LINK_THIS } from '../linkset.js'
+import { LINK_THIS } from '../generated/constants.js'
 
 /**
  * Captured llMessageLinked invocation. The per-script state.linkedMessages

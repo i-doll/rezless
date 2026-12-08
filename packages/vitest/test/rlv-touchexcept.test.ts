@@ -114,3 +114,28 @@ it('keeps unsupported forms inspectable and advertises the implemented forms', a
   }
   expect(getRlvCommands('rlva', 'touch;add')).toBe('fartouch;touchall;touchattach;touchattachother;touchattachself;touchfar;touchhud;touchme;touchthis;touchworld;setoverlay_touch')
 })
+
+it('applies RLVa global grant clearance across issuers and permissive rules', async () => {
+  const pair = await loadRlvPair({ source: controller })
+  for (const profile of ['rlv', 'rlva'] as const) {
+    const f = pair[profile]
+    f.script.start()
+    const t = await target(f)
+    command(f, '@touchworld=n,permissive=n')
+    t.issue('child', `@touchworld:${t.root.key}=n`)
+    if (profile === 'rlva') {
+      expect(f.touch(t.child).status).toBe('touched')
+    } else {
+      expect(f.touch(t.child)).toMatchObject({ status: 'blocked', reason: 'touchworld' })
+    }
+    command(f, '@clear')
+    t.issue('child', '@clear')
+    command(f, '@touchworld_sec=n')
+    t.issue('child', `@touchworld:${t.root.key}=n`)
+    if (profile === 'rlva') {
+      expect(f.touch(t.child).status).toBe('touched')
+    } else {
+      expect(f.touch(t.child)).toMatchObject({ status: 'blocked', reason: 'touchworld_sec' })
+    }
+  }
+})

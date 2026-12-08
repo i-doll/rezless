@@ -3,6 +3,7 @@ import type { WorldAvatar } from '../world.js'
 import { isRlvDetachLocked, isRlvPointLocked } from './detach.js'
 import { isRlvStrippable } from './outfit.js'
 import type { ViewerState } from './profiles.js'
+import { wornAttachments } from './common.js'
 
 /** Firestorm RLVa 2.4.2 reference defaults. Lock-filter setting overrides are unsupported. */
 export const RLVA_ATTACHMENT_SETTINGS = Object.freeze({ hideLockedAttachments: false })
@@ -116,11 +117,10 @@ export function getRlvAttachmentReply(linkset: Linkset, viewer: ViewerState,
   if (behaviour !== 'getattach' && (!['getattachnames', 'getaddattachnames', 'getremattachnames'].includes(behaviour) || profile !== 'rlva')) return undefined
   const avatarKey = avatar.toLowerCase()
   const bridge = profile === 'rlva' ? bridges.get(viewer) : undefined
-  const occupied = new Set(linkset.peers.filter(worn => !worn.dead && worn.attachment &&
-    worn.attachment.avatar.toLowerCase() === avatarKey &&
+  const occupied = new Set(wornAttachments(linkset.peers, avatar)
     // Only a registered valid bridge at Center 2 is subtracted. An ordinary
     // attachment with the same name or a missing bridge changes nothing.
-    !(worn.attachment.point === 31 && worn.prims[0]!.key.toLowerCase() === bridge))
+    .filter(worn => !(worn.attachment!.point === 31 && worn.prims[0]!.key.toLowerCase() === bridge))
     .map(worn => worn.attachment!.point))
   if (behaviour !== 'getattach') {
     const selectedGroups = getRlvAttachmentGroup(option)

@@ -4,6 +4,7 @@ import type { World, WorldAvatar } from '../world.js'
 import type { ViewerProfile } from './profiles.js'
 import type { RlvRestriction } from './restrictions.js'
 import { getRlvViewerState } from './viewstate.js'
+import { createAvatarLog, liveLinkset } from './common.js'
 
 export function paySupport(profile: ViewerProfile, behaviour: string, option: string): RlvRestriction['support'] | undefined {
   if (behaviour !== 'pay' && behaviour !== 'buy') return undefined
@@ -41,21 +42,17 @@ export interface AvatarBuyAction {
 export interface AvatarPayOptions {
   readonly menu?: boolean
 }
-const payments = new WeakMap<WorldAvatar, readonly AvatarPayAction[]>()
-const purchases = new WeakMap<WorldAvatar, readonly AvatarBuyAction[]>()
+const payments = createAvatarLog<AvatarPayAction>()
+const purchases = createAvatarLog<AvatarBuyAction>()
 const sales = new WeakMap<Prim, ObjectSale>()
-export const avatarPayLog = (avatar: WorldAvatar): readonly AvatarPayAction[] => payments.get(avatar) ?? Object.freeze([])
-export const avatarBuyLog = (avatar: WorldAvatar): readonly AvatarBuyAction[] => purchases.get(avatar) ?? Object.freeze([])
+export const avatarPayLog = payments.get
+export const avatarBuyLog = purchases.get
 
-function livePrim(world: World, prim: Prim): boolean {
-  const object = prim.linkset
-  return !!object && !object.dead && object.world === world && world.linksets.includes(object) && object.prims.includes(prim)
-}
 const validAmount = (amount: number) => Number.isInteger(amount) && amount >= 0 && amount <= 2147483647
 
 /** Set explicit simulator sale information for a live object's root. */
 export function setObjectSale(world: World, prim: Prim, sale: ObjectSale | null): void {
-  if (!livePrim(world, prim)) throw new Error('Sale target must be a live object in this World')
+  if (!liveLinkset(world, prim)) throw new Error('Sale target must be a live object in this World')
   const root = prim.linkset!.prims[0]!
   if (sale === null) { sales.delete(root); return }
   if (!['original', 'copy', 'contents'].includes(sale.type) || !validAmount(sale.price)) throw new Error('Invalid object sale')
@@ -76,13 +73,10 @@ function nameDenials(avatar: WorldAvatar, recipient: string): readonly RlvRestri
 export function attemptAvatarPay(world: World, avatar: WorldAvatar, target: Prim | WorldAvatar, amount: number, options: AvatarPayOptions = {}): AvatarPayAction {
   let recipient: string | undefined
   let kind: AvatarPayAction['kind']
-  const record = (status: AvatarPayAction['status'], reason?: string, restrictions: readonly RlvRestriction[] = []): AvatarPayAction => {
-    const result: AvatarPayAction = Object.freeze({ action: 'pay', target: target.key, amount, status,
+  const record = (status: AvatarPayAction['status'], reason?: string, restrictions: readonly RlvRestriction[] = []) =>
+    payments.append(avatar, { action: 'pay', target: target.key, amount, status,
       ...(recipient ? { recipient } : {}), ...(kind ? { kind } : {}), ...(reason ? { reason } : {}),
       restrictions: Object.freeze([...restrictions]) })
-    payments.set(avatar, Object.freeze([...avatarPayLog(avatar), result]))
-    return result
-  }
   if (!world.avatars.includes(avatar)) return record('unsupported', 'avatar')
   if (!validAmount(amount)) return record('unsupported', 'amount')
   let prim: Prim | undefined
@@ -91,8 +85,8 @@ export function attemptAvatarPay(world: World, avatar: WorldAvatar, target: Prim
     recipient = target.key
     kind = 'avatar'
   } else {
-    if (!livePrim(world, target)) return record('unsupported', 'target')
-    const object = target.linkset!
+    const object = liveLinkset(world, target)
+    if (!object) return record('unsupported', 'target')
     const wearer = object.attachment && world.avatars.find(a => a.key.toLowerCase() === object.attachment!.avatar.toLowerCase())
     if (object.attachment && !wearer) return record('unsupported', 'target')
     if (options.menu && wearer === avatar) return record('unsupported', 'not-payable')
@@ -122,16 +116,14 @@ export function attemptAvatarPay(world: World, avatar: WorldAvatar, target: Prim
 /** Capture a viewer purchase request. Settlement and inventory delivery are external. */
 export function attemptAvatarBuy(world: World, avatar: WorldAvatar, prim: Prim): AvatarBuyAction {
   let sale: ObjectSale | undefined
-  const record = (status: AvatarBuyAction['status'], reason?: string, restrictions: readonly RlvRestriction[] = []): AvatarBuyAction => {
-    const result: AvatarBuyAction = Object.freeze({ action: 'buy', target: prim.key, status,
+  const record = (status: AvatarBuyAction['status'], reason?: string, restrictions: readonly RlvRestriction[] = []) =>
+    purchases.append(avatar, { action: 'buy', target: prim.key, status,
       ...(sale ? { sale } : {}), ...(reason ? { reason } : {}), restrictions: Object.freeze([...restrictions]) })
-    purchases.set(avatar, Object.freeze([...avatarBuyLog(avatar), result]))
-    return result
-  }
   if (!world.avatars.includes(avatar)) return record('unsupported', 'avatar')
-  if (!livePrim(world, prim)) return record('unsupported', 'target')
-  if (prim.linkset!.attachment) return record('unsupported', 'attachment')
-  sale = sales.get(prim.linkset!.prims[0]!)
+  const object = liveLinkset(world, prim)
+  if (!object) return record('unsupported', 'target')
+  if (object.attachment) return record('unsupported', 'attachment')
+  sale = sales.get(object.prims[0]!)
   if (!sale) return record('unsupported', 'not-for-sale')
   const blocks = denials(avatar, 'buy')
   return blocks.length ? record('blocked', 'buy', blocks) : record('requested')

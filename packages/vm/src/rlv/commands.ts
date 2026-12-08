@@ -1,28 +1,22 @@
-import { dispatchDistanceRestrictionCommand } from './sit.js'
+import { dispatchDistanceRestrictionCommand, dispatchStandtpRestrictionCommand, dispatchSeatingCommand, getRlvSitId } from './sit.js'
 import { dispatchEnvironmentCommand } from './environment.js'
 import { dispatchGroupCommand } from './group.js'
 import { dispatchDebugCommand } from './debug.js'
 import { dispatchMovementCommand } from './movement.js'
 import { dispatchTouchCommand } from './touch.js'
 import { dispatchRenderCommand } from './viewstate.js'
-import { sendRestrictionNotifications } from './notify.js'
-import type { RlvParsedCommand } from './classifier.js'
 import { dispatchTeleportCommand } from './teleport.js'
-import { classifyRlvCommand, rlvIntegerPrefix } from './classifier.js'
-import { classifyRlvUnsupported } from './classifier.js'
+import { classifyRlvCommand, classifyRlvUnsupported, parseRlvCommand, rlvIntegerPrefix, type RlvParsedCommand } from './parser.js'
 import { getRlvCommandCoverage, getRlvCommands } from './getcommand.js'
 import { dispatchForceRemoveCommand, dispatchForceWearCommand } from './forcewear.js'
 import { dispatchDetachCommand } from './detach.js'
 import { dispatchCameraCommand, getRlvCameraReply } from './camera.js'
-import { dispatchRestrictionCommand, isKokuaNamedReply } from './restrictions.js'
+import { dispatchRestrictionCommand, getRlvStatus, isKokuaNamedReply } from './restrictions.js'
 import { findRlvFolders, getRlvWornPath } from './findfolder.js'
 import { getRlvOutfitNames, getRlvOutfitReply } from './outfit.js'
 import { getRlvInventoryList } from './inventory.js'
-import { getRlvStatus } from './status.js'
-import { dispatchStandtpRestrictionCommand, dispatchSeatingCommand, getRlvSitId } from './sit.js'
 import { getRlvAttachmentPoint, getRlvAttachmentReply } from './attachments.js'
-import { parseRlvCommand } from './parser.js'
-import { isValidReplyChannel, sendViewerReply } from './reply.js'
+import { isValidReplyChannel, replyAndLog, sendRestrictionNotifications } from './reply.js'
 import type { Linkset } from '../linkset.js'
 import type { Prim } from '../prim.js'
 import type { WorldAvatar } from '../world.js'
@@ -98,9 +92,8 @@ export function dispatchViewerCommand(linkset: Linkset, prim: Prim, message: str
     if (parsed && query && parsed.behaviour === 'getcommand' && viewer.profile === 'rlva') {
       const type = parsed.option.split(';')[1] ?? ''
       const invalid = !['', 'any', 'add', 'force', 'reply'].includes(type)
-      const reply = sendViewerReply(linkset, avatar, channel, getRlvCommands(viewer.profile, parsed.option)!, command)!
-      viewer.commandLog.push({ command, sourcePrim: prim.key, parsed, status: 'replied', reply,
-        ...(invalid ? { outcome: 'invalid-option' as const } : {}) })
+      replyAndLog(linkset, prim, avatar, channel, getRlvCommands(viewer.profile, parsed.option)!, command, parsed,
+        invalid ? 'invalid-option' : undefined)
       if (invalid) viewer.diagnostics.push({ command, reason: 'unsupported', detail: 'invalid-option: Unknown discovery type; the viewer delivers an empty reply.' })
       continue
     }
@@ -112,9 +105,7 @@ export function dispatchViewerCommand(linkset: Linkset, prim: Prim, message: str
         viewer.commandLog.push({ command, sourcePrim: prim.key, parsed, status: 'unsupported', outcome: 'unsupported-form' })
         viewer.diagnostics.push({ command, reason: 'unsupported', detail: 'Outfit-layer paths require an outfit fixture.' })
       } else {
-        const reply = sendViewerReply(linkset, avatar, channel, result.text, command)!
-        viewer.commandLog.push({ command, sourcePrim: prim.key, parsed, status: 'replied', reply,
-          ...(result.failedOption ? { outcome: 'failed-option' as const } : {}) })
+        replyAndLog(linkset, prim, avatar, channel, result.text, command, parsed, result.failedOption ? 'failed-option' : undefined)
       }
       continue
     }
@@ -124,17 +115,14 @@ export function dispatchViewerCommand(linkset: Linkset, prim: Prim, message: str
     if (parsed && query) {
       const result = getRlvOutfitNames(viewer, parsed.behaviour, parsed.option)
       if (result !== undefined) {
-        const reply = sendViewerReply(linkset, avatar, channel, result.text, command)!
-        viewer.commandLog.push({ command, sourcePrim: prim.key, parsed, status: 'replied', reply,
-          ...(result.failedOption ? { outcome: 'failed-option' as const } : {}) })
+        replyAndLog(linkset, prim, avatar, channel, result.text, command, parsed,
+          result.failedOption ? 'failed-option' : undefined)
         continue
       }
     }
     if (parsed && query && (parsed.behaviour === 'getoutfit' || parsed.behaviour === 'getinvworn')) {
       const result = getRlvOutfitReply(viewer.profile, viewer.inventory, linkset, parsed.behaviour, parsed.option, avatar.key)
-      const reply = sendViewerReply(linkset, avatar, channel, result.text, command)!
-      viewer.commandLog.push({ command, sourcePrim: prim.key, parsed, status: 'replied', reply,
-        ...(result.failedOption ? { outcome: 'failed-option' as const } : {}) })
+      replyAndLog(linkset, prim, avatar, channel, result.text, command, parsed, result.failedOption ? 'failed-option' : undefined)
       continue
     }
     if (parsed && query && ['getattach', 'getattachnames', 'getaddattachnames', 'getremattachnames'].includes(parsed.behaviour)) {
@@ -142,9 +130,7 @@ export function dispatchViewerCommand(linkset: Linkset, prim: Prim, message: str
       if (attachmentText !== undefined) {
         const failedOption = viewer.profile === 'rlva' && parsed.behaviour === 'getattach' &&
           !!parsed.option && getRlvAttachmentPoint(parsed.option) === undefined
-        const reply = sendViewerReply(linkset, avatar, channel, attachmentText, command)!
-        viewer.commandLog.push({ command, sourcePrim: prim.key, parsed, status: 'replied', reply,
-          ...(failedOption ? { outcome: 'failed-option' as const } : {}) })
+        replyAndLog(linkset, prim, avatar, channel, attachmentText, command, parsed, failedOption ? 'failed-option' : undefined)
         continue
       }
     }
@@ -167,19 +153,17 @@ export function dispatchViewerCommand(linkset: Linkset, prim: Prim, message: str
       }
     }
     if (text === undefined && parsed && !malformed && dispatchRestrictionCommand(viewer, prim, parsed, command)) continue
-    const entry = { command, sourcePrim: prim.key, ...(parsed ? { parsed } : {}) }
     if (text === undefined) {
       const status = malformed ? 'malformed' : 'unsupported'
-      viewer.commandLog.push({ ...entry, status })
+      viewer.commandLog.push({ command, sourcePrim: prim.key, ...(parsed ? { parsed } : {}), status })
       viewer.diagnostics.push({ command, reason: status, detail: malformed
         ? 'Invalid command syntax or parameter for this viewer profile.'
         : 'This command form has no implemented effect. Version replies require a supported reply channel.' })
       continue
     }
-    const reply = sendViewerReply(linkset, avatar, channel!, text, command)!
-    viewer.commandLog.push({ ...entry, status: 'replied', reply,
-      ...(viewer.profile === 'rlva' && parsed?.option && ['getcam_fov', 'getcam_fovmin', 'getcam_fovmax'].includes(parsed.behaviour)
-        ? { outcome: 'failed-option' as const } : {}) })
+    replyAndLog(linkset, prim, avatar, channel!, text, command, parsed!,
+      viewer.profile === 'rlva' && parsed?.option && ['getcam_fov', 'getcam_fovmin', 'getcam_fovmax'].includes(parsed.behaviour)
+        ? 'failed-option' : undefined)
   }
 }
 

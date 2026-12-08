@@ -43,71 +43,41 @@ function resolveIndex(idx: number, len: number): number {
   return idx
 }
 
-/** llList2Integer(list l, integer i) — element coerced to integer (0 default). */
-export const llList2Integer: BuiltinImpl = (_ctx, args) => {
-  const l = args[0] as ReadonlyArray<LslValue> | undefined
-  if (!l) return 0
-  const i = resolveIndex((args[1] as number | undefined) ?? 0, l.length)
-  if (i < 0) return 0
+function listElement<T extends LslValue>(
+  fallback: T,
+  read: (l: ReadonlyArray<LslValue>, i: number) => T,
+): BuiltinImpl {
+  return (_ctx, args) => {
+    const l = args[0] as ReadonlyArray<LslValue> | undefined
+    if (!l) return fallback
+    const i = resolveIndex((args[1] as number | undefined) ?? 0, l.length)
+    return i < 0 ? fallback : read(l, i)
+  }
+}
+
+export const llList2Integer = listElement(0, (l, i) => {
   const v = l[i]
   if (typeof v === 'number') return floatToInteger(v)
   // Mono reads a key element as 0, whatever its text.
-  if (typeof v === 'string') return listElementType(l, i) === 'key' ? 0 : parseLslInteger(v)
-  return 0
-}
+  return typeof v === 'string' && listElementType(l, i) !== 'key' ? parseLslInteger(v) : 0
+})
 
-export const llList2Float: BuiltinImpl = (_ctx, args) => {
-  const l = args[0] as ReadonlyArray<LslValue> | undefined
-  if (!l) return 0
-  const i = resolveIndex((args[1] as number | undefined) ?? 0, l.length)
-  if (i < 0) return 0
+export const llList2Float = listElement(0, (l, i) => {
   const v = l[i]
   if (typeof v === 'number') return v
-  if (typeof v === 'string') {
-    // Mono reads a key element as 0.0, whatever its text.
-    if (listElementType(l, i) === 'key') return 0
-    // As a (float) cast: parsed and rounded to float32.
-    return coerce({ type: 'string', value: v }, 'float').value as number
-  }
-  return 0
-}
+  if (typeof v !== 'string' || listElementType(l, i) === 'key') return 0
+  return coerce({ type: 'string', value: v }, 'float').value as number
+})
 
-export const llList2String: BuiltinImpl = (_ctx, args) => {
-  const l = args[0] as ReadonlyArray<LslValue> | undefined
-  if (!l) return ''
-  const i = resolveIndex((args[1] as number | undefined) ?? 0, l.length)
-  if (i < 0) return ''
-  return formatListElement(l[i]!, listElementType(l, i))
-}
+export const llList2String = listElement('', (l, i) => formatListElement(l[i]!, listElementType(l, i)))
 
-export const llList2Key: BuiltinImpl = (_ctx, args) => {
-  const l = args[0] as ReadonlyArray<LslValue> | undefined
-  if (!l) return ''
-  const i = resolveIndex((args[1] as number | undefined) ?? 0, l.length)
-  if (i < 0) return ''
-  const v = l[i]
-  return typeof v === 'string' ? v : ''
-}
+export const llList2Key = listElement('', (l, i) => (typeof l[i] === 'string' ? (l[i] as string) : ''))
 
 const ENTRY_TYPES: Partial<Record<LslType, number>> = {
-  integer: 1,
-  float: 2,
-  string: 3,
-  key: 4,
-  vector: 5,
-  rotation: 6,
+  integer: 1, float: 2, string: 3, key: 4, vector: 5, rotation: 6,
 }
 
-/**
- * llGetListEntryType(list src, integer index) — the TYPE_* constant of an
- * element, or TYPE_INVALID (0) out of range. Elements with no recorded type
- * are judged by their value, so a whole number reads as an integer.
- */
-export const llGetListEntryType: BuiltinImpl = (_ctx, args) => {
-  const l = args[0] as ReadonlyArray<LslValue> | undefined
-  if (!l) return 0
-  const i = resolveIndex((args[1] as number | undefined) ?? 0, l.length)
-  if (i < 0) return 0
+export const llGetListEntryType = listElement(0, (l, i) => {
   const recorded = listElementType(l, i)
   if (recorded) return ENTRY_TYPES[recorded] ?? 0
   const v = l[i]
@@ -116,25 +86,11 @@ export const llGetListEntryType: BuiltinImpl = (_ctx, args) => {
   if (isRotation(v as Rotation)) return 6
   if (isVector(v as Vector)) return 5
   return 0
-}
+})
 
-export const llList2Vector: BuiltinImpl = (_ctx, args) => {
-  const l = args[0] as ReadonlyArray<LslValue> | undefined
-  if (!l) return ZERO_VECTOR
-  const i = resolveIndex((args[1] as number | undefined) ?? 0, l.length)
-  if (i < 0) return ZERO_VECTOR
-  const v = l[i]
-  return isVector(v as Vector) ? (v as Vector) : ZERO_VECTOR
-}
+export const llList2Vector = listElement(ZERO_VECTOR, (l, i) => (isVector(l[i] as Vector) ? (l[i] as Vector) : ZERO_VECTOR))
 
-export const llList2Rot: BuiltinImpl = (_ctx, args) => {
-  const l = args[0] as ReadonlyArray<LslValue> | undefined
-  if (!l) return ZERO_ROTATION
-  const i = resolveIndex((args[1] as number | undefined) ?? 0, l.length)
-  if (i < 0) return ZERO_ROTATION
-  const v = l[i]
-  return isRotation(v as Rotation) ? (v as Rotation) : ZERO_ROTATION
-}
+export const llList2Rot = listElement(ZERO_ROTATION, (l, i) => (isRotation(l[i] as Rotation) ? (l[i] as Rotation) : ZERO_ROTATION))
 
 /**
  * Whether `start..end` is an exclusion range: after counting negative indexes
@@ -570,30 +526,20 @@ export const llListFindListNext: BuiltinImpl = (_ctx, args) => {
   const test = (args[1] as ReadonlyArray<LslValue> | undefined) ?? []
   const instance = (args[2] as number | undefined) ?? 0
   const last = src.length - 1
+  const limit = Math.min(last, last - test.length + 1)
   const forward = instance >= 0
   const rounds = forward ? instance + 1 : -instance
+  const step = forward ? 1 : -1
   let pos = forward ? 0 : last
   let found = -1
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && (forward ? pos >= src.length : pos < 0)) return src.length
     found = -1
-    if (forward) {
-      for (let i = pos; i <= last - test.length + 1 && i < src.length; i++) {
-        if (matchesAt(src, test, i)) {
-          found = i
-          break
-        }
-      }
-    } else {
-      for (let i = Math.min(pos, last - test.length + 1); i >= 0; i--) {
-        if (matchesAt(src, test, i)) {
-          found = i
-          break
-        }
-      }
+    for (let i = forward ? pos : Math.min(pos, limit); forward ? i <= limit : i >= 0; i += step) {
+      if (matchesAt(src, test, i)) { found = i; break }
     }
     if (found < 0) return -1
-    pos = forward ? found + 1 : found - 1
+    pos = found + step
   }
   return found
 }

@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest'
+import { parse } from '@rezless/parser'
 import { Prim } from '../src/prim.js'
 import { Linkset } from '../src/linkset.js'
+import { Script } from '../src/script.js'
+import { World } from '../src/world.js'
+import { readAvatarLinkParam } from '../src/avatar-link.js'
 import {
   assertShapeAliases,
   readPrimParam,
@@ -59,6 +63,8 @@ import {
   PRIM_TYPE_RING,
   PRIM_TYPE_SCULPT,
   PRIM_TYPE_SPHERE,
+  REZ_PARAM,
+  STATUS_PHANTOM,
   STATUS_PHYSICS,
   TEXTURE_BLANK,
   TEXTURE_DEFAULT,
@@ -458,5 +464,101 @@ describe('face slots follow the shape (measured in Second Life)', () => {
     expect(p.params.glow).toHaveLength(9)
     reshape(p, linear(0))
     expect(p.params.glow).toEqual(p.params.faces.map((f) => f.glow))
+  })
+
+  it('llSetLinkStatus resolves target links before updating statusFlags', () => {
+    const ls = new Linkset()
+    const root = ls.addPrim(new Prim())
+    const child = ls.addPrim(new Prim())
+    const outOfRange = new Script(
+      parse('default { state_entry() { llSetLinkStatus(99, STATUS_PHANTOM, TRUE); } }').script,
+      { host: root },
+    )
+    outOfRange.start()
+    expect(root.statusFlags & STATUS_PHANTOM).toBe(0)
+
+    const targeted = new Script(
+      parse('default { state_entry() { llSetLinkStatus(2, STATUS_PHANTOM, TRUE); } }').script,
+      { host: root },
+    )
+    targeted.start()
+    expect(root.statusFlags & STATUS_PHANTOM).not.toBe(0)
+    expect(child.statusFlags & STATUS_PHANTOM).not.toBe(0)
+  })
+
+  it('readComponent rejects invalid target, unknown member, and .s on vectors for unchecked ASTs', () => {
+    const runRaw = (src: string) => () => new Script(parse(src).script).start()
+    expect(runRaw('integer x = 1; default { state_entry() { float a = x.x; } }')).toThrow(/cannot access member on integer/)
+    expect(runRaw('vector v; default { state_entry() { float a = v.w; } }')).toThrow(/unknown member 'w'/)
+    expect(runRaw('vector v; default { state_entry() { float a = v.s; } }')).toThrow(/vector has no '\.s' component/)
+  })
+
+  it('preserves NaN vs zero normalization across KFM and llRotTarget', () => {
+    const kfm = new Script(
+      parse(`default { state_entry() {
+        llSetPrimitiveParams([PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);
+        llSetRot(<1e20, 0, 0, 0>);
+        llSetKeyframedMotion([<4, 0, 0>, 1.0], [KFM_DATA, KFM_TRANSLATION]);
+      } }`).script,
+    )
+    kfm.start()
+    kfm.advanceTime(500)
+    expect(Number.isNaN(kfm.host.params.rotation.x)).toBe(true)
+
+    const zeroTarget = new Script(
+      parse('integer hit; default { state_entry() { llRotTarget(<0, 0, 0, 0>, 0.5); } at_rot_target(integer h, rotation r, rotation o) { hit = 1; } }').script,
+    )
+    zeroTarget.start()
+    zeroTarget.advanceTime(100)
+    expect(zeroTarget.global('hit')).toBe(1)
+
+    const nanTarget = new Script(
+      parse('rotation got; default { state_entry() { llRotTarget(<llSqrt(-1.0), 0, 0, 1>, 0.5); } at_rot_target(integer h, rotation r, rotation o) { got = r; } }').script,
+    )
+    nanTarget.start()
+    nanTarget.advanceTime(100)
+    expect(Number.isNaN((nanTarget.global('got') as { x: number }).x)).toBe(true)
+  })
+
+  it('castRay preserves signed-zero fraction on inward positive-face box hits', () => {
+    const world = new World()
+    world.addRegion('r', { x: 0, y: 0 })
+    world.addObject({ region: 'r', position: { x: 0, y: 0, z: 100 }, size: { x: 1, y: 1, z: 1 } })
+    const posHit = world.castRay('r', { x: 0.5, y: 0, z: 100 }, { x: 0, y: 0, z: 100 }, { rejectTypes: 8, detectPhantom: false })
+    expect(posHit).toHaveLength(1)
+    expect(Object.is(posHit[0]!.fraction, -0)).toBe(true)
+    const negHit = world.castRay('r', { x: -0.5, y: 0, z: 100 }, { x: 0, y: 0, z: 100 }, { rejectTypes: 8, detectPhantom: false })
+    expect(negHit).toHaveLength(1)
+    expect(Object.is(negHit[0]!.fraction, 0)).toBe(true)
+  })
+
+  it('readAvatarLinkParam returns fresh vectors for PRIM_TYPE and PRIM_SLICE', () => {
+    const world = new World()
+    world.addRegion('r', { x: 0, y: 0 })
+    const avatar = world.addAvatar({ username: 'sitter', region: 'r' })
+    const firstType = readAvatarLinkParam(avatar, PRIM_TYPE)!
+    const firstSlice = readAvatarLinkParam(avatar, PRIM_SLICE)!
+    ;(firstType[2] as { x: number }).x = 99
+    ;(firstSlice[0] as { x: number }).x = 99
+    expect(readAvatarLinkParam(avatar, PRIM_TYPE)![2]).toEqual({ x: 0, y: 1, z: 0 })
+    expect(readAvatarLinkParam(avatar, PRIM_SLICE)![0]).toEqual({ x: 0, y: 1, z: 0 })
+  })
+
+  it('llRezObjectWithParams accepts untyped JS numbers in integer slots', () => {
+    const makeScript = (list: unknown[]) => {
+      const s = new Script(
+        parse('default { state_entry() { llRezObjectWithParams("missing", mk()); } }').script,
+        { functions: { mk: { returns: 'list', params: [] } } },
+      )
+      s.mock('mk', () => list as never)
+      return s
+    }
+    const nonIntParam = makeScript([REZ_PARAM, 1.5])
+    nonIntParam.start()
+    expect(nonIntParam.chat.map((c) => c.text).join('\n')).toContain("Could not find object 'missing'")
+
+    const nonIntRule = makeScript([1.5])
+    nonIntRule.start()
+    expect(nonIntRule.chat.map((c) => c.text).join('\n')).toContain('unknown rule id 1.5')
   })
 })

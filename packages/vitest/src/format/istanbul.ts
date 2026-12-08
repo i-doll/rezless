@@ -1,33 +1,36 @@
 import type { CoverageReport } from '@rezless/vm'
+import { functionLabel } from './metrics.js'
 
-/**
- * Render an Istanbul `coverage-final.json` document.
- *
- * Shape per file:
- *   { path, statementMap, fnMap, branchMap, s, f, b }
- *
- * Our `SourceLocation` carries only line/col/offset, no end position. We
- * mirror start to end so renderers that expect both keep working.
- */
+interface Pos {
+  line: number
+  column: number
+}
+
+interface Span {
+  start: Pos
+  end: Pos
+}
+
 export interface IstanbulFileCoverage {
   path: string
-  statementMap: Record<string, { start: Pos; end: Pos }>
-  fnMap: Record<
-    string,
-    { name: string; decl: { start: Pos; end: Pos }; loc: { start: Pos; end: Pos }; line: number }
-  >
-  branchMap: Record<
-    string,
-    { line: number; type: string; locations: Array<{ start: Pos; end: Pos }> }
-  >
+  statementMap: Record<string, Span>
+  fnMap: Record<string, { name: string; decl: Span; loc: Span; line: number }>
+  branchMap: Record<string, { line: number; type: string; locations: Span[] }>
   s: Record<string, number>
   f: Record<string, number>
   b: Record<string, [number, number]>
 }
 
-interface Pos {
-  line: number
-  column: number
+const BRANCH_TYPES: Record<string, string> = {
+  if: 'if',
+  and: 'binary-expr',
+  or: 'binary-expr',
+  'if-expression': 'cond-expr',
+}
+
+function locAt(item: { line: number; col: number }): Span {
+  const pos = { line: item.line, column: Math.max(0, item.col - 1) }
+  return { start: pos, end: pos }
 }
 
 export function renderIstanbul(
@@ -38,57 +41,31 @@ export function renderIstanbul(
     const statementMap: IstanbulFileCoverage['statementMap'] = {}
     const s: Record<string, number> = {}
     r.statements.forEach((stmt, i) => {
-      const pos = { line: stmt.line, column: Math.max(0, stmt.col - 1) }
-      statementMap[String(i)] = { start: pos, end: pos }
+      statementMap[String(i)] = locAt(stmt)
       s[String(i)] = stmt.hits
     })
 
     const fnMap: IstanbulFileCoverage['fnMap'] = {}
     const f: Record<string, number> = {}
     r.functions.forEach((fn, i) => {
-      const pos = { line: fn.line, column: Math.max(0, fn.col - 1) }
-      const label = fn.kind === 'event' ? `${fn.state ?? ''}::${fn.name}` : fn.name
-      fnMap[String(i)] = {
-        name: label,
-        decl: { start: pos, end: pos },
-        loc: { start: pos, end: pos },
-        line: fn.line,
-      }
+      const span = locAt(fn)
+      fnMap[String(i)] = { name: functionLabel(fn), decl: span, loc: span, line: fn.line }
       f[String(i)] = fn.hits
     })
 
     const branchMap: IstanbulFileCoverage['branchMap'] = {}
     const b: Record<string, [number, number]> = {}
     r.branches.forEach((br, i) => {
-      const pos = { line: br.line, column: Math.max(0, br.col - 1) }
+      const span = locAt(br)
       branchMap[String(i)] = {
         line: br.line,
-        type: istanbulBranchType(br.kind),
-        locations: [
-          { start: pos, end: pos },
-          { start: pos, end: pos },
-        ],
+        type: BRANCH_TYPES[br.kind] ?? 'loop',
+        locations: [span, span],
       }
       b[String(i)] = [br.hits[0], br.hits[1]]
     })
 
-    out[r.filename] = {
-      path: r.filename,
-      statementMap,
-      fnMap,
-      branchMap,
-      s,
-      f,
-      b,
-    }
+    out[r.filename] = { path: r.filename, statementMap, fnMap, branchMap, s, f, b }
   }
   return out
-}
-
-/** Istanbul's name for a branch kind. */
-function istanbulBranchType(kind: string): string {
-  if (kind === 'if') return 'if'
-  if (kind === 'and' || kind === 'or') return 'binary-expr'
-  if (kind === 'if-expression') return 'cond-expr'
-  return 'loop'
 }

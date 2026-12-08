@@ -1,13 +1,12 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
-import { waitFrames } from '../clock.js'
 import { nextDataserverKey } from './dataserver.js'
 import { sayError } from './debug.js'
+import { dataserverDueAt, getOrInit, isNonNullKey } from './helpers.js'
 import { InventoryType, type InventoryItem } from '../inventory.js'
 import { NULL_KEY } from '../values/types.js'
 import { EOF, NAK } from '../generated/constants.js'
 import { own } from '../own.js'
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_DEFAULT_MATCHES = 64
 
 export type NotecardText = { lines: ReadonlyArray<string>; embedded: boolean }
@@ -19,13 +18,8 @@ const fetchedKeyless = new WeakSet<InventoryItem>()
 
 const ALWAYS = { dead: false }
 
-const isKey = (name: string) => UUID.test(name) && name !== NULL_KEY
-
-/** Notecard assets no item in the world holds any more, still readable by key, and the notecards a dataserver read has fetched, by key. */
 function worldAssets(peers: object): Assets {
-  let known = assets.get(peers)
-  if (!known) assets.set(peers, (known = { removed: new Map(), fetched: new Map() }))
-  return known
+  return getOrInit(assets, peers, () => ({ removed: new Map(), fetched: new Map() }))
 }
 
 function notecardText(item: InventoryItem): NotecardText | undefined {
@@ -44,7 +38,7 @@ export function rememberNotecardAsset(peers: object, item: InventoryItem): void 
 
 /** Keep a notecard asset that no item in the world holds, such as one in an avatar's inventory, readable by its key. */
 export function addNotecardAsset(peers: object, key: string, lines: ReadonlyArray<string>): void {
-  if (!isKey(key)) throw new Error(`addNotecardAsset: '${key}' is not a notecard asset key`)
+  if (!isNonNullKey(key)) throw new Error(`addNotecardAsset: '${key}' is not a notecard asset key`)
   worldAssets(peers).removed.set(key.toLowerCase(), { lines: [...lines], embedded: false })
 }
 
@@ -70,7 +64,7 @@ export function findNotecard(ctx: CallContext, name: string, fetch: boolean | { 
   const known = worldAssets(ctx.linkset.peers)
   const store = (fill: () => void) => (typeof fetch === 'object' ? (fetch.fill = fill) : fill())
   const byName = inventory.find((it) => it.name === name)
-  if (!byName && isKey(name)) {
+  if (!byName && isNonNullKey(name)) {
     const key = name.toLowerCase()
     const hit = known.fetched.get(key)
     if (hit) return hit
@@ -426,8 +420,7 @@ export const llFindNotecardTextCount: BuiltinImpl = (ctx, args) => {
   }
   const key = nextDataserverKey(ctx)
   ctx.state.dataserverRequests.push({ key, source: 'notecard_text_count', args: [name, pattern], fulfilled: true })
-  const now = ctx.state.clock.now
-  const at = now + waitFrames(now, ctx.script.runningSince ?? now, (ctx.spec?.delay ?? 0) * 1000)
+  const at = dataserverDueAt(ctx)
   if (later.fill) ctx.linkset.clock.scheduleTask(ALWAYS, at, later.fill)
   for (const s of ctx.prim.scripts) ctx.state.clock.scheduleOn(s, at, 'dataserver', { queryid: key, data })
   return key

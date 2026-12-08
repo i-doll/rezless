@@ -109,6 +109,27 @@ describe('malformed JSON objects', () => {
     // In-world: llJson2List("[1,[ [2]") is [1, "[ [2]"]: the text runs to the end of the input.
     expect(await evaluate('llList2CSV(llJson2List("[1,[ [2]"))')).toBe('1, [ [2]')
   })
+
+  it('unescapes a backslash before literal line terminators in JSON strings and object keys', async () => {
+    const s = await loadScript({
+      source: `
+        string val;
+        string byKey;
+        default {
+          link_message(integer sender, integer num, string json, key k) {
+            val = llJsonGetValue(json, []);
+            byKey = llJsonGetValue("{" + json + ":1}", [(string)k]);
+          }
+        }
+      `,
+    })
+    s.start()
+    for (const sep of ['\n', '\r', '\u2028', '\u2029']) {
+      s.fire('link_message', { sender_num: 0, num: 0, str: `"a\\${sep}b"`, id: `a${sep}b` })
+      expect(s.global('val')).toBe(`a${sep}b`)
+      expect(s.global('byKey')).toBe('1')
+    }
+  })
 })
 
 describe('malformed JSON arrays', () => {

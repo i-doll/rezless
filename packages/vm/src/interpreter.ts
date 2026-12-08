@@ -17,7 +17,6 @@ import type {
   BlockStatement,
   JumpStatement,
   LabelStatement,
-  VariableDeclaration,
   FunctionDeclaration,
   Node,
 } from '@rezless/parser'
@@ -91,32 +90,17 @@ class InvalidProgram extends RuntimeError {
   }
 }
 
-/**
- * Tree-walking interpreter for the language subset shipped in Phase 2.
- * Supports: variables (locals + globals), all binary/unary/assignment/cast/
- * update operators, vector/rotation/list literals, member access, control
- * flow (if/while/do-while/for), `return` (no-op for event handlers), and
- * dispatch into mocked / built-in / stubbed `ll*` functions.
- *
- * Out of scope (deferred to next PR): user function calls, multi-state
- * transitions, jump/labels.
- */
-
 export interface InterpreterContext {
   readonly state: ScriptState
   readonly mocks: Readonly<Record<string, BuiltinImpl>>
-  /** Globals environment shared across all event invocations. */
   readonly globals: Env
-  /** User-defined functions, indexed by name (LSL has a flat function namespace). */
   readonly userFunctions: ReadonlyMap<string, FunctionDeclaration>
-  /** Functions outside the LSL definitions declared through `ScriptOptions.functions`. */
+  /** External functions declared through `ScriptOptions.functions`. */
   readonly functions: Readonly<Record<string, FunctionSignature>>
-  /** Functions and handlers that halt the script when entered. */
+  /** Functions and handlers that raise `InvalidProgram` when entered. */
   readonly invalidPrograms: ReadonlySet<Node>
-  /** Owning script — passed through to builtins via dispatch. */
   readonly script: Script
   readonly prim: import('./prim.js').Prim
-  /** The builtin results of this handler run. */
   readonly journal: Journal
 }
 
@@ -268,6 +252,13 @@ function* trampoline(root: Exec<void>): Run<void> {
   }
 }
 
+function recordCallableHit(ctx: InterpreterContext, loc: Node['loc'], bodyLoc: Node['loc']): void {
+  if (!ctx.state.coverage) return
+  ctx.state.coverage.hitFunction(loc)
+  // execBlock bypasses execStatement for the outermost body BlockStatement.
+  ctx.state.coverage.hitStatement(bodyLoc)
+}
+
 function* runHandler(
   ctx: InterpreterContext,
   handler: EventHandler,
@@ -279,27 +270,15 @@ function* runHandler(
     e.ranFor(handler.name, handler.params)
     throw e
   }
-  if (ctx.state.coverage) {
-    ctx.state.coverage.hitFunction(handler.loc)
-    // execBlock bypasses execStatement for the outermost body, so credit
-    // the body BlockStatement here.
-    ctx.state.coverage.hitStatement(handler.body.loc)
-  }
+  recordCallableHit(ctx, handler.loc, handler.body.loc)
   const locals = ctx.state.memory.locals
   const env = ctx.globals.push()
   try {
-    // Bind handler params (each carries declared LSL type).
-    handler.params.forEach((p, i) => {
-      const a = args[i] ?? defaultEvalFor(p.typeName as LslType)
-      env.declare(p.name, p.typeName as LslType, a, true)
-    })
-    resolveJumps(handler.body)
-    yield* execBlock(ctx, env, handler.body)
+    yield* execCallableBody(ctx, env, handler.params, handler.body, args)
   } catch (e) {
     if (e instanceof ReturnSignal) return
     if (e instanceof JumpSignal) throw new Error(jumpError(e, `event handler '${handler.name}'`))
-    // In-world: a handler that called the failing function showed its own frame with its
-    // parameter names, as a function's frame does.
+    // A handler calling an invalid function includes its own frame with parameter names.
     if (e instanceof InvalidProgram) {
       e.calledFrom(method, handler.params)
       e.ranFor(handler.name, handler.params)
@@ -310,42 +289,27 @@ function* runHandler(
   }
 }
 
-/**
- * Invoke a user-defined function. Pushes a fresh env (no closures —
- * functions see globals only), binds args to params, runs the body,
- * and unwraps a ReturnSignal into the function's return value.
- */
 function* callUserFunction(
   ctx: InterpreterContext,
   fn: FunctionDeclaration,
   args: ReadonlyArray<EvalResult>,
 ): UserCall {
   if (ctx.invalidPrograms.has(fn)) throw new InvalidProgram(`g${fn.name}`, fn.params)
-  if (ctx.state.coverage) {
-    ctx.state.coverage.hitFunction(fn.loc)
-    ctx.state.coverage.hitStatement(fn.body.loc)
-  }
+  recordCallableHit(ctx, fn.loc, fn.body.loc)
   const memory = ctx.state.memory
   const frame = frameBytes(fn)
   const locals = memory.locals
   memory.pushFrame(frame)
   const env = ctx.globals.push()
   try {
-    fn.params.forEach((p, i) => {
-      const a = args[i] ?? defaultEvalFor(p.typeName as LslType)
-      env.declare(p.name, p.typeName as LslType, a, true)
-    })
-    resolveJumps(fn.body)
-    yield* execBlock(ctx, env, fn.body)
+    yield* execCallableBody(ctx, env, fn.params, fn.body, args)
   } catch (e) {
     if (e instanceof ReturnSignal) {
       if (fn.returnType === null) return { type: 'void', value: 0 }
       return e.value ? stored(coerce(e.value, fn.returnType as LslType)) : defaultEvalFor(fn.returnType as LslType)
     }
     if (e instanceof JumpSignal) {
-      // A jump that escaped the function body means the label is undefined
-      // within the function. Without this catch the signal would bubble into
-      // the calling handler and could land on an unrelated same-named label.
+      // Catch escaping jumps here so they cannot hit a same-named label in the caller.
       throw new Error(jumpError(e, `function '${fn.name}'`))
     }
     // The host ran out of stack before the memory model did.
@@ -356,8 +320,21 @@ function* callUserFunction(
     memory.releaseLocals(locals)
     memory.popFrame(frame)
   }
-  // Fell off end without explicit return.
   return fn.returnType ? defaultEvalFor(fn.returnType as LslType) : { type: 'void', value: 0 }
+}
+
+function* execCallableBody(
+  ctx: InterpreterContext,
+  env: Env,
+  params: Params,
+  body: BlockStatement,
+  args: ReadonlyArray<EvalResult>,
+): Exec<void> {
+  params.forEach((p, i) => {
+    env.declare(p.name, p.typeName as LslType, args[i] ?? defaultEvalFor(p.typeName as LslType), true)
+  })
+  resolveJumps(body)
+  yield* execBlock(ctx, env, body)
 }
 
 /**
@@ -431,28 +408,26 @@ function* execStatement(ctx: InterpreterContext, env: Env, stmt: Statement): Exe
   if (ctx.state.coverage) ctx.state.coverage.hitStatement(stmt.loc)
   switch (stmt.kind) {
     case 'BlockStatement':
-      yield* execBlock(ctx, env, stmt)
-      return
+      return yield* execBlock(ctx, env, stmt)
     case 'EmptyStatement':
+    case 'LabelStatement':
       return
-    case 'VariableDeclaration':
-      yield* execVariableDeclaration(ctx, env, stmt)
+    case 'VariableDeclaration': {
+      const init = stmt.init ? (yield* evalExpression(ctx, env, stmt.init)) : undefined
+      env.declareOrReset(stmt.name, stmt.typeName as LslType, init)
       return
+    }
     case 'ExpressionStatement':
       yield* evalExpression(ctx, env, stmt.expression.kind === 'PrintExpression' ? stmt.expression.argument : stmt.expression)
       return
     case 'IfStatement':
-      yield* execIf(ctx, env, stmt)
-      return
+      return yield* execIf(ctx, env, stmt)
     case 'WhileStatement':
-      yield* execWhile(ctx, env, stmt)
-      return
+      return yield* execWhile(ctx, env, stmt)
     case 'DoWhileStatement':
-      yield* execDoWhile(ctx, env, stmt)
-      return
+      return yield* execDoWhile(ctx, env, stmt)
     case 'ForStatement':
-      yield* execFor(ctx, env, stmt)
-      return
+      return yield* execFor(ctx, env, stmt)
     case 'ReturnStatement': {
       const value = stmt.argument ? (yield* evalExpression(ctx, env, stmt.argument)) : null
       throw new ReturnSignal(value)
@@ -461,46 +436,31 @@ function* execStatement(ctx: InterpreterContext, env: Env, stmt: Statement): Exe
       throw new StateChangeSignal(stmt.target)
     case 'JumpStatement':
       throw new JumpSignal(stmt.label, jumpTargets.get(stmt))
-    case 'LabelStatement':
-      // No-op at execution time; labels are landing pads for `jump`.
-      return
   }
 }
 
-function* execVariableDeclaration(
-  ctx: InterpreterContext,
-  env: Env,
-  stmt: VariableDeclaration,
-): Exec<void> {
-  const init = stmt.init ? (yield* evalExpression(ctx, env, stmt.init)) : undefined
-  // declareOrReset lets a backward `jump` re-execute a VariableDeclaration —
-  // the second pass updates the existing slot's value rather than throwing
-  // "already declared". The duplicate-source guard runs upfront in execBlock.
-  env.declareOrReset(stmt.name, stmt.typeName as LslType, init)
+function* testBranch(ctx: InterpreterContext, env: Env, loc: Node['loc'], test: Expression | null): Exec<boolean> {
+  const t = test ? truthy(yield* evalExpression(ctx, env, test)) : true
+  if (ctx.state.coverage) ctx.state.coverage.hitBranch(loc, t)
+  return t
 }
 
 function* execIf(ctx: InterpreterContext, env: Env, stmt: IfStatement): Exec<void> {
-  const cov = ctx.state.coverage
-  if (truthy(yield* evalExpression(ctx, env, stmt.test))) {
-    if (cov) cov.hitBranch(stmt.loc, true)
+  if (yield* testBranch(ctx, env, stmt.loc, stmt.test)) {
     yield* execStatement(ctx, env, stmt.consequent)
-  } else {
-    if (cov) cov.hitBranch(stmt.loc, false)
-    if (stmt.alternate) yield* execStatement(ctx, env, stmt.alternate)
+  } else if (stmt.alternate) {
+    yield* execStatement(ctx, env, stmt.alternate)
   }
 }
 
 /** `resume`, if given, is the path to a label in the body that a jump landed on. */
 function* execWhile(ctx: InterpreterContext, env: Env, stmt: WhileStatement, resume: JumpPath | null = null): Exec<void> {
-  const cov = ctx.state.coverage
   while (true) {
     if (resume) {
       yield* execResumed(ctx, env, stmt.body, resume)
       resume = null
     } else {
-      const t = truthy(yield* evalExpression(ctx, env, stmt.test))
-      if (cov) cov.hitBranch(stmt.loc, t)
-      if (!t) break
+      if (!(yield* testBranch(ctx, env, stmt.loc, stmt.test))) break
       yield* execStatement(ctx, env, stmt.body)
     }
     iterate(ctx)
@@ -508,22 +468,18 @@ function* execWhile(ctx: InterpreterContext, env: Env, stmt: WhileStatement, res
 }
 
 function* execDoWhile(ctx: InterpreterContext, env: Env, stmt: DoWhileStatement, resume: JumpPath | null = null): Exec<void> {
-  const cov = ctx.state.coverage
   while (true) {
     if (resume) {
       yield* execResumed(ctx, env, stmt.body, resume)
       resume = null
     } else yield* execStatement(ctx, env, stmt.body)
-    const t = truthy(yield* evalExpression(ctx, env, stmt.test))
-    if (cov) cov.hitBranch(stmt.loc, t)
-    if (!t) break
+    if (!(yield* testBranch(ctx, env, stmt.loc, stmt.test))) break
     iterate(ctx)
   }
 }
 
 function* execFor(ctx: InterpreterContext, env: Env, stmt: ForStatement, resume: JumpPath | null = null): Exec<void> {
   const child = env.push()
-  const cov = ctx.state.coverage
   if (!resume) for (const e of stmt.init) yield* evalExpression(ctx, child, e)
   while (true) {
     if (resume) {
@@ -531,11 +487,8 @@ function* execFor(ctx: InterpreterContext, env: Env, stmt: ForStatement, resume:
       yield* execResumed(ctx, child, stmt.body, resume)
       resume = null
     } else {
-      // The parser requires a condition (`for (;;)` is a syntax error in SL);
-      // a hand-built AST without one loops until a jump or state change.
-      const t = stmt.test ? truthy(yield* evalExpression(ctx, child, stmt.test)) : true
-      if (cov) cov.hitBranch(stmt.loc, t)
-      if (!t) break
+      // Parser requires a test; hand-built ASTs without one loop indefinitely.
+      if (!(yield* testBranch(ctx, child, stmt.loc, stmt.test))) break
       yield* execStatement(ctx, child, stmt.body)
     }
     for (const e of stmt.update) yield* evalExpression(ctx, child, e)
@@ -547,8 +500,6 @@ function* execFor(ctx: InterpreterContext, env: Env, stmt: ForStatement, resume:
 function iterate(ctx: InterpreterContext): void {
   if (ctx.state.lifecycle.dying || ctx.state.lifecycle.removed) throw new HaltSignal()
 }
-
-// ---- Expressions ----
 
 function* evalExpression(ctx: InterpreterContext, env: Env, expr: Expression): Exec<EvalResult> {
   switch (expr.kind) {
@@ -619,19 +570,16 @@ function isFoldedConstant(e: Expression, castOperand: boolean): boolean {
   }
 }
 
+function* evalFloat(ctx: InterpreterContext, env: Env, e: Expression): Exec<number> {
+  return coerce(yield* evalExpression(ctx, env, e), 'float').value as number
+}
+
 function* evalVectorLiteral(ctx: InterpreterContext, env: Env, e: VectorLiteral): Exec<EvalResult> {
-  const x = coerce(yield* evalExpression(ctx, env, e.x), 'float').value as number
-  const y = coerce(yield* evalExpression(ctx, env, e.y), 'float').value as number
-  const z = coerce(yield* evalExpression(ctx, env, e.z), 'float').value as number
-  return { type: 'vector', value: vec(x, y, z) }
+  return { type: 'vector', value: vec(yield* evalFloat(ctx, env, e.x), yield* evalFloat(ctx, env, e.y), yield* evalFloat(ctx, env, e.z)) }
 }
 
 function* evalRotationLiteral(ctx: InterpreterContext, env: Env, e: RotationLiteral): Exec<EvalResult> {
-  const x = coerce(yield* evalExpression(ctx, env, e.x), 'float').value as number
-  const y = coerce(yield* evalExpression(ctx, env, e.y), 'float').value as number
-  const z = coerce(yield* evalExpression(ctx, env, e.z), 'float').value as number
-  const s = coerce(yield* evalExpression(ctx, env, e.s), 'float').value as number
-  return { type: 'rotation', value: rot(x, y, z, s) }
+  return { type: 'rotation', value: rot(yield* evalFloat(ctx, env, e.x), yield* evalFloat(ctx, env, e.y), yield* evalFloat(ctx, env, e.z), yield* evalFloat(ctx, env, e.s)) }
 }
 
 function* evalListLiteral(ctx: InterpreterContext, env: Env, e: ListLiteral): Exec<EvalResult> {
@@ -716,11 +664,26 @@ function* evalAssignment(
   if (newValue.type === 'integer' && isFoldedConstant(e.value, false) && assignsFloat(env, e.target)) {
     newValue = toFloatConstant(newValue)
   }
-  return assignTo(ctx, env, e.target, e.operator, newValue)
+  return assignTo(env, e.target, e.operator, newValue)
+}
+
+function readComponent(obj: EvalResult, member: string): { value: Vector | Rotation; field: EvalResult } {
+  if (!isVector(obj.value) && !isRotation(obj.value)) {
+    throw new Error(`cannot access member on ${obj.type}`)
+  }
+  if (!['x', 'y', 'z', 's'].includes(member)) {
+    throw new Error(`unknown member '${member}' (expected x|y|z|s)`)
+  }
+  if (member === 's' && !isRotation(obj.value)) {
+    throw new Error(`vector has no '.s' component`)
+  }
+  return {
+    value: obj.value,
+    field: { type: 'float', value: (obj.value as unknown as Record<string, number>)[member]! },
+  }
 }
 
 function assignTo(
-  ctx: InterpreterContext,
   env: Env,
   target: Expression,
   op: '=' | '+=' | '-=' | '*=' | '/=' | '%=',
@@ -728,17 +691,15 @@ function assignTo(
 ): EvalResult {
   if (target.kind === 'Identifier') {
     if (op === '=') return env.set(target.name, rhs)
-    const current = env.get(target.name)
-    return env.set(target.name, reduceCompound(op, current, rhs))
+    return env.set(target.name, reduceCompound(op, env.get(target.name), rhs))
   }
   if (target.kind === 'MemberExpression') {
-    return assignToMember(ctx, env, target, op, rhs)
+    return assignToMember(env, target, op, rhs)
   }
   throw new Error(`invalid assignment target: ${target.kind}`)
 }
 
 function assignToMember(
-  ctx: InterpreterContext,
   env: Env,
   target: MemberExpression,
   op: '=' | '+=' | '-=' | '*=' | '/=' | '%=',
@@ -747,27 +708,9 @@ function assignToMember(
   if (target.object.kind !== 'Identifier') {
     throw new Error('member assignment supported only on identifier targets')
   }
-  const current = env.get(target.object.name)
-  if (!isVector(current.value) && !isRotation(current.value)) {
-    throw new Error(`cannot access member on ${current.type}`)
-  }
-  const obj = current.value as Vector | Rotation
-  const member = target.property
-  if (!['x', 'y', 'z', 's'].includes(member)) {
-    throw new Error(`unknown member '${member}' (expected x|y|z|s)`)
-  }
-  if (member === 's' && !isRotation(obj)) {
-    throw new Error(`vector has no '.s' component`)
-  }
-  const oldField: EvalResult = {
-    type: 'float',
-    value: (obj as unknown as Record<string, number>)[member]!,
-  }
-  const newField =
-    op === '='
-      ? coerce(rhs, 'float')
-      : reduceCompound(op, oldField, rhs)
-  const updated: Record<string, number> = { ...obj, [member]: newField.value as number }
+  const { value: obj, field: oldField } = readComponent(env.get(target.object.name), target.property)
+  const newField = op === '=' ? coerce(rhs, 'float') : reduceCompound(op, oldField, rhs)
+  const updated: Record<string, number> = { ...obj, [target.property]: newField.value as number }
   const wrapped: EvalResult = isRotation(obj)
     ? { type: 'rotation', value: rot(updated.x!, updated.y!, updated.z!, updated.s!) }
     : { type: 'vector', value: vec(updated.x!, updated.y!, updated.z!) }
@@ -777,31 +720,16 @@ function assignToMember(
 }
 
 function* evalMember(ctx: InterpreterContext, env: Env, e: MemberExpression): Exec<EvalResult> {
-  const obj = yield* evalExpression(ctx, env, e.object)
-  if (!isVector(obj.value) && !isRotation(obj.value)) {
-    throw new Error(`cannot access member on ${obj.type}`)
-  }
-  const v = obj.value as Vector | Rotation
-  const member = e.property
-  if (member === 's' && !isRotation(v)) {
-    throw new Error(`vector has no '.s' component`)
-  }
-  if (!['x', 'y', 'z', 's'].includes(member)) {
-    throw new Error(`unknown member '${member}' (expected x|y|z|s)`)
-  }
-  return { type: 'float', value: (v as unknown as Record<string, number>)[member]! }
+  return readComponent(yield* evalExpression(ctx, env, e.object), e.property).field
 }
 
 function* evalUpdate(ctx: InterpreterContext, env: Env, e: UpdateExpression): Exec<EvalResult> {
   if (e.argument.kind !== 'Identifier' && e.argument.kind !== 'MemberExpression') {
     throw new Error('++/-- only valid on identifiers or member expressions')
   }
-  // Get current value
   const current = yield* evalExpression(ctx, env, e.argument)
   const delta: EvalResult = { type: 'integer', value: e.operator === '++' ? 1 : -1 }
-  const updated = reduceCompound('+=', current, delta)
-  // Write back; a prefix update's value is the assignment's.
-  const assigned = assignTo(ctx, env, e.argument, '=', updated)
+  const assigned = assignTo(env, e.argument, '=', reduceCompound('+=', current, delta))
   return e.prefix ? assigned : current
 }
 
@@ -809,12 +737,10 @@ function* evalCall(ctx: InterpreterContext, env: Env, call: CallExpression): Exe
   // Evaluate args eagerly (matches LSL semantics).
   const evalArgs: EvalResult[] = []
   for (const a of call.args) evalArgs.push(yield* evalExpression(ctx, env, a))
-  // User-defined function?
   const userFn = ctx.userFunctions.get(call.callee)
   if (userFn) {
     return (yield callUserFunction(ctx, userFn, evalArgs)) as EvalResult
   }
-  // Builtin (real, generated stub, or user-mocked).
   const spec = specFor(call.callee)
   const declared = own(ctx.functions, call.callee)
   // A number passed for a float parameter becomes a 32-bit float before the call.

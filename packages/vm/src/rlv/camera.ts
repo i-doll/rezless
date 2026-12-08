@@ -1,10 +1,9 @@
-import { rlvAtof, rlvStof } from './numbers.js'
+import { rlvFloat } from './numbers.js'
 import type { WorldAvatar } from '../world.js'
 import type { ViewerState, ViewerProfile } from './profiles.js'
-import { rlvIntegerPrefix, type RlvParsedCommand } from './classifier.js'
-import { isValidReplyChannel, sendViewerReply } from './reply.js'
-import type { RlvRestriction } from './restrictions.js'
-import { dispatchRestrictionCommand } from './restrictions.js'
+import { rlvIntegerPrefix, type RlvParsedCommand } from './parser.js'
+import { isValidReplyChannel, replyAndLog } from './reply.js'
+import { dispatchRestrictionCommand, type RlvRestriction } from './restrictions.js'
 import { rotateVector } from '../values/ops.js'
 import { AGENT_MOUSELOOK } from '../generated/constants.js'
 import { vec, ZERO_VECTOR, type Vector } from '../values/types.js'
@@ -17,14 +16,9 @@ const ASPECT = Math.fround(1.4242)
 const EXTREMUM = 1000000
 const clamp = (value: number, min: number, max: number) => value < min ? min : value > max ? max : value
 
-/** Viewer float prefixes, including explicit non-finite spellings. */
-export function cameraAngle(profile: ViewerProfile, option: string): number | undefined {
-  return profile === 'rlv' ? rlvAtof(option) : rlvStof(option)
-}
-
 export function cameraSupport(profile: ViewerProfile, behaviour: string, option: string): RlvRestriction['support'] | undefined {
   if (!['setcam_fovmin', 'setcam_fovmax', 'camzoommin', 'camzoommax'].includes(behaviour)) return undefined
-  return profile === 'rlv' || (!option && behaviour.startsWith('camzoom')) || !!option && cameraAngle(profile, option) !== undefined ? 'enforced' : 'unsupported'
+  return profile === 'rlv' || (!option && behaviour.startsWith('camzoom')) || !!option && rlvFloat(profile, option) !== undefined ? 'enforced' : 'unsupported'
 }
 
 function format(value: number, profile: ViewerProfile): string {
@@ -50,7 +44,7 @@ function lensFamily(rule: RlvRestriction): string {
   return rule.behaviour === 'camzoommin' ? 'setcam_fovmin' : rule.behaviour === 'camzoommax' ? 'setcam_fovmax' : rule.behaviour
 }
 function lensValue(rule: RlvRestriction): number {
-  return rule.behaviour.startsWith('camzoom') ? Math.fround(DEFAULT_FOV / (rule.option ? cameraAngle('rlva', rule.option)! : 1)) : cameraAngle('rlva', rule.option)!
+  return rule.behaviour.startsWith('camzoom') ? Math.fround(DEFAULT_FOV / (rule.option ? rlvFloat('rlva', rule.option)! : 1)) : rlvFloat('rlva', rule.option)!
 }
 
 /** Per-avatar lens; simulator camera permission remains independent. */
@@ -116,7 +110,7 @@ class RlvCamera {
       let value = minimum ? EXTREMUM : -EXTREMUM
       let found = false
       for (const rule of this.previous.filter(rule => rule.behaviour === behaviour)) {
-        const next = rule.option ? cameraAngle('rlv', rule.option)! : 1.5
+        const next = rule.option ? rlvFloat('rlv', rule.option)! : 1.5
         if (minimum ? next < value : next > value) { value = next; found = true }
       }
       return found ? value : fallback
@@ -212,10 +206,8 @@ export function dispatchCameraCommand(avatar: WorldAvatar, prim: Prim, parsed: R
   if (viewer.profile !== 'disabled' && (viewer.profile === 'rlv' || parsed.kind === 'query') && channel !== undefined && isValidReplyChannel(viewer.profile, channel)) {
     const text = distanceReply(avatar, parsed.behaviour, parsed.option)
     if (text !== undefined) {
-      const reply = sendViewerReply(prim.linkset!, avatar, channel, text, command)!
-      viewer.commandLog.push({ command, sourcePrim: prim.key, parsed, status: 'replied', reply,
-        ...(viewer.profile === 'rlva' && parsed.option ? { outcome: 'failed-option' as const } : {}) })
-      return true
+      return replyAndLog(prim.linkset!, prim, avatar, channel, text, command, parsed,
+        viewer.profile === 'rlva' && parsed.option ? 'failed-option' : undefined)
     }
   }
   if ((parsed.kind === 'add' || parsed.kind === 'remove') &&
@@ -231,7 +223,7 @@ export function dispatchCameraCommand(avatar: WorldAvatar, prim: Prim, parsed: R
     viewer.commandLog.push({ command, sourcePrim: prim.key, parsed, status: 'ignored', outcome: 'failed-camera-lock' })
     return true
   }
-  const angle = parsed.option ? cameraAngle(avatar.viewer.profile, parsed.option) : avatar.viewer.profile === 'rlva' ? DEFAULT_FOV : 0
+  const angle = parsed.option ? rlvFloat(avatar.viewer.profile, parsed.option) : avatar.viewer.profile === 'rlva' ? DEFAULT_FOV : 0
   avatar.viewer.commandLog.push({ command, sourcePrim: prim.key, parsed,
     status: angle === undefined ? 'unsupported' : 'applied', ...(angle === undefined ? { outcome: 'invalid-option' as const } : {}) })
   if (angle === undefined) avatar.viewer.diagnostics.push({ command, reason: 'unsupported', detail: 'invalid-option: Invalid camera angle.' })
@@ -246,7 +238,7 @@ const distanceFamily = (name: string) => name === 'camdistmin' ? 'setcam_avdistm
 export function cameraDistanceSupport(profile: ViewerProfile, behaviour: string, option: string): RlvRestriction['support'] | undefined {
   if (!distanceNames.includes(behaviour)) return undefined
   if (profile === 'rlv' && (behaviour === 'setcam_avdist' || behaviour.startsWith('setcam_origindist'))) return 'unsupported'
-  if (profile === 'rlva' && (!option || cameraAngle(profile, option) === undefined)) return 'unsupported'
+  if (profile === 'rlva' && (!option || rlvFloat(profile, option) === undefined)) return 'unsupported'
   return behaviour === 'setcam_avdist' ? 'state-only' : 'enforced'
 }
 
@@ -273,19 +265,19 @@ class RlvDistanceCamera {
     const rules = viewer.restrictions.snapshot().filter(rule => distanceNames.includes(rule.behaviour) && rule.support !== 'unsupported')
     if (viewer.profile === 'rlva') {
       for (const rule of this.previous.filter(rule => !rules.includes(rule))) {
-        if (!Number.isNaN(cameraAngle('rlva', rule.option))) {
+        if (!Number.isNaN(rlvFloat('rlva', rule.option))) {
           const index = this.modifiers.indexOf(rule)
           if (index >= 0) this.modifiers.splice(index, 1)
         }
       }
       for (const rule of rules.filter(rule => !this.previous.includes(rule))) {
         const family = distanceFamily(rule.behaviour)
-        const value = cameraAngle('rlva', rule.option)!
+        const value = rlvFloat('rlva', rule.option)!
         const members = this.modifiers.filter(other => distanceFamily(other.behaviour) === family)
         let low = 0, high = members.length
         while (low < high) {
           const middle = (low + high) >>> 1
-          const other = cameraAngle('rlva', members[middle]!.option)!
+          const other = rlvFloat('rlva', members[middle]!.option)!
           if (family.endsWith('max') ? other < value : value < other) low = middle + 1
           else high = middle
         }
@@ -301,7 +293,7 @@ class RlvDistanceCamera {
     const viewer = this.avatar.viewer
     const bound = (name: string): number | undefined => {
       const rule = this.modifiers.find(rule => distanceFamily(rule.behaviour) === name && cameraIssuerActive(viewer, rule))
-      return rule ? cameraAngle('rlva', rule.option) : undefined
+      return rule ? rlvFloat('rlva', rule.option) : undefined
     }
     if (viewer.profile === 'rlva') return {
       avatar: [bound('setcam_avdistmin'), bound('setcam_avdistmax')],
@@ -312,7 +304,7 @@ class RlvDistanceCamera {
     const aggregate = (name: string, min: boolean, fallback: number) => {
       let value = min ? EXTREMUM : -EXTREMUM, found = false
       for (const rule of this.previous.filter(rule => distanceFamily(rule.behaviour) === name)) {
-        const next = rule.option ? cameraAngle('rlv', rule.option)! : 1.5
+        const next = rule.option ? rlvFloat('rlv', rule.option)! : 1.5
         if (min ? next < value : next > value) { value = next; found = true }
       }
       return found ? value : fallback
@@ -405,7 +397,7 @@ function cameraVector(option: string, double = false): Vector | undefined {
   const token = '[+-]?(?:infinity|inf|nan|0x(?:[0-9a-f]+(?:\\.[0-9a-f]*)?|\\.[0-9a-f]+)(?:p[+-]?[0-9]+)?|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:e[+-]?[0-9]+)?)'
   const match = new RegExp('^\\s*(' + token + ')/\\s*(' + token + ')/\\s*(' + token + ')', 'i').exec(option)
   if (!match) return undefined
-  const values = match.slice(1).map(value => double && !/inf|nan|0x/i.test(value) ? Number(value) : cameraAngle('rlv', value)!)
+  const values = match.slice(1).map(value => double && !/inf|nan|0x/i.test(value) ? Number(value) : rlvFloat('rlv', value)!)
   return { x: values[0]!, y: values[1]!, z: values[2]! }
 }
 
@@ -414,7 +406,7 @@ export function cameraControlSupport(profile: ViewerProfile, behaviour: string, 
   if (profile === 'disabled' || profile === 'rlv' && !unlockNames.includes(behaviour)) return 'unsupported'
   if (unlockNames.includes(behaviour) || behaviour === 'setcam' || behaviour === 'setcam_mouselook') return !option ? 'enforced' : 'unsupported'
   // The generic modifier converter has no Vector3d branch for focus offsets.
-  const valid = !!option && (behaviour === 'setcam_eyeoffset' ? !!cameraVector(option) : behaviour === 'setcam_eyeoffsetscale' && cameraAngle('rlva', option) !== undefined)
+  const valid = !!option && (behaviour === 'setcam_eyeoffset' ? !!cameraVector(option) : behaviour === 'setcam_eyeoffsetscale' && rlvFloat('rlva', option) !== undefined)
   return valid ? 'enforced' : 'unsupported'
 }
 
@@ -464,7 +456,7 @@ class RlvControlCamera {
     const removed = this.previous.filter(rule => !rules.includes(rule))
     for (const rule of removed.filter(rule => offsetNames.includes(rule.behaviour))) {
       const index = this.modifiers.indexOf(rule)
-      const value = !rule.option ? 0 : rule.behaviour === 'setcam_eyeoffsetscale' ? cameraAngle('rlva', rule.option)! : cameraVector(rule.option)!
+      const value = !rule.option ? 0 : rule.behaviour === 'setcam_eyeoffsetscale' ? rlvFloat('rlva', rule.option)! : cameraVector(rule.option)!
       const comparable = typeof value === 'number' ? !Number.isNaN(value) : ![value.x, value.y, value.z].some(Number.isNaN)
       // Modifier removal compares values; NaN does not compare equal to itself.
       if (index >= 0 && comparable) {
@@ -498,7 +490,7 @@ class RlvControlCamera {
   private updateControl(name: string): void {
     const rule = this.modifiers.find(rule => rule.behaviour === name)
     if (!rule) this.controls.delete(name)
-    else this.controls.set(name, name === 'setcam_eyeoffsetscale' ? cameraAngle('rlva', rule.option)! : cameraVector(rule.option)!)
+    else this.controls.set(name, name === 'setcam_eyeoffsetscale' ? rlvFloat('rlva', rule.option)! : cameraVector(rule.option)!)
   }
 
   private activate(): void {
@@ -584,7 +576,7 @@ function dispatchCameraControlCommand(avatar: WorldAvatar, prim: Prim, parsed: R
   }
   if (viewer.profile !== 'rlva' || kind !== 'force' || !offsetNames.includes(behaviour)) return false
   if (!cameraIssuerAllowed(viewer, prim.key) || viewer.restrictions.snapshot().some(rule => offsetNames.includes(rule.behaviour) && rule.support === 'enforced')) return rejected('failed-camera-lock')
-  const value = !option ? undefined : behaviour === 'setcam_eyeoffsetscale' ? cameraAngle('rlva', option) : cameraVector(option, behaviour === 'setcam_focusoffset')
+  const value = !option ? undefined : behaviour === 'setcam_eyeoffsetscale' ? rlvFloat('rlva', option) : cameraVector(option, behaviour === 'setcam_focusoffset')
   if (option && value === undefined) return rejected('failed-option')
   state.force(behaviour, value)
   viewer.commandLog.push({ command, sourcePrim: prim.key, parsed, status: 'applied' })

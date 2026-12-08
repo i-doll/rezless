@@ -229,6 +229,7 @@ export class SluaEngine {
   private depth = 0
   private readonly handlerCounts = new Map<string, number>()
   readonly plan: ReadonlyArray<SluaPlanEntry>
+  private readonly hitLengths: readonly [number, number, number]
 
   constructor(
     private readonly host: SluaHost,
@@ -287,6 +288,7 @@ export class SluaEngine {
     x = instance.exports as unknown as Exports
     this.x = x
     x._initialize()
+    this.hitLengths = [0, 0, 0]
     this.s = x.rz_new()
     // The functions SLua took out of `ll` are still in `llcompat`.
     LL_FUNCTIONS.forEach((spec, fn) =>
@@ -313,18 +315,20 @@ export class SluaEngine {
       throw new SluaCompileError(this.scratch().replace(COMPILE_ERROR_CHUNK, () => name))
     }
     this.plan = coverage ? (JSON.parse(this.readUtf8(x.rz_plan(this.s), x.rz_plan_len(this.s))) as SluaPlanEntry[]) : []
+    this.hitLengths = [
+      this.plan.filter((p) => p.t === 's').length,
+      this.plan.filter((p) => p.t === 'b').length * 2,
+      this.plan.filter((p) => p.t === 'f').length,
+    ]
   }
 
   /** Run the script's main chunk, as a script starts. */
   *start(): Generator<Suspension, void, unknown> {
     this.started = true
-    // A script whose code alone is past its limit can't run at all. (SLua's
-    // host only checks as the script allocates; rezless refuses it up front, as
-    // it does an LSL script whose code is past its limit.)
+    // SLua's host enforces this on allocation; rezless refuses scripts exceeding the limit upfront.
     if (this.memoryLimit > 0 && this.usedMemory() > this.memoryLimit) throw new SluaRuntimeError('not enough memory', '', true)
-    yield* this.drive(this.x.rz_main_thread(this.s), 0)
+    yield* this.run(this.x.rz_main_thread(this.s), 0)
   }
-
 
   /** Deliver an LSL event (arguments as the LSL interpreter binds them) to LLEvents' handlers. */
   *dispatch(event: string, args: ReadonlyArray<EvalResult>): Generator<Suspension, void, unknown> {
@@ -337,7 +341,7 @@ export class SluaEngine {
       else if (stringParams.has(i)) this.pushString(L, a.value as string)
       else this.push(L, a.value, a.type, false)
     })
-    yield* this.drive(L, 2 + args.length)
+    yield* this.run(L, 2 + args.length)
   }
 
   /** Whether any LLEvents handler (LLTimers' included) listens for `event`. */
@@ -346,13 +350,8 @@ export class SluaEngine {
   }
 
   /**
-   * Become a copy of `from` as it stands: globals, upvalues, tables, coroutines, LLEvents
-   * handlers and LLTimers timers. Both engines must have loaded the same source the same way,
-   * so their VMs sit at the same addresses and the whole state is the VM's memory. Calls out of
-   * the copy reach this engine's host. Coverage counters start again from zero.
-   *
-   * Returns how to carry on the code that was asleep in `from` (its top level or an event
-   * handler); run that when the sleep is over.
+   * Become a copy of `from` (globals, upvalues, tables, coroutines, LLEvents, LLTimers),
+   * resetting coverage counters and returning a runner to resume the asleep thread.
    */
   adopt(from: SluaEngine): () => Generator<Suspension, void, unknown> {
     const memory = this.x.memory as WasmMemory & { grow(pages: number): number }
@@ -362,12 +361,8 @@ export class SluaEngine {
     this.started = from.started
     this.handlerCounts.clear()
     for (const [event, count] of from.handlerCounts) this.handlerCounts.set(event, count)
-    const counted = { s: 0, b: 0, f: 0 }
-    for (const entry of this.plan) counted[entry.t]++
-    for (const [kind, n] of [counted.s, counted.b * 2, counted.f].entries()) {
-      new Int32Array(memory.buffer, this.x.rz_hits(this.s, kind), n).fill(0)
-    }
-    return () => this.drive(this.x.rz_main_thread(this.s), 0)
+    for (const kind of [0, 1, 2] as const) this.hitView(kind).fill(0)
+    return () => this.run(this.x.rz_main_thread(this.s), 0)
   }
 
   /** The script's global `name` as an LSL value, or undefined if it is nil or not convertible. */
@@ -381,7 +376,6 @@ export class SluaEngine {
     }
   }
 
-  /** Set the script's global `name`. */
   setGlobal(name: string, value: LslValue, type: LslType): void {
     const L = this.x.rz_instance_thread(this.s)
     this.push(L, value, type, false)
@@ -405,45 +399,35 @@ export class SluaEngine {
     this.x.rz_profile(this.s, on ? 1 : 0)
   }
 
-  /** The most memory the script used while profiled. */
   peakMemory(): number {
     return this.x.rz_peak_memory(this.s)
   }
 
+  private hitView(kind: 0 | 1 | 2): Int32Array {
+    return new Int32Array(this.x.memory.buffer, this.x.rz_hits(this.s, kind), this.hitLengths[kind])
+  }
 
   /** Coverage counts, by plan id: statements, [true, false] per branch, functions. */
   hits(): { statements: Int32Array; branches: Int32Array; functions: Int32Array } {
-    const count = (t: SluaPlanEntry['t']) => this.plan.filter((p) => p.t === t).length
-    const read = (kind: number, n: number) => new Int32Array(this.x.memory.buffer, this.x.rz_hits(this.s, kind), n).slice()
     return {
-      statements: read(0, count('s')),
-      branches: read(1, count('b') * 2),
-      functions: read(2, count('f')),
+      statements: this.hitView(0).slice(),
+      branches: this.hitView(1).slice(),
+      functions: this.hitView(2).slice(),
     }
   }
 
-  // ---- Running threads ----
-
-  /**
-   * Run a thread to the end. As SLua's host does, a sleep is taken when the
-   * script breaks at its next yieldable point (or when it finishes), and a
-   * stop unwinds the VM with an uncatchable error before it is rethrown here.
-   */
   /** Whether the script is in the middle of running. */
   get running(): boolean {
     return this.depth > 0
   }
 
-  private *drive(L: number, nargs: number): Generator<Suspension, void, unknown> {
+  /**
+   * Run a thread to completion; sleeps are taken when the script breaks at a yieldable
+   * point or finishes, and stops unwind the VM with an uncatchable error before rethrowing.
+   */
+  private *run(L: number, nargs: number): Generator<Suspension, void, unknown> {
     this.depth++
     try {
-      yield* this.run(L, nargs)
-    } finally {
-      this.depth--
-    }
-  }
-
-  private *run(L: number, nargs: number): Generator<Suspension, void, unknown> {
       let status = this.x.rz_resume(this.s, L, nargs)
       for (;;) {
         if (this.pendingThrow !== null) {
@@ -458,8 +442,7 @@ export class SluaEngine {
           continue
         }
         if (status === Status.Yield) {
-          // A coroutine.yield() on the script's own thread carries on at once.
-          // What it yielded goes nowhere, and it returns nothing.
+          // Top-level coroutine.yield() resumes immediately and discards yielded values.
           this.x.rz_pop(L, this.x.rz_gettop(L))
           status = this.x.rz_resume(this.s, L, 0)
           continue
@@ -469,6 +452,9 @@ export class SluaEngine {
       if (status !== Status.Ok) throw new SluaRuntimeError(this.scratch(), this.trace(), status === Status.OutOfMemory)
       // A sleep the script never reached a yieldable point for.
       yield* this.sleep()
+    } finally {
+      this.depth--
+    }
   }
 
   private *sleep(): Generator<Suspension, void, unknown> {
@@ -563,14 +549,12 @@ export class SluaEngine {
         return numeric ? x.rz_tonumber(L, slot) : undefined
       case 'string':
       case 'key':
-        if (t !== T.String && t !== T.Uuid) return undefined
-        x.rz_tostring(this.s, L, slot)
-        return this.scratch()
+        return t === T.String || t === T.Uuid ? this.readString(L, slot) : undefined
       case 'list':
         return t === T.Table ? this.readList(L, slot) : undefined
       default: {
         const want = type === 'vector' ? T.Vector : T.Quaternion
-        return t === want ? this.read(L, slot)!.value : undefined
+        return t === want ? this.readElement(L, slot)!.value : undefined
       }
     }
   }
@@ -606,10 +590,7 @@ export class SluaEngine {
 
   private pushResult(L: number, spec: BuiltinSpec, compat: boolean, args: LslValue[], value: LslValue | undefined): number {
     if (spec.returnType === 'void') return 0
-    // The host fills in a result for every non-void call.
     const v = value!
-    // Index and boolean results are integers. (The builtin that builds a
-    // list result marks its boolean entries itself; push reads the marks.)
     const integer = spec.returnType === 'integer'
     if (!compat && integer && spec.slua?.returnIndex) {
       const n = v as number
@@ -632,8 +613,6 @@ export class SluaEngine {
     return 1
   }
 
-  // ---- Values ----
-
   /** The value at stack slot `i` as an LSL value: a table as a list of its LSL elements. */
   private read(L: number, i: number): EvalResult | undefined {
     if (this.x.rz_type(L, i) !== T.Table) return this.readElement(L, i)
@@ -654,7 +633,8 @@ export class SluaEngine {
   /** A value LSL lists can hold, or undefined (nil, tables, functions and the rest). */
   private readElement(L: number, i: number): EvalResult | undefined {
     const x = this.x
-    switch (x.rz_type(L, i)) {
+    const t = x.rz_type(L, i)
+    switch (t) {
       case T.Boolean:
         return { type: 'integer', value: x.rz_toboolean(L, i) }
       case T.Integer:
@@ -662,11 +642,8 @@ export class SluaEngine {
       case T.Number:
         return { type: 'float', value: x.rz_tonumber(L, i) }
       case T.String:
-        x.rz_tostring(this.s, L, i)
-        return { type: 'string', value: this.scratch() }
       case T.Uuid:
-        x.rz_tostring(this.s, L, i)
-        return { type: 'key', value: this.scratch() }
+        return { type: t === T.String ? 'string' : 'key', value: this.readString(L, i) }
       case T.Vector: {
         const p = x.rz_tovector(L, i)
         const f = new Float32Array(x.memory.buffer, p, 3)
@@ -694,10 +671,8 @@ export class SluaEngine {
         this.pushString(L, value as string)
         return
       case 'key': {
-        const bytes = utf8.encode(value as string)
-        const p = x.rz_buffer(bytes.length)
-        new Uint8Array(x.memory.buffer).set(bytes, p)
-        x.rz_pushuuid(L, p, bytes.length)
+        const [p, len] = this.writeUtf8(value as string)
+        x.rz_pushuuid(L, p, len)
         return
       }
       case 'vector': {
@@ -730,20 +705,27 @@ export class SluaEngine {
     }
   }
 
-  private pushString(L: number, s: string): void {
-    const bytes = utf8.encode(s)
-    const p = this.x.rz_buffer(bytes.length)
-    new Uint8Array(this.x.memory.buffer).set(bytes, p)
-    this.x.rz_pushstring(L, p, bytes.length)
-  }
-
-  private cString(s: string): number {
+  private writeUtf8(s: string, nul = false): [number, number] {
     const bytes = utf8.encode(s)
     const p = this.x.rz_buffer(bytes.length)
     const mem = new Uint8Array(this.x.memory.buffer)
     mem.set(bytes, p)
-    mem[p + bytes.length] = 0
-    return p
+    if (nul) mem[p + bytes.length] = 0
+    return [p, bytes.length]
+  }
+
+  private pushString(L: number, s: string): void {
+    const [p, len] = this.writeUtf8(s)
+    this.x.rz_pushstring(L, p, len)
+  }
+
+  private cString(s: string): number {
+    return this.writeUtf8(s, true)[0]
+  }
+
+  private readString(L: number, i: number): string {
+    this.x.rz_tostring(this.s, L, i)
+    return this.scratch()
   }
 
   private readUtf8(ptr: number, len: number): string {

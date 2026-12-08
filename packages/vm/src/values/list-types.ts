@@ -104,13 +104,8 @@ export function luaResultKind(list: ReadonlyArray<LslValue>, index: number): Lua
   return luaResultKinds.get(list)?.[index]
 }
 
-/**
- * The type of `list[index]` as a rule or selector reads it. SLua sends a
- * whole Lua number as an LSL integer, so this is listElementType.
- */
-export function ruleElementType(list: ReadonlyArray<LslValue>, index: number): LslType | undefined {
-  return listElementType(list, index)
-}
+/** Type of `list[index]` as a rule or selector reads it (alias of `listElementType`). */
+export const ruleElementType = listElementType
 
 /** `list.slice(start, end)`, keeping element types. */
 export function sliceList(list: ReadonlyArray<LslValue>, start: number, end?: number): ReadonlyArray<LslValue> {

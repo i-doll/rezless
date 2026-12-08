@@ -1,5 +1,6 @@
 import type { Vector } from '../values/types.js'
 import { signedNaN } from '../values/nan.js'
+import type { ViewerProfile } from './profiles.js'
 
 const whitespace = '[\\t\\n\\v\\f\\r ]*'
 const decimal = '(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:e[+-]?[0-9]+)?'
@@ -58,6 +59,14 @@ export function rlvStof(text: string): number | undefined {
   const value = Math.fround(parsed.value)
   if (parsed.nonzero && (!Number.isFinite(value) || Math.abs(value) < 1.1754943508222875e-38)) return undefined
   return value
+}
+
+/**
+ * Profile-selected float prefixes; only RLVa rejects range errors.
+ * Floating modifiers accept explicit `inf`/`nan` under RLVa because `floatPrefix` leaves `nonzero` false for them.
+ */
+export function rlvFloat(profile: ViewerProfile, text: string): number | undefined {
+  return profile === 'rlv' ? rlvAtof(text) : rlvStof(text)
 }
 
 /** sscanf vector conversions accept range errors and final-field suffixes. */

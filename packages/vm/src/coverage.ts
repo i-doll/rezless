@@ -117,6 +117,10 @@ export function buildCoveragePlan(
   const functions: FunctionInfo[] = []
   const states: StateInfo[] = []
 
+  const pushBranch = (s: Statement, kind: BranchKind, hasElse = false): void => {
+    branches.push({ id: s.loc.offset, line: s.loc.line, col: s.loc.col, kind, hasElse })
+  }
+
   const walkStatement = (s: Statement): void => {
     statements.push({
       id: s.loc.offset,
@@ -129,44 +133,20 @@ export function buildCoveragePlan(
         for (const inner of s.body) walkStatement(inner)
         return
       case 'IfStatement':
-        branches.push({
-          id: s.loc.offset,
-          line: s.loc.line,
-          col: s.loc.col,
-          kind: 'if',
-          hasElse: s.alternate !== null,
-        })
+        pushBranch(s, 'if', s.alternate !== null)
         walkStatement(s.consequent)
         if (s.alternate) walkStatement(s.alternate)
         return
       case 'WhileStatement':
-        branches.push({
-          id: s.loc.offset,
-          line: s.loc.line,
-          col: s.loc.col,
-          kind: 'while',
-          hasElse: false,
-        })
+        pushBranch(s, 'while')
         walkStatement(s.body)
         return
       case 'DoWhileStatement':
-        branches.push({
-          id: s.loc.offset,
-          line: s.loc.line,
-          col: s.loc.col,
-          kind: 'do-while',
-          hasElse: false,
-        })
+        pushBranch(s, 'do-while')
         walkStatement(s.body)
         return
       case 'ForStatement':
-        branches.push({
-          id: s.loc.offset,
-          line: s.loc.line,
-          col: s.loc.col,
-          kind: 'for',
-          hasElse: false,
-        })
+        pushBranch(s, 'for')
         walkStatement(s.body)
         return
       default:
@@ -229,9 +209,12 @@ export class CoverageCollector {
     }
   }
 
+  private bump<K>(map: Map<K, number>, key: K): void {
+    map.set(key, (map.get(key) ?? 0) + 1)
+  }
+
   hitStatement(loc: SourceLocation): void {
-    const id = loc.offset
-    this.statementHits.set(id, (this.statementHits.get(id) ?? 0) + 1)
+    this.bump(this.statementHits, loc.offset)
   }
 
   hitBranch(loc: SourceLocation, taken: boolean): void {
@@ -242,12 +225,11 @@ export class CoverageCollector {
   }
 
   hitFunction(loc: SourceLocation): void {
-    const id = loc.offset
-    this.functionHits.set(id, (this.functionHits.get(id) ?? 0) + 1)
+    this.bump(this.functionHits, loc.offset)
   }
 
   hitState(name: string): void {
-    this.stateHits.set(name, (this.stateHits.get(name) ?? 0) + 1)
+    this.bump(this.stateHits, name)
   }
 
   /** Frozen snapshot suitable for serialization or assertions. */
@@ -305,10 +287,13 @@ export function mergeReports(reports: ReadonlyArray<CoverageReport>): CoverageRe
       throw new Error(`mergeReports: plan size mismatch for ${head.filename}`)
     }
   }
-  const statements = head.statements.map((s, i) => ({
-    ...s,
-    hits: reports.reduce((acc, r) => acc + r.statements[i]!.hits, 0),
+  const sumHits = <T extends { readonly hits: number }>(
+    select: (r: CoverageReport) => ReadonlyArray<T>,
+  ): T[] => select(head).map((entry, i) => ({
+    ...entry,
+    hits: reports.reduce((acc, r) => acc + select(r)[i]!.hits, 0),
   }))
+
   const branches = head.branches.map((b, i) => {
     let t = 0
     let f = 0
@@ -318,21 +303,13 @@ export function mergeReports(reports: ReadonlyArray<CoverageReport>): CoverageRe
     }
     return { ...b, hits: [t, f] as readonly [number, number] }
   })
-  const functions = head.functions.map((fn, i) => ({
-    ...fn,
-    hits: reports.reduce((acc, r) => acc + r.functions[i]!.hits, 0),
-  }))
-  const states = head.states.map((s, i) => ({
-    ...s,
-    hits: reports.reduce((acc, r) => acc + r.states[i]!.hits, 0),
-  }))
   return {
     ...(head.language ? { language: head.language } : {}),
     filename: head.filename,
     source: head.source,
-    statements,
+    statements: sumHits((r) => r.statements),
     branches,
-    functions,
-    states,
+    functions: sumHits((r) => r.functions),
+    states: sumHits((r) => r.states),
   }
 }
