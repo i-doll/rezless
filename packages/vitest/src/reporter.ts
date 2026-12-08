@@ -175,13 +175,13 @@ export class LslCoverageReporter {
     // Each language is its own coverage component, written only when present.
     const { lsl, slua } = splitByLanguage(merged)
     const groups = [
-      { label: 'LSL', dir: this.outputDir!, reports: lsl },
-      { label: 'SLua', dir: this.sluaOutputDir!, reports: slua },
+      { label: 'LSL' as const, dir: this.outputDir!, reports: lsl },
+      { label: 'SLua' as const, dir: this.sluaOutputDir!, reports: slua },
     ].filter((g) => g.reports.length > 0)
     for (const g of groups) writeCoverage(g.dir, g.reports, this.opts)
 
     if (!this.opts.disableConsole) {
-      process.stdout.write('\n' + renderConsoleSummary(merged))
+      for (const g of groups) process.stdout.write('\n' + renderConsoleSummary(g.reports, g.label))
       if (!this.opts.disableHtml) {
         for (const g of groups) process.stdout.write(`\n${g.label} HTML report: ${path.join(g.dir, 'html', 'index.html')}\n`)
       }

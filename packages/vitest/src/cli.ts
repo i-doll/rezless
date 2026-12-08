@@ -128,7 +128,8 @@ function main(): void {
   ]
 
   if (!opts.silent) {
-    process.stdout.write('\n' + renderConsoleSummary(merged))
+    if (lsl.length > 0) process.stdout.write('\n' + renderConsoleSummary(lsl))
+    if (slua.length > 0) process.stdout.write('\n' + renderConsoleSummary(slua, 'SLua'))
     process.stdout.write('\n' + written.map((file) => `Wrote ${file}\n`).join(''))
   }
 

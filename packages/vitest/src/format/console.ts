@@ -41,8 +41,8 @@ function summarize(r: CoverageReport): FilePct {
  * Format a per-file coverage summary as a multi-line ASCII table. Returned
  * as a string so callers can write it to stdout, a file, or a logger.
  */
-export function renderConsoleSummary(reports: ReadonlyArray<CoverageReport>): string {
-  if (reports.length === 0) return 'No LSL coverage collected.\n'
+export function renderConsoleSummary(reports: ReadonlyArray<CoverageReport>, language: 'LSL' | 'SLua' = 'LSL'): string {
+  if (reports.length === 0) return `No ${language} coverage collected.\n`
   const rows = reports.map(summarize)
   // Total row aggregates across all files.
   const total: FilePct = {
@@ -82,7 +82,7 @@ export function renderConsoleSummary(reports: ReadonlyArray<CoverageReport>): st
   const sep = '-'.repeat(header.length)
 
   const lines: string[] = []
-  lines.push('LSL coverage')
+  lines.push(`${language} coverage`)
   lines.push(sep)
   lines.push(header)
   lines.push(sep)
