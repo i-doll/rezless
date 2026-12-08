@@ -180,6 +180,8 @@ export function flushDamageEvents(clock: LinksetClock): void {
   const pending = deliveries.get(clock)
   if (!pending?.size) return
   const queued = new Set(clock.pendingEvents().map((e) => e.payload))
+  // Snapshot: complete() removes the delivery from the set while this loop runs.
+  // oxlint-disable-next-line no-useless-spread
   for (const delivery of [...pending]) {
     const parked = delivery.script.parkedEvents.some((event) => event.payload === delivery.payload)
     if (!delivery.script.dead && (delivery.active || queued.has(delivery.payload) || parked)) continue

@@ -161,6 +161,7 @@ export function forNextOwner(item: InventoryItem): InventoryItem {
 
 /** Second Life drops non-ASCII characters from an item's name when it enters a prim's inventory. */
 export function inventoryItemName(name: string): string {
+  // oxlint-disable-next-line no-control-regex -- `\x00` is the start of the ASCII range
   return name.replace(/[^\x00-\x7f]/g, '')
 }
 

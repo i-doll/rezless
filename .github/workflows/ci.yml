@@ -1,7 +1,7 @@
 name: CI
 
-# Docs-only pushes and pull requests skip the build, typecheck, test, and
-# coverage jobs. Branch protection on main requires the `ci` check, so this
+# Docs-only pushes and pull requests skip the build, typecheck, test, lint,
+# and coverage jobs. Branch protection on main requires the `ci` check, so this
 # workflow does not use a paths filter on `on:`: a skipped workflow would
 # leave that check pending. `changes` classifies the diff (scripts/ci-docs-paths.sh),
 # the expensive jobs run only when the result is not docs-only, and `ci`
@@ -120,6 +120,34 @@ jobs:
             echo ""
             echo "source=$source_changed"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  lint:
+    needs: changes
+    # Same gate as the suite: skipped only for a successful docs-only
+    # classification. A failed classifier still lints, unless this run was
+    # cancelled. Lint config is classified as source, so it cannot skip this.
+    if: "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.source != 'false') }}"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.28.2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm exec oxlint --format github
 
   coverage:
     needs: changes
@@ -257,7 +285,7 @@ jobs:
   # skipped, or a docs-only pull request stays pending forever.
   ci:
     if: always()
-    needs: [commits, changes, coverage, test]
+    needs: [commits, changes, lint, coverage, test]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -265,6 +293,7 @@ jobs:
         env:
           COMMITS: ${{ needs.commits.result }}
           CHANGES: ${{ needs.changes.result }}
+          LINT: ${{ needs.lint.result }}
           COVERAGE: ${{ needs.coverage.result }}
           TEST: ${{ needs.test.result }}
           SOURCE: ${{ needs.changes.outputs.source }}
@@ -305,9 +334,11 @@ jobs:
           fi
           check changes "$CHANGES" no
           if [ "$docs_only_run" = true ]; then
+            check lint "$LINT" yes
             check coverage "$COVERAGE" yes
             check test "$TEST" yes
           else
+            check lint "$LINT" no
             check coverage "$COVERAGE" no
             check test "$TEST" no
           fi

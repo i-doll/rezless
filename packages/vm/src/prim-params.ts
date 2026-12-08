@@ -1,4 +1,4 @@
-import { mulRotation, mulRotationF32, normalizeRotation } from './values/ops.js'
+import { mulRotationF32, normalizeRotation } from './values/ops.js'
 import {
   CLICK_ACTION_IGNORE,
   CLICK_ACTION_TOUCH,

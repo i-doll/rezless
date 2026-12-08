@@ -168,6 +168,8 @@ const MISSING: Array<[string, string, Array<string | null>]> = [
 
 describe('a rule cut short names the missing value', () => {
   const cases = MISSING.flatMap(([rule, types, labels]) => labels.map((label, k) => {
+    // `types` is a string of type codes. The spread is the list of characters.
+    // oxlint-disable-next-line no-useless-spread
     const given = [...types.slice(0, k)].map((t) => V[t]!)
     const name = rule.startsWith('PRIM_TYPE, ') ? rule.slice('PRIM_TYPE, '.length) : rule
     return [[rule, ...given].join(', '), ` (${name}): arg #${k + 1}${label ? ` (${label})` : ''} is missing`] as const

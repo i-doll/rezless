@@ -92,6 +92,8 @@ function wear(avatar: WorldAvatar, issuer: Linkset, plan: WearItem, rules: Retur
   object.attachToAvatar(avatar.key, point)
   const actualPoint = object.attachment!.point
   if (replace) {
+    // Snapshot: detachFromAvatar() drops the previous attachment from peers.
+    // oxlint-disable-next-line no-useless-spread
     for (const previous of [...issuer.peers]) {
       if (previous !== object && !previous.dead && previous.attachment?.avatar.toLowerCase() === avatar.key.toLowerCase() &&
         previous.attachment.point === actualPoint && !locked(avatar, previous, rules)) previous.detachFromAvatar()

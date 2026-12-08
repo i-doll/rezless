@@ -417,6 +417,6 @@ describe('link changes in an attachment', () => {
     expect(f.chest.prims).toHaveLength(1)
     expect(script.host.params.position).toEqual(v(0.3, 0, 0.1))
     expect(script.host.params.rotation).toEqual(yaw(-90))
-    expectLine(f.one('C0 pos'), { gp: [...Object.values(STANDING.at)], lp: [0.3, 0, 0.1] })
+    expectLine(f.one('C0 pos'), { gp: Object.values(STANDING.at), lp: [0.3, 0, 0.1] })
   })
 })

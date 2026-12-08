@@ -480,8 +480,8 @@ describe('llGetObjectDetails on a changed linkset', () => {
     const spin = { x: 0, y: 0, z: 2 }
     expect(out).toEqual([
       'Kid',
-      ...['Rooty', 'rdesc', 0, spin, 3, '', ZERO, 1, 0, 0, 0],
-      ...['Kid', 'kdesc', 1, spin, 1, 'hi', { x: 1, y: 0, z: 0 }, 0.5, 50, 25, 4],
+      'Rooty', 'rdesc', 0, spin, 3, '', ZERO, 1, 0, 0, 0,
+      'Kid', 'kdesc', 1, spin, 1, 'hi', { x: 1, y: 0, z: 0 }, 0.5, 50, 25, 4,
     ])
   })
 

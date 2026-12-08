@@ -255,7 +255,7 @@ describe('llFindNotecardTextSync', () => {
     expect(await sync('\\Q\\Ea')).toEqual([3, 0, 1, 4, 1, 1, 4, 7, 1, 5, 0, 1])
   })
 
-  // In-world (Aditi, SLua Tideland, 2026-10-31), notecard "a﻿b\n﻿xb": "b" -> [0,2,1, 1,2,1];
+  // In-world (Aditi, SLua Tideland, 2026-10-31), notecard "a\uFEFFb\n\uFEFFxb": "b" -> [0,2,1, 1,2,1];
   // "\\xEF\\xBB\\xBF" -> [0,1,1, 1,0,1].
   it('counts U+FEFF as a character, also at the start of a line', async () => {
     const lines = ['a﻿b', '﻿xb']

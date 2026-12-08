@@ -22,6 +22,8 @@ docs_only() {
     docs/rlv-coverage.md) return 1 ;;
     # The workflows are the suite. A comment-only edit still runs it.
     .github/workflows | .github/workflows/*) return 1 ;;
+    # Lint config is the lint job. A comment-only edit still lints.
+    .oxlintrc.json | .oxlintrc.jsonc | oxlint.config.ts | oxlint.config.mts) return 1 ;;
     # Codegen, vendored inputs, and anything the compiler or tests read.
     scripts | scripts/*) return 1 ;;
     vendor | vendor/*) return 1 ;;
@@ -101,6 +103,10 @@ self_test() {
     docs/rlv-coverage.md
     .github/workflows/ci.yml
     .github/workflows/release.yml
+    .oxlintrc.json
+    .oxlintrc.jsonc
+    oxlint.config.ts
+    oxlint.config.mts
     .github/workflows/README.md
     scripts/gen-stubs.ts
     scripts/ci-docs-paths.sh

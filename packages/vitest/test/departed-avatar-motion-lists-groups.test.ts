@@ -17,7 +17,6 @@ import { loadLinkset, World } from '../src/index.js'
 const OWNER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const OTHER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const OBJECT_ROT = 4, OBJECT_VELOCITY = 5, OBJECT_SCALE = 47
-const AGENT_LIST_PARCEL = 1, AGENT_LIST_PARCEL_OWNER = 2, AGENT_LIST_REGION = 4
 
 const source = `
   key o; list out; list details; list seen;

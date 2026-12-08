@@ -4,9 +4,7 @@ import type {
   EventHandler,
   CallExpression,
   BinaryExpression,
-  UnaryExpression,
   AssignmentExpression,
-  CastExpression,
   MemberExpression,
   UpdateExpression,
   VectorLiteral,
@@ -22,7 +20,6 @@ import type {
   VariableDeclaration,
   FunctionDeclaration,
   Node,
-  TypeName,
 } from '@rezless/parser'
 import type { BuiltinImpl, Run, ScriptState, Suspension } from './runtime.js'
 import type { FunctionSignature, Script } from './script.js'

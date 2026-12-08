@@ -96,7 +96,7 @@ it('accepts integer values for float rules and arbitrary target key strings', as
 it.each([0, 1])('resolves texture names in each target inventory from caller %s', async caller => {
   const { prims, scripts } = await loadLinkset({ prims: [
     { inventory: [makeInventoryItem({ name: 'particle160Tex', type: InventoryType.TEXTURE, key: TEXTURE })], ...(caller === 0 ? { scripts: [source('llLinkParticleSystem(LINK_SET,[12,"particle160Tex"]);')] } : {}) },
-    { ...(caller === 1 ? { scripts: [source('llLinkParticleSystem(LINK_SET,[12,"particle160Tex"]);')] } : {}) },
+    caller === 1 ? { scripts: [source('llLinkParticleSystem(LINK_SET,[12,"particle160Tex"]);')] } : {},
   ] })
   scripts.p!.start()
   expect(scripts.p!.chat).toEqual([])

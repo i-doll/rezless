@@ -1,5 +1,5 @@
 import type { EvalResult, LslType, LslValue, Vector, Rotation } from './types.js'
-import { isVector, isRotation, toInt32, toFloat32, vec, rot, NULL_KEY } from './types.js'
+import { isVector, isRotation, toInt32, toFloat32, vec, rot } from './types.js'
 import { coerce, stringify } from './coerce.js'
 import { concatLists, scriptList } from './list-types.js'
 import { RuntimeError } from '../memory.js'

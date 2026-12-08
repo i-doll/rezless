@@ -23,7 +23,6 @@ const CAMERA_REFUSAL = 'Camera control currently only supported for attachments 
 
 const DEBIT = 2, CONTROLS = 4, REMAP = 8, ANIMATION = 16, ATTACH = 32, RELEASE = 64, LINKS = 128, JOINTS = 256, MEDIA = 512
 const TRACK = 1024, CAMERA = 2048
-const CHANGED_LINK = 32
 /** 3094: what the seat probes were granted by their sitter from one dialog. */
 const SEAT_SET = DEBIT | CONTROLS | ANIMATION | TRACK | CAMERA
 /** 1042: what a stand leaves of SEAT_SET. */

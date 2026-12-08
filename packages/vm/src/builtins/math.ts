@@ -19,6 +19,7 @@ export const llFabs: BuiltinImpl = (_ctx, args) => {
 const FLOAT32_MIN_NORMAL = 2 ** -126
 
 /** A single-precision result below the smallest normal float, as a zero with its sign. */
+// oxlint-disable-next-line erasing-op -- `n * 0` keeps the sign of the flushed zero
 const flushTiny = (n: number) => (n !== 0 && Math.abs(Math.fround(n)) < FLOAT32_MIN_NORMAL ? n * 0 : n)
 
 const sluaFlush = (ctx: CallContext, n: number) => (ctx.script.language === 'slua' ? flushTiny(n) : n)

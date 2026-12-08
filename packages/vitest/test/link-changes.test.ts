@@ -7,7 +7,6 @@ const A2 = '2bd62658-bd71-7342-07c0-f6b6e7d46835'
 const B1 = '0c0171d6-1dd8-2709-fbf2-fe5a9b50619f'
 const B2 = '0129045e-650c-d8b6-ec19-fe32d3e4d339'
 const UNKNOWN = '6a3c0e6e-1f6d-4a3b-9b62-2f0c1d1e7a55'
-const NULL_KEY = '00000000-0000-0000-0000-000000000000'
 const CHANGED_LINK = 32
 const Z90: Rotation = { x: 0, y: 0, z: Math.SQRT1_2, s: Math.SQRT1_2 }
 

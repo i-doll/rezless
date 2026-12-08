@@ -200,14 +200,14 @@ export class RlvEnvironment {
     } else {
       if (scalar === undefined) return false
       let value = scalar
-      if (/elevation$/.test(base)) {
+      if (base.endsWith('elevation')) {
         value = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, value))
         if (this.profile === 'rlv') {
           const key = base.replace('elevation', 'azimuth'), a = this.values[key] as number, e = this.values[base] as number
           this.values[key] = Math.atan2(Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e))
         }
       }
-      if (/azimuth$/.test(base)) {
+      if (base.endsWith('azimuth')) {
         value -= Math.PI * 2 * Math.floor((value + Math.PI) / (Math.PI * 2))
         if (this.profile === 'rlv' && Math.cos(this.values[base.replace('azimuth', 'elevation')] as number) < 0) value -= Math.PI
       }

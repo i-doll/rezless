@@ -1433,6 +1433,8 @@ export class Linkset {
       if (!next) {
         if (expiry > horizon) return
         this.clock.now = Math.max(this.clock.now, expiry)
+        // Snapshot: remove() drops the linkset from peers during the loop.
+        // oxlint-disable-next-line no-useless-spread
         for (const linkset of [...this.peers]) {
           if (linkset.expiresAt !== undefined && linkset.expiresAt <= this.clock.now) linkset.remove()
         }

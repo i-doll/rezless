@@ -56,7 +56,7 @@ describe('LCOV writer', () => {
     // (count > 0) and the false branch is missed (count = 0).
     const brda = lcov.split('\n').filter((l) => l.startsWith('BRDA:'))
     const taken = brda.filter((l) => /,0,[1-9]/.test(l))
-    const missed = brda.filter((l) => /,1,0$/.test(l))
+    const missed = brda.filter((l) => l.endsWith(',1,0'))
     expect(taken.length).toBeGreaterThan(0)
     expect(missed.length).toBeGreaterThan(0)
   })

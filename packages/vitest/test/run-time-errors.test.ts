@@ -304,7 +304,7 @@ describe('a crashed script', () => {
     // none of the earlier messages, and in the next minute its timer and
     // sensor never fired and it did not hear chat on its old channel. A link
     // message sent after the reset was answered from default.
-    const { script, ctl, ears, target, tell, send, run } = await crashed()
+    const { script, ctl, ears, target, send, run } = await crashed()
     send('ping')
     target.linkset.advanceTime(10_000)
     target.linkset.clock.schedule(ctl, target.linkset.clock.now, 'link_message', { sender_num: 1, num: 0, str: 'reset', id: 'a' })
@@ -328,7 +328,7 @@ describe('a crashed script', () => {
     // In-world: llResetOtherScript then llSetScriptState(FALSE) on the crashed
     // script in one handler -> llGetScriptState 0 and nothing said. 4 s later
     // llSetScriptState(TRUE) -> it said state_entry in default with g = 0.
-    const { script, ctl, target, send, run } = await crashed()
+    const { script, ctl, target, run } = await crashed()
     for (const m of ['reset stop', 'state']) {
       target.linkset.clock.schedule(ctl, target.linkset.clock.now, 'link_message', { sender_num: 1, num: 0, str: m, id: 'a' })
     }
