@@ -5,7 +5,7 @@ import { llAxes2Rot } from './math.js'
 import type { LslValue, Rotation, Vector } from '../values/types.js'
 import { NULL_KEY, vec, ZERO_ROTATION, ZERO_VECTOR } from '../values/types.js'
 import { sayOwnerError } from './debug.js'
-import { LINK_ROOT, LINK_THIS, PERMISSION_CONTROL_CAMERA, PERMISSION_TRACK_CAMERA } from '../generated/constants.js'
+import { PERMISSION_CONTROL_CAMERA, PERMISSION_TRACK_CAMERA } from '../generated/constants.js'
 
 /** The permission agent's camera, as llGetCamera* report it. */
 export interface Camera {

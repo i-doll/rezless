@@ -30,9 +30,10 @@ pnpm install
 | `pnpm test` | `vitest run` — the full suite, once. |
 | `pnpm test:watch` | `vitest` — watch mode. |
 | `pnpm test:coverage` | `vitest run --coverage`. This is what the coverage job in CI runs. |
-| `pnpm lint` | `pnpm -r lint`. No package defines a `lint` script, and CI does not run a linter. |
+| `pnpm lint` | `oxlint` — correctness rules for the authored TypeScript in the whole workspace. |
+| `pnpm lint:fix` | `oxlint --fix` — the fixes oxlint can apply on its own. |
 
-There is no formatter and no ESLint, Biome, or similar config, and no `format` script. Match the style of the code around your change.
+There is no formatter and no `format` script. Match the style of the code around your change. `pnpm lint` reads [`.oxlintrc.json`](.oxlintrc.json): the eslint, typescript, unicorn, and oxc plugins, with the correctness category as errors. It skips `pnpm gen` output (`packages/vm/src/generated/` and `packages/parser/src/generated/`), the `pnpm gen:case` table (`packages/vm/src/values/case-tables.ts`), `vendor/`, and build output (`dist/`, the root `coverage/` report, and the other paths in that file). The example package `examples/coverage/` is linted.
 
 CI builds before it typechecks. The workspace packages expose types only through `dist/*.d.ts`, so run `pnpm build` before `pnpm typecheck` when `dist` is missing.
 
@@ -89,11 +90,12 @@ Keep each pull request small and scoped to one issue. The description starts fro
 - Link the issue in the description, and say what changed and why.
 - Add or update unit tests when behavior changes. Put them with the existing tests for that package.
 - CI has to pass. On every pull request the title and every commit message are [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary` or `type: summary`, with an optional `!` before the colon for a breaking change. Allowed types are `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, and `revert`. For example, `fix(vm): describe the behavior change`.
-- When the change can affect the build or the tests, CI also checks:
+- When the change can affect the build, the tests, or the linter, CI also checks:
   - `pnpm install --frozen-lockfile`. Commit `pnpm-lock.yaml` if dependencies change.
   - Generated files match a fresh `pnpm gen`.
+  - `pnpm lint`.
   - `pnpm build`, `pnpm typecheck`, `pnpm test` on Node 22, 24, and 26, and `pnpm test:coverage`.
-- A change that only touches documentation skips those jobs. The list is [`scripts/ci-docs-paths.sh`](scripts/ci-docs-paths.sh): markdown (this guide, READMEs, the changelog), issue and pull request templates, and a few other GitHub files the suite does not read. The required `ci` check still passes. `LICENSE`, `NOTICE`, and `docs/rlv-coverage.md` still run the suite, because tests read them. Workflow files, package manifests, and anything else run the suite. Pushes to `main` use the same filter, and a push that changes source still records coverage.
+- A change that only touches documentation skips those jobs. The list is [`scripts/ci-docs-paths.sh`](scripts/ci-docs-paths.sh): markdown (this guide, READMEs, the changelog), issue and pull request templates, and a few other GitHub files the suite does not read. The required `ci` check still passes. `LICENSE`, `NOTICE`, and `docs/rlv-coverage.md` still run the suite, because tests read them. Workflow files, package manifests, the lint config (`.oxlintrc.json`, `.oxlintrc.jsonc`, `oxlint.config.ts`, `oxlint.config.mts`), and anything else run the suite, including lint. A lint failure fails `ci`. Pushes to `main` use the same filter, and a push that changes source still records coverage.
 
 You don't need to update `CHANGELOG.md`. [release-please](https://github.com/googleapis/release-please) opens the release pull request and writes the changelog from conventional commit messages.
 

@@ -2029,7 +2029,6 @@ export class Script {
   /** An `ll.*` call from SLua: the same builtin, mock or stub an LSL script would reach. */
   private sluaCall(name: string, args: LslValue[]): { value: LslValue | undefined; delayMs: number | null; busyMs: number | null } {
     const spec = BUILTIN_SPECS[name as keyof typeof BUILTIN_SPECS] as BuiltinSpec
-    const engine = this.slua!
     // SLua's own ll.GetTime reads the script clock to the microsecond, without an LSL call; only a test's mock replaces it.
     if (name === 'llGetTime' && !this.mocks[name]) return { value: toMicroseconds(this.clockView.elapsedSeconds()), delayMs: null, busyMs: null }
     // SLua passes floats to LSL functions as 32-bit floats.
@@ -2294,7 +2293,7 @@ function initGlobals(env: Env, globals: ReadonlyArray<GlobalVariable>): void {
   for (const g of globals) {
     let init: EvalResult | undefined
     if (g.init) {
-      init = literalToEval(env, g.init, g.typeName)
+      init = literalToEval(env, g.init)
     }
     env.declare(g.name, g.typeName as LslType, init)
   }
@@ -2307,7 +2306,6 @@ function initGlobals(env: Env, globals: ReadonlyArray<GlobalVariable>): void {
 function literalToEval(
   env: Env,
   expr: import('@rezless/parser').Expression,
-  declared: TypeName,
 ): EvalResult | undefined {
   switch (expr.kind) {
     case 'IntegerLiteral':
@@ -2337,7 +2335,7 @@ function literalToEval(
       const elems: LslValue[] = []
       const types: LslType[] = []
       for (const el of expr.elements) {
-        const r = literalToEval(env, el, 'integer')
+        const r = literalToEval(env, el)
         if (!r) return undefined
         elems.push(r.value)
         types.push(r.type)
@@ -2345,7 +2343,7 @@ function literalToEval(
       return { type: 'list', value: typedList(elems, types) }
     }
     case 'UnaryExpression': {
-      const inner = literalToEval(env, expr.argument, declared)
+      const inner = literalToEval(env, expr.argument)
       if (!inner) return undefined
       if (expr.operator === '-' && inner.type === 'integer') {
         return { ...inner, value: -(inner.value as number) | 0 }
@@ -2369,7 +2367,7 @@ function literalToNumber(env: Env, expr: import('@rezless/parser').Expression): 
   }
   if (expr.kind === 'UnaryExpression' && expr.operator === '-') {
     // literalToEval knows whether the operand is an integer, so -2147483648 wraps.
-    const r = literalToEval(env, expr, 'float')
+    const r = literalToEval(env, expr)
     return r && typeof r.value === 'number' ? r.value : null
   }
   return null

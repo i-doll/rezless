@@ -425,6 +425,8 @@ export const llLinksetDataDeleteFound: BuiltinImpl = (ctx, args) => {
   const store = ctx.state.linksetData
   const deletedKeys: string[] = []
   let notDeleted = 0
+  // Snapshot: matching keys are deleted from the store during the loop.
+  // oxlint-disable-next-line no-useless-spread
   for (const [name, entry] of [...store.entries()]) {
     if (!matches(name)) continue
     if (entry.password !== password) {

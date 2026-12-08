@@ -117,7 +117,7 @@ describe('parcel reads', () => {
   })
 
   it('lets a parcel owner read music and prim owners sorted by key with key/integer types', async () => {
-    const { scripts, linkset } = await script(fixture(), `
+    const { scripts } = await script(fixture(), `
       list owners = llGetParcelPrimOwners(llGetPos());
       out = [llGetParcelMusicURL()] + owners + [llGetListEntryType(owners,0),llGetListEntryType(owners,1)];
     `, OWNER)
@@ -129,7 +129,7 @@ describe('parcel reads', () => {
     const owners: Record<string, number> = {}
     for (let i = 101; i >= 1; --i) owners[`00000000-0000-0000-0000-${String(i).padStart(12,'0')}`] = i
     world.addParcel({ region: 'Sandbox', owner: OWNER, primOwners: owners })
-    const { scripts, linkset } = await script(world, 'list p=llGetParcelPrimOwners(llGetPos()); out=[llGetListLength(p),llList2Key(p,0),llList2Key(p,-2),llList2Integer(p,-1)];', OWNER)
+    const { scripts } = await script(world, 'list p=llGetParcelPrimOwners(llGetPos()); out=[llGetListLength(p),llList2Key(p,0),llList2Key(p,-2),llList2Integer(p,-1)];', OWNER)
     expect(scripts.probe!.global('out')).toEqual([200, '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000100', 100])
   })
 

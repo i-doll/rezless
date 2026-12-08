@@ -1,6 +1,6 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
 import type { LslType, LslValue, Vector } from '../values/types.js'
-import { isPrim, type Link, type Linkset } from '../linkset.js'
+import { isPrim, type Link } from '../linkset.js'
 import type { Prim } from '../prim.js'
 import type { WorldAvatar } from '../world.js'
 import { readAvatarLinkParam, writeAvatarLinkParam } from '../avatar-link.js'
@@ -9,7 +9,7 @@ import {
   PRIM_GLOW, PRIM_LINK_TARGET, PRIM_PHYSICS_SHAPE_NONE, PRIM_PHYSICS_SHAPE_TYPE, PRIM_TEXGEN, PRIM_TYPE, PRIM_TYPE_PRISM,
 } from '../generated/constants.js'
 import { checkPrimRule, isPerFaceRule, primGetRuleCheck, primParamTypes, writePrimParamSlots } from '../prim-params.js'
-import { markLuaResult, ruleElementType, typedList, type LuaResultKind } from '../values/list-types.js'
+import { markLuaResult, typedList, type LuaResultKind } from '../values/list-types.js'
 import { primParamLuaKinds } from './slua-result-kinds.js'
 import { sayOwnerError } from './debug.js'
 import { setPrimParamWithChanged } from '../prim-changed.js'

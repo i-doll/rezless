@@ -28,7 +28,6 @@ const late = `list seen;
   default { touch_start(integer n) { state two; } }
   state two { changed(integer c) { seen += "changed " + (string)c; } }`
 const deaf = 'default { state_entry() { } }'
-const messenger = 'default { changed(integer c) { llMessageLinked(LINK_THIS, 7, "", ""); } }'
 const src = (source: string, name: string) => ({ source: { source, filename: `${name}.lsl` }, name })
 const notecard = (name: string) => makeInventoryItem({ name, type: InventoryType.NOTECARD, notecardLines: ['text'] })
 const said = (script: Script) => script.chat.map((entry) => entry.text)

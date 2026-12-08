@@ -13,7 +13,6 @@
  * a thin facade exposed to builtins as `ctx.state.clock`.
  */
 import type { Script } from './script.js'
-import { NULL_KEY } from './values/types.js'
 
 export interface QueuedEvent {
   /** Virtual ms timestamp at which this event becomes ready to fire. */

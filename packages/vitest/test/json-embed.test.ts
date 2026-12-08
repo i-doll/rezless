@@ -127,7 +127,7 @@ describe('malformed JSON-shaped values', () => {
 
   it('trims space, tab, newline, CR, VT and FF from the value, but not a no-break space', async () => {
     // In-world: llJsonSetValue("[]", [0], " tru ") is ["tru"]; "\v[1]\v" is written as [1];
-    // " x " keeps its no-break spaces.
+    // "\u00A0x\u00A0" keeps its no-break spaces.
     expect(await evaluate('llJsonSetValue("[]", [0], " tru ")')).toBe('["tru"]')
     expect(await evaluate('llJsonSetValue("[]", [0], llUnescapeURL("%0B[1]%0B"))')).toBe('[[1]]')
     expect(await evaluate('llList2Json(JSON_ARRAY, [llUnescapeURL("%C2%A0x%C2%A0")])')).toBe('[" x "]')

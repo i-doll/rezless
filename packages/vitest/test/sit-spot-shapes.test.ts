@@ -98,10 +98,8 @@ const CYLINDER_TOP: Click[] = [
 // and 0.72 m along -Y, so distance doesn't decide it, and two rows on -Y are
 // too few for a rule. The avatar had turned to face the prim's centre; its
 // heading below is that direction, not read.
-const CYLINDER_TIE_CAMERA: Click[] = [
-  ...[v(118.162, 52, 1997.421), v(118.023, 52.022, 1997.421), v(117.953, 52.013, 1997.421), v(117.858, 52.118, 1997.421)].map(at =>
-    [`cylinder, camera at -4.24, -4.24, 1.90, click at 0, 0, 0.5, avatar at ${at.x}, ${at.y}: at -0.417, -0.417, 1.13`, 'cylinder', v(1, 1, 1), 1997.47, at, Math.atan2(52 - at.y, 123 - at.x) * 180 / Math.PI, v(118.76, 47.76, 1999.37), v(0, 0, 0.5), v(-0.41719, -0.41719, 1.13), [0, 0, 0.92388, -0.38268]] as Click),
-]
+const CYLINDER_TIE_CAMERA: Click[] = [v(118.162, 52, 1997.421), v(118.023, 52.022, 1997.421), v(117.953, 52.013, 1997.421), v(117.858, 52.118, 1997.421)].map(at =>
+  [`cylinder, camera at -4.24, -4.24, 1.90, click at 0, 0, 0.5, avatar at ${at.x}, ${at.y}: at -0.417, -0.417, 1.13`, 'cylinder', v(1, 1, 1), 1997.47, at, Math.atan2(52 - at.y, 123 - at.x) * 180 / Math.PI, v(118.76, 47.76, 1999.37), v(0, 0, 0.5), v(-0.41719, -0.41719, 1.13), [0, 0, 0.92388, -0.38268]] as Click)
 const CYLINDER_TIE: Click[] = [
   ['cylinder, camera at -4.24, -4.24, 1.90, click at 0, 0, 0.5, avatar at 119.049, 51.71: at -0.589, -0.042, 1.13', 'cylinder', v(1, 1, 1), 1997.47, v(119.049, 51.71, 1997.421), 4.2, v(118.76, 47.76, 1999.37), v(0, 0, 0.5), v(-0.5885, -0.04199, 1.13), [0, 0, 0.99937, -0.0356]],
   ['cylinder, camera at -4.24, -4.24, 1.90, click at 0, 0, 0.5: at -0.585, -0.075, 1.13', 'cylinder', v(1, 1, 1), 1997.47, v(117.423, 51.282, 1997.421), 7.337, v(118.76, 47.76, 1999.37), v(0, 0, 0.5), v(-0.585, -0.075, 1.13), [0, 0, 0.998, -0.063]],

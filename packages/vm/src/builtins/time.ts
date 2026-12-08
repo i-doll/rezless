@@ -1,5 +1,5 @@
 import type { BuiltinImpl } from '../runtime.js'
-import { toFloat32, toInt32 } from '../values/types.js'
+import { toInt32 } from '../values/types.js'
 import { isNegativeNaN } from '../values/nan.js'
 import { SIM_FRAME_MS } from '../clock.js'
 

@@ -68,7 +68,7 @@ interface Counts {
 }
 
 function zeroCounts(plan: CoveragePlan): Counts {
-  const zeros = (n: number) => new Array<number>(n).fill(0)
+  const zeros = (n: number) => Array.from({ length: n }, () => 0)
   return { statements: zeros(plan.statements.length), branches: zeros(plan.branches.length * 2), functions: zeros(plan.functions.length) }
 }
 

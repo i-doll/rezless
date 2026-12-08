@@ -133,6 +133,8 @@ const requestsInFlight = new WeakMap<Readonly<{ dead: boolean }>, Set<(sameRegio
 export function cancelSeatRequests(avatar: WorldAvatar, sameRegion: boolean): void {
   const requests = requestsInFlight.get(avatar.viewer.session.lifetime)
   if (!requests) return
+  // Snapshot: drop() removes the request from the set.
+  // oxlint-disable-next-line no-useless-spread
   for (const drop of [...requests]) drop(sameRegion)
 }
 

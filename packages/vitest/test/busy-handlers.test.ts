@@ -222,7 +222,7 @@ describe('a handler that is busy, not asleep', () => {
   // messages 9 s in gave changed, the three link messages and changed. Clicks in place of the
   // drops gave the first click, the link messages and the later two clicks merged.
   it('runs the merged later events after events that came up after them', async () => {
-    const { begin, wait, drop, click, link, log } = await make(13_000)
+    const { begin, wait, drop, link, log } = await make(13_000)
     begin('busy')
     wait(1_000); drop('x1'); wait(2_000); drop('x2'); wait(2_000); link(1); wait(2_000); drop('x3'); wait(2_000); link(1); link(2)
     wait(4_300)

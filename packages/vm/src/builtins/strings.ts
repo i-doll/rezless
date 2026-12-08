@@ -14,6 +14,8 @@ export const llSubStringIndex: BuiltinImpl = (_ctx, args) => {
   const src = (args[0] as string | undefined) ?? ''
   const pat = (args[1] as string | undefined) ?? ''
   const idx = src.indexOf(pat)
+  // Spread counts code points. `slice` returns a string, so this is not an array copy.
+  // oxlint-disable-next-line no-useless-spread
   return idx < 0 ? -1 : [...src.slice(0, idx)].length
 }
 

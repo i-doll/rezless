@@ -50,7 +50,7 @@ describe('nametag.lsl', () => {
       num_detected: 1,
       detected: [{ key: 'k2', name: 'Bob' }],
     })
-    s.respondToHttp // (sanity: just makes sure the API surface exists)
+    void s.respondToHttp // sanity: the API surface exists
     s.respondToDataserver(firstKey, 'STALE')
     expect(s.text?.text).toBe('Alice Resident')
   })

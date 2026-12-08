@@ -1,0 +1,37 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc"],
+  "categories": {
+    "correctness": "error"
+  },
+  "env": {
+    "node": true
+  },
+  "rules": {
+    // Defaults ignore `_foo` but not a bare `_`. Configuring the rule drops
+    // that default, so both patterns are set. Bare `_` is the omit-from-rest
+    // binding (`{ damage: _, ...rest }`).
+    "eslint/no-unused-vars": ["error", {
+      "argsIgnorePattern": "^_",
+      "varsIgnorePattern": "^_",
+      "caughtErrorsIgnorePattern": "^_"
+    }],
+    // `let env = this` walks a parent chain, and a getter has to capture `this`
+    // because its own `this` is the object it returns. Those are not mistakes.
+    "typescript/no-this-alias": "off"
+  },
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/*.tsbuildinfo",
+    "/coverage/**",
+    "/.rezless-coverage/**",
+    "/.slua-build/**",
+    "/.turbo/**",
+    "/.vitest-cache/**",
+    "/vendor/**",
+    "/packages/vm/src/generated/**",
+    "/packages/parser/src/generated/**",
+    "/packages/vm/src/values/case-tables.ts"
+  ]
+}

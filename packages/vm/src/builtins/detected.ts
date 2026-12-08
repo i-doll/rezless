@@ -107,7 +107,7 @@ export const llDetectedDamage: BuiltinImpl = (ctx, args) => {
  */
 export function touchThroughInventory(detected: ReadonlyArray<DetectedEntry>): DetectedEntry[] {
   return detected.map(entry => {
-    const { touchPos, touchST, touchUV, touchNormal, touchBinormal, ...kept } = entry
+    const { touchPos: _touchPos, touchST: _touchST, touchUV: _touchUV, touchNormal: _touchNormal, touchBinormal: _touchBinormal, ...kept } = entry
     return { ...kept, touchFace: TOUCH_INVALID_FACE }
   })
 }
