@@ -78,6 +78,23 @@ describe('mesh prims', () => {
     expect(out()).toEqual([6, PRIM_TYPE_BOX])
   })
 
+  it('raises no changed event for a PRIM_TYPE it ignores', async () => {
+    const { scripts } = await loadLinkset({
+      owner: OWNER,
+      prims: [{ mesh: { faces: 8 }, scripts: [{ name: 's', source: { source: `integer changes; default {
+        state_entry() { llSetPrimitiveParams([${BOX}]); }
+        changed(integer c) { changes = c; } }`, filename: 's.lsl' } }] }],
+    })
+    const s = scripts['s']!
+    s.start()
+    s.linkset.advanceTime(1_000)
+    expect(s.global('changes')).toBe(0)
+  })
+
+  it.each([1, 8])('accepts a mesh of %s faces', (faces) => {
+    expect(new Prim({ mesh: { faces } }).params.faces).toHaveLength(faces)
+  })
+
   it.each([0, 9, 2.5])('refuses a mesh of %s faces', (faces) => {
     expect(() => new Prim({ mesh: { faces } })).toThrow(RangeError)
   })
