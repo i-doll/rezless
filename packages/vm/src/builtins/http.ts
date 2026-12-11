@@ -373,17 +373,37 @@ export const llGetFreeURLs: BuiltinImpl = (ctx) => freeUrls(ctx)
 
 function freeUrls(ctx: CallContext): number {
   const self = ctx.linkset
-  // A detaching object has left the region but still holds its URLs in its attach(NULL_KEY).
-  const leaving = !self.peers.includes(self)
-  // Only an object's owner can wear it.
-  if (self.attachment || leaving) return wearerFreeUrls(self.peers, self.attachment?.avatar ?? self.owner, leaving ? [self] : [])
-  return Math.max(0, DEFAULT_FREE_URLS - heldUrls(self.peers.filter((l) => l.region === self.region && !l.attachment)))
+  const wearer = self.attachment?.avatar ?? detachingFrom(self)
+  if (wearer !== undefined) return wearerFreeUrls(self.peers, wearer)
+  const linksets = self.peers.filter((l) => l.region === self.region && !l.attachment)
+  if (!self.peers.includes(self)) linksets.push(self)
+  return Math.max(0, DEFAULT_FREE_URLS - heldUrls(linksets))
 }
 
-/** URLs the avatar has left for its attachments, counting `extra` as worn too. */
-export function wearerFreeUrls(peers: readonly Linkset[], avatar: string, extra: readonly Linkset[] = []): number {
-  const worn = peers.filter((l) => l.attachment?.avatar.toLowerCase() === avatar.toLowerCase())
-  return Math.max(0, AVATAR_FREE_URLS - heldUrls([...worn, ...extra]))
+/** Objects detached from each avatar, by peer group; their URLs count until they are released. */
+const detaching = new WeakMap<readonly Linkset[], Map<Linkset, string>>()
+
+/** A worn object is leaving its peers for inventory, still holding its URLs for now. */
+export function noteDetaching(linkset: Linkset, avatar: string): void {
+  let group = detaching.get(linkset.peers)
+  if (!group) detaching.set(linkset.peers, group = new Map())
+  group.set(linkset, avatar.toLowerCase())
+}
+
+function detachingFrom(linkset: Linkset): string | undefined {
+  return linkset.peers.includes(linkset) ? undefined : detaching.get(linkset.peers)?.get(linkset)
+}
+
+/** URLs the avatar has left for its attachments, counting objects still on their way off. */
+export function wearerFreeUrls(peers: readonly Linkset[], avatar: string): number {
+  avatar = avatar.toLowerCase()
+  const worn = peers.filter((l) => l.attachment?.avatar.toLowerCase() === avatar)
+  const group = detaching.get(peers)
+  for (const [linkset, from] of group ?? []) {
+    if (peers.includes(linkset)) group!.delete(linkset)
+    else if (from === avatar) worn.push(linkset)
+  }
+  return Math.max(0, AVATAR_FREE_URLS - heldUrls(worn))
 }
 
 /** Whether `linkset` can be worn by `avatar` with every URL it holds. */

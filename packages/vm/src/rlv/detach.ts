@@ -7,6 +7,7 @@ import { isRlvInventoryWearLocked } from './outfit.js'
 import { getRlvAttachmentPoint } from './attachments.js'
 import type { ViewerProfile } from './profiles.js'
 import { dispatchRestrictionCommand, type RlvRestriction } from './restrictions.js'
+import { urlsFitWearer } from '../builtins/http.js'
 
 export type RlvDetachOutcome = 'allowed' | 'blocked' | 'no-op'
 
@@ -52,6 +53,8 @@ export function attemptViewerAttach(avatar: WorldAvatar, linkset: Linkset, point
     isRlvInventoryWearLocked(avatar, inventory.attachmentItem(linkset.prims[0]!.key), true) ||
     replace && occupants.some(peer => isRlvDetachLocked(avatar, peer) ||
       isRlvInventoryWearLocked(avatar, inventory.attachmentItem(peer.prims[0]!.key), false))) return 'blocked'
+  // The occupant's URLs still count against the wear it would make room for.
+  if (!urlsFitWearer(linkset, avatar.key)) return 'blocked'
   if (replace) for (const peer of occupants) peer.detachFromAvatar()
   linkset.attachToAvatar(avatar.key, point)
   return 'allowed'

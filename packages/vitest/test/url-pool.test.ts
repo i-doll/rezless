@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadLinkset, World } from '../src/index.js'
+import { attemptViewerAttach, loadLinkset, World } from '../src/index.js'
 
 // https://wiki.secondlife.com/wiki/LlGetFreeURLs
 // https://wiki.secondlife.com/wiki/LSL_http_server#Resource_Limitations
@@ -12,14 +12,18 @@ import { loadLinkset, World } from '../src/index.js'
 //   the worn count by one and left the region's alone. A HUD attachment read the same count.
 // - Worn from the ground, a probe holding one URL took it from the region's pool to the wearer's.
 //   Dropped to the ground, it took it back, and its attach(NULL_KEY) already read 19999. Detached,
-//   its attach(NULL_KEY) still read the wearer's pool with its own URLs counted.
+//   its attach(NULL_KEY) still read the wearer's pool with its own URLs counted. Three worn probes
+//   holding 0, 4 and 1 URLs, detached by one chat command, all read 32 in attach(NULL_KEY): each
+//   still counted the others' URLs too.
 // - With the wearer's pool used up (37 more URLs taken), every further llRequestURL and
 //   llRequestSecureURL got URL_REQUEST_DENIED with an empty body, no error, and the region's count
 //   stayed where it was.
 // - With the pool used up, wearing a probe that held one URL from the ground failed with "Not
 //   enough script resources available to attach object!" and it stayed rezzed with its URL; with one
 //   URL free, one holding four failed the same way. A prim with no scripts still attached. Once URLs
-//   were released, the same objects attached and brought their URLs along.
+//   were released, the same objects attached and brought their URLs along. Worn with "replace"
+//   onto the point of the probe holding the 37 URLs, a one-URL holder failed the same way and the
+//   occupant stayed on.
 // - The probe's own llAttachToAvatar with the pool used up left it rezzed and said "Not enough
 //   script resources available for object to attach itself!" on DEBUG_CHANNEL; after a release, the
 //   same call attached it.
@@ -140,12 +144,40 @@ describe('URL pools', () => {
   it('a detached object\'s attach(NULL_KEY) still reads the wearer\'s pool with its own URLs', async () => {
     const { load } = await fixture()
     const holder = await load()
+    const sibling = await load()
     holder.linkset.attachToAvatar(OWNER, 5)
+    sibling.linkset.attachToAvatar(OWNER, 6)
     holder.take(1)
+    sibling.take(2)
     holder.linkset.detachFromAvatar()
     holder.linkset.advanceTime(100)
-    expect(holder.log().slice(-2)).toEqual(['attach', 37])
+    expect(holder.log().slice(-2)).toEqual(['attach', 35])
     expect(holder.script.urls).toEqual([])
+    expect(sibling.free()).toBe(36)
+  })
+
+  it('objects detached together each count the others\' URLs in attach(NULL_KEY)', async () => {
+    const { load } = await fixture()
+    const objects = [await load(), await load(), await load()]
+    objects.forEach((o, i) => o.linkset.attachToAvatar(OWNER, 5 + i))
+    objects[1]!.take(4)
+    objects[2]!.take(1)
+    for (const o of objects) o.linkset.detachFromAvatar()
+    objects[0]!.linkset.advanceTime(100)
+    expect(objects.map(o => o.log().slice(-2))).toEqual([['attach', 33], ['attach', 33], ['attach', 33]])
+    expect(objects.flatMap(o => o.script.urls)).toEqual([])
+    objects[0]!.linkset.attachToAvatar(OWNER, 5)
+    expect(objects[0]!.free()).toBe(38)
+  })
+
+  it('matches the wearer\'s key in any case', async () => {
+    const { load } = await fixture()
+    const upper = await load()
+    const lower = await load()
+    upper.linkset.attachToAvatar(OWNER.toUpperCase(), 5)
+    lower.linkset.attachToAvatar(OWNER, 6)
+    upper.take(1)
+    expect(lower.free()).toBe(37)
   })
 })
 
@@ -220,5 +252,23 @@ describe('wearing an object whose URLs do not fit', () => {
     expect(linkset.attachment?.avatar).toBe(OTHER)
     expect(linkset.owner).toBe(OTHER)
     expect(full.free()).toBe(0)
+  })
+
+  it('a viewer wear is blocked, and with replace the occupant\'s URLs still count and it stays on', async () => {
+    const { world, load } = await fixture()
+    const worn = await load()
+    const holder = await load()
+    const avatar = world.avatars[0]!
+    worn.linkset.attachToAvatar(OWNER, 5)
+    worn.take(38)
+    holder.take(1)
+    expect(attemptViewerAttach(avatar, holder.linkset, 6)).toBe('blocked')
+    expect(attemptViewerAttach(avatar, holder.linkset, 5, true)).toBe('blocked')
+    expect(worn.linkset.attachment?.point).toBe(5)
+    expect(holder.linkset.attachment).toBeNull()
+    worn.send('release', 1)
+    expect(attemptViewerAttach(avatar, holder.linkset, 5, true)).toBe('allowed')
+    expect(holder.linkset.attachment?.point).toBe(5)
+    expect(worn.linkset.attachment).toBeNull()
   })
 })

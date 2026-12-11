@@ -165,9 +165,9 @@ describe('URLs of a worn object', () => {
   })
 
   // In-world (Aditi, SLua Tideland, 2026-12-11, two runs): a quick attach(NULL_KEY) that called
-  // llRequestURL saw llGetFreeURLs drop by one, but no http_request (granted or denied) ever
-  // arrived, before or after the next wear, and the object came back holding no URL. When the
-  // handler only ran after the next wear, its request was granted as usual.
+  // llRequestURL saw llGetFreeURLs, read from the wearer's pool, drop by one, but no http_request
+  // (granted or denied) ever arrived, before or after the next wear, and the object came back
+  // holding no URL. When the handler only ran after the next wear, its request was granted as usual.
   it.each([
     ['LSL', `list log; integer chain;
       default {
@@ -204,11 +204,11 @@ describe('URLs of a worn object', () => {
     linkset.detachFromAvatar()
     linkset.advanceTime(4000)
     const log = () => { const l = script.global('log'); return Array.isArray(l) ? l : Object.values(l as Record<string, unknown>) }
-    expect(log()).toEqual([20000, 19999])
+    expect(log()).toEqual([38, 37])
     expect(script.urls).toEqual([])
     linkset.attachToAvatar(OWNER, 5)
     linkset.advanceTime(4000)
-    expect(log()).toEqual([20000, 19999])
+    expect(log()).toEqual([38, 37])
     expect(script.urls).toEqual([])
   })
 

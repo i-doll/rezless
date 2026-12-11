@@ -14,7 +14,7 @@ import { mergeLinksetData, type LinksetDataEntry } from './builtins/linksetdata.
 import type { LinkedMessageEntry } from './builtins/linked.js'
 import { touchThroughInventory, type DetectedEntry } from './builtins/detected.js'
 import { rememberNotecardAsset } from './builtins/notecard-search.js'
-import { urlsFitWearer } from './builtins/http.js'
+import { noteDetaching, urlsFitWearer } from './builtins/http.js'
 import type { ChatType } from './runtime.js'
 import type { World, WorldAvatar } from './world.js'
 import { NULL_KEY, ZERO_VECTOR, type Rotation, type Vector } from './values/types.js'
@@ -551,6 +551,7 @@ export class Linkset {
     // Detaching resets camera control even if the locking script already reset.
     for (const prim of this.prims) prim.scriptedCameras.clear()
     this.deleteAfterDetach = this.attachment.temporary
+    noteDetaching(this, this.attachment.avatar)
     this.attachment = null
     this.leavePeers()
     // A detached object leaves region queries and recurring timers; attach runs from the shared queue.
