@@ -86,7 +86,7 @@ await loadScript('./script.lsl')
 await loadScript({
   source: `default { state_entry() { llSay(0, "hi"); } }`,
   filename: 'inline.lsl',         // optional, used in diagnostics
-  randomSeed: 42,                 // optional; default derives from prim key + script name
+  randomSeed: 42,                 // optional; default derives from prim key + script name; also seeds math.random
   owner: 'aaaa-bbbb-...',         // optional, NULL_KEY default
   startUnixTime: 1700000000,      // optional, Unix time when the virtual clock starts, default 0
   startParameter: 42,             // optional, the start parameter the object was rezzed with, default 0
@@ -541,8 +541,9 @@ shout cross region borders; `llRegionSay` and `llRegionSayTo` stay in the
 sender's region.
 
 A third argument to `addRegion` sets what scripts read about the region:
-`flags`, `agentCount`, `fps`, `simStats` (by `SIM_STAT_*` number), `env`
-(by `llGetEnv` name), `dayLength` and `dayOffset` in seconds (default a
+`flags`, `agentCount`, `fps`, `timeDilation` (from 0.0 to 1.0, default
+1.0), `simStats` (by `SIM_STAT_*` number), `env` (by `llGetEnv` name),
+`dayLength` and `dayOffset` in seconds (default a
 four-hour day offset by 57600 s), and `sunRotation` and `moonRotation`, each a
 rotation or a function of the fraction of the day gone (default a morning
 sun with the moon opposite), `ground` (a height, or a function giving the
@@ -554,6 +555,9 @@ the neighbours. A linkset outside a world is alone in a region named
 ```ts
 world.addRegion('Sandbox', { x: 256000, y: 256000 }, { flags: REGION_FLAG_SANDBOX, agentCount: 3 })
 ```
+
+`world.setRegionTimeDilation(name, value)` changes a region's time dilation
+during a test, from 0.0 to 1.0.
 
 `environment` supplies `llGetEnvironment` result tuples by parameter number:
 
@@ -2340,7 +2344,7 @@ the rez calls and `llSetScriptState`, `llResetOtherScript` and
 * **chat**: `llSay`, `llShout`, `llWhisper`, `llOwnerSay`
 * **listen**: `llListen`, `llListenRemove`, `llListenControl`
 * **dialogs**: `llDialog`, `llTextBox` — answer them with `s.answerDialog`; the answer reaches listens within 20 m of the prim that showed it, and a text box answer is cut to 254 bytes
-* **time**: `llSetTimerEvent`, `llSleep` (other scripts keep running while one sleeps; timer ticks that fall due during a sleep give one tick at the wake, and the next keeps the schedule if that is still ahead and otherwise comes an interval after the wake), `llGetTime`, `llGetAndResetTime`, `llResetTime`, `llGetUnixTime`, `llGetTimestamp`, `llGetDate`, `llGetGMTclock`, `llGetWallclock` (US Pacific time), `llGetTimeOfDay` (seconds into the region's day) (start at `startUnixTime` and move with the virtual clock), `llGetRegionTimeDilation` (always 1.0), `llMinEventDelay` (spaces out timer, touch and sensor events in whole simulator frames, counted from the frame it last let one through; every one that came up before then runs too, the timer tick first, a frame apart; a sensor result that waits is replaced by the sensor's next scan, and a timer that waits with it runs first; a held click's first `touch` is not delayed, and the next ones come a delay, rounded up to whole frames, after `touch_start` and after each other; touch events behind a delayed one wait for it, and other events don't; touch events that wait merge as clicks held back in a sleep do: one `touch_start`, `touch` and `touch_end` each, listing every avatar once, with each avatar's first click in `touch_start` and last click in `touch` and `touch_end`)
+* **time**: `llSetTimerEvent`, `llSleep` (other scripts keep running while one sleeps; timer ticks that fall due during a sleep give one tick at the wake, and the next keeps the schedule if that is still ahead and otherwise comes an interval after the wake), `llGetTime`, `llGetAndResetTime`, `llResetTime`, `llGetUnixTime`, `llGetTimestamp`, `llGetDate`, `llGetGMTclock`, `llGetWallclock` (US Pacific time), `llGetTimeOfDay` (seconds into the region's day) (start at `startUnixTime` and move with the virtual clock), `llGetRegionTimeDilation` (the region's `timeDilation`, or the value from `world.setRegionTimeDilation`; timers, sleeps and `llGetTime` keep full speed), `llMinEventDelay` (spaces out timer, touch and sensor events in whole simulator frames, counted from the frame it last let one through; every one that came up before then runs too, the timer tick first, a frame apart; a sensor result that waits is replaced by the sensor's next scan, and a timer that waits with it runs first; a held click's first `touch` is not delayed, and the next ones come a delay, rounded up to whole frames, after `touch_start` and after each other; touch events behind a delayed one wait for it, and other events don't; touch events that wait merge as clicks held back in a sleep do: one `touch_start`, `touch` and `touch_end` each, listing every avatar once, with each avatar's first click in `touch_start` and last click in `touch` and `touch_end`)
 * **region**: `llGetRegionName`, `llGetRegionCorner`, `llGetRegionFlags`, `llGetRegionFPS`, `llGetRegionAgentCount`, `llGetSimStats`, `llGetEnv`, `llGetSimulatorHostname`, `llEdgeOfWorld`, `llScriptDanger`
 * **parcel effects and payments**: `llSetParcelMusicURL`, the six land ban/pass list functions, `llEjectFromLand`, `llReturnObjectsByID`, `llReturnObjectsByOwner`, `llSetParcelForSale`, `llManageEstateAccess`, `llParcelMediaCommandList`, `llParcelMediaQuery`, `llGiveMoney`, `llTransferLindenDollars`, `llTransferOwnership`. See the fixture and record-only limits above.
 * **parcels**: `llGetParcelDetails`, `llGetParcelFlags`, `llGetParcelMaxPrims`, `llGetParcelPrimCount`, `llGetParcelPrimOwners`, `llGetParcelMusicURL`, `llGetLandOwnerAt`, `llOverMyLand`
@@ -2445,6 +2449,10 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   sets the script's timer, which lags as `llSetTimerEvent`'s does, so a
   `timer` handler of your own can also see ticks that come before a
   callback is due and run none.
+* **`math.random`**: each copy of a script draws its own sequence, seeded
+  from `randomSeed` (by default the prim's key and the script's name), and
+  each reset or rez starts a new one. `math.randomseed` does nothing, as in
+  Second Life.
 * **Sleeps**: as in SLua, a sleeping call (`ll.Sleep`, or a function with a
   built-in delay) returns at once and the script sleeps at its next point
   where it can yield. That is usually right away, even inside coroutines. A

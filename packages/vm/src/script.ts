@@ -99,11 +99,12 @@ export interface ScriptOptions {
   /** Filename used in diagnostics; defaults to "<inline>". */
   readonly filename?: string
   /**
-   * Seed for the script's PRNG (used by llFrand and friends). Defaults to a
-   * seed derived from the prim's key and the script's name, so copies of a
-   * script in different prims draw different values. A prim built without a
-   * key gets one in creation order; give it a key, or the script a seed, for
-   * values that don't depend on what else the run built.
+   * Seed for the script's PRNG (used by llFrand and friends, and SLua's
+   * math.random). Defaults to a seed derived from the prim's key and the
+   * script's name, so copies of a script in different prims draw different
+   * values. A prim built without a key gets one in creation order; give it a
+   * key, or the script a seed, for values that don't depend on what else the
+   * run built.
    */
   readonly randomSeed?: number
   /** Owner key returned by llGetOwner. Defaults to NULL_KEY. */
@@ -264,6 +265,8 @@ export class Script {
   /** For an SLua script: its source, and the VM running it. */
   private readonly sluaSource: string | undefined
   private slua: SluaEngine | null = null
+  private readonly sluaSeeds: Mulberry32
+  private sluaUnseeded = false
   /** Whether the rez events of this trip out of inventory are queued. A detach starts the next trip. */
   rezQueued = false
   /** A revived script rezzed by another object starts its timer and scans when its on_rez runs. */
@@ -322,6 +325,7 @@ export class Script {
     const prim = host
     const scriptName = this.scriptName
 
+    const seed = options.randomSeed ?? (() => seedFrom(`${prim.key.toLowerCase()}/${prim.inventory.find((item) => item.script === this)?.name ?? scriptName}`))
     const identity: ScriptIdentity = {
       get owner() {
         return prim.linkset!.owner
@@ -364,7 +368,7 @@ export class Script {
       targetedEmails: [],
       listens: [],
       listenHandleCounter: 0,
-      random: new Mulberry32(options.randomSeed ?? (() => seedFrom(`${prim.key.toLowerCase()}/${prim.inventory.find((item) => item.script === this)?.name ?? scriptName}`))),
+      random: new Mulberry32(seed),
       identity,
       linkedMessages: [],
       dataserverRequests: [],
@@ -416,6 +420,7 @@ export class Script {
       throw new Error('LSL script has no default state')
     }
     this.sluaSource = sluaSource
+    this.sluaSeeds = new Mulberry32(seed)
     if (sluaSource !== undefined) {
       // SLua scripts get 128 KiB (Executor/src/Script.cpp).
       this.state.memory.limit = SLUA_MEMORY_LIMIT
@@ -1230,7 +1235,10 @@ export class Script {
     copy.rezzedCrashed = this.rezzedCrashed
     copy.stuck = this.stuck
     // A default seed comes from the copy's own prim key, read once the copy is rezzed with it.
-    if (this.options.randomSeed !== undefined) Object.assign(copy.state.random, this.state.random)
+    if (this.options.randomSeed !== undefined) {
+      Object.assign(copy.state.random, this.state.random)
+      Object.assign(copy.sluaSeeds, this.sluaSeeds)
+    }
     // Rezzing under a new non-null owner clears permissions and queues CHANGED_OWNER after on_rez.
     const from = this.linkset.owner.toLowerCase()
     const foreign = from !== NULL_KEY && host.linkset!.owner.toLowerCase() !== from
@@ -1931,6 +1939,7 @@ export class Script {
       this.memoryLimitSetting ? this.state.memory.limit : 0,
     )
     this.slua = engine
+    this.sluaUnseeded = true
     return engine
   }
 
@@ -1942,6 +1951,11 @@ export class Script {
 
   /** Run SLua code; true when it ended in llResetScript. */
   private *sluaRun(run: Generator<Suspension, void, unknown>): Generator<Suspension, boolean, unknown> {
+    // Each start, reset and rez gives math.random a new sequence, seeded once the prim has its key.
+    if (this.sluaUnseeded) {
+      this.sluaUnseeded = false
+      this.slua!.seedRandom(this.sluaSeeds.nextInt(2 ** 32))
+    }
     try {
       yield* run
       return false

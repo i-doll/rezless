@@ -153,6 +153,7 @@ interface Exports {
   rz_hits(s: number, kind: number): number
   rz_request_break(s: number): void
   rz_set_memory_limit(s: number, limit: number): void
+  rz_set_random_seed(s: number, seed: number): void
   rz_profile(s: number, on: number): void
   rz_peak_memory(s: number): number
   rz_isnumber(L: number, i: number): number
@@ -397,6 +398,11 @@ export class SluaEngine {
     if (this.memoryLimit === 0) return
     this.memoryLimit = limit
     this.x.rz_set_memory_limit(this.s, limit)
+  }
+
+  /** Seed math.random. */
+  seedRandom(seed: number) {
+    this.x.rz_set_random_seed(this.s, seed)
   }
 
   /** Start (from what the script uses now) or stop tracking its peak memory. */

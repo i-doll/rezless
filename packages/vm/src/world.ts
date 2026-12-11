@@ -197,6 +197,11 @@ export interface RegionSettings {
   readonly agentCount?: number
   /** llGetRegionFPS and SIM_STAT_PHYSICS_FPS. Default 45. */
   readonly fps?: number
+  /**
+   * llGetRegionTimeDilation, from 0.0 (full dilation) to 1.0 (none). Default 1.0.
+   * Timers, sleeps and llGetTime keep running at full speed.
+   */
+  readonly timeDilation?: number
   /** llGetSimStats values by SIM_STAT_* number, over the defaults. */
   readonly simStats?: Readonly<Record<number, number>>
   /** llGetEnv values by name, over the defaults. */
@@ -272,6 +277,12 @@ export interface EnvironmentChanges {
 }
 
 export const newEnvironmentChanges = (): EnvironmentChanges => ({ tracks: new Map(), overrides: new Map() })
+
+function checkTimeDilation(region: string, timeDilation: number): void {
+  if (!(timeDilation >= 0 && timeDilation <= 1)) {
+    throw new Error(`World: region '${region}' timeDilation must be from 0.0 to 1.0, got ${timeDilation}`)
+  }
+}
 
 type TerrainSource = RegionSettings & { readonly terrainEdits?: ReadonlyMap<string, number> }
 
@@ -1118,8 +1129,16 @@ export class World {
   }
 
   addRegion(name: string, corner: RegionCorner, settings: RegionSettings = {}): void {
+    if (settings.timeDilation !== undefined) checkTimeDilation(name, settings.timeDilation)
     this.regions.set(name, { ...settings, name, corner, environmentChanges: newEnvironmentChanges(),
       terrainEdits: new Map(), groundTextures: new Map(), groundTextureCalls: [] })
+  }
+
+  /** Change what llGetRegionTimeDilation reports in region `name` from now on. */
+  setRegionTimeDilation(name: string, timeDilation: number): void {
+    const region: { timeDilation?: number } = this.region(name)
+    checkTimeDilation(name, timeDilation)
+    region.timeDilation = timeDilation
   }
 
   addParcel(opts: WorldParcelOptions): Parcel {
