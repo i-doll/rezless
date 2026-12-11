@@ -43,7 +43,7 @@ import { changeRlvFov, setRlvCameraPosition } from './rlv/camera.js'
 import type { AnimationState } from './builtins/animation.js'
 import { animationAvatars, playingAnimations, setAnimationState } from './builtins/animation.js'
 import { HaltSignal, ResetScriptSignal } from './builtins/object.js'
-import { Mulberry32 } from './random.js'
+import { Mulberry32, seedFrom } from './random.js'
 import { inventoryItemName } from './inventory.js'
 import { faceTextureIsItem } from './builtins/slua-result-kinds.js'
 import { typedList, listElementTypes } from './values/list-types.js'
@@ -98,8 +98,11 @@ export interface ScriptOptions {
   /** Filename used in diagnostics; defaults to "<inline>". */
   readonly filename?: string
   /**
-   * Seed for the script's PRNG (used by llFrand and friends). Default 1.
-   * Pin a seed per test if you need deterministic random output.
+   * Seed for the script's PRNG (used by llFrand and friends). Defaults to a
+   * seed derived from the prim's key and the script's name, so copies of a
+   * script in different prims draw different values. A prim built without a
+   * key gets one in creation order; give it a key, or the script a seed, for
+   * values that don't depend on what else the run built.
    */
   readonly randomSeed?: number
   /** Owner key returned by llGetOwner. Defaults to NULL_KEY. */
@@ -347,7 +350,7 @@ export class Script {
       targetedEmails: [],
       listens: [],
       listenHandleCounter: 0,
-      random: new Mulberry32(options.randomSeed ?? 1),
+      random: new Mulberry32(options.randomSeed ?? (() => seedFrom(`${prim.key.toLowerCase()}/${prim.inventory.find((item) => item.script === this)?.name ?? scriptName}`))),
       identity,
       linkedMessages: [],
       dataserverRequests: [],
@@ -1206,7 +1209,8 @@ export class Script {
     copy.stoppedCrashed = this.stoppedCrashed
     copy.rezzedCrashed = this.rezzedCrashed
     copy.stuck = this.stuck
-    Object.assign(copy.state.random, this.state.random)
+    // A default seed comes from the copy's own prim key, read once the copy is rezzed with it.
+    if (this.options.randomSeed !== undefined) Object.assign(copy.state.random, this.state.random)
     // Rezzing under a new non-null owner clears permissions and queues CHANGED_OWNER after on_rez.
     const from = this.linkset.owner.toLowerCase()
     const foreign = from !== NULL_KEY && host.linkset!.owner.toLowerCase() !== from
