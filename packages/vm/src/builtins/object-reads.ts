@@ -98,10 +98,13 @@ export function findObjectPrim(ctx: CallContext, id: string): Prim | undefined {
   return undefined
 }
 
-/** The avatar with key `id` in the caller's region, matched without regard to case. */
+/** The avatar with key `id` in the caller's region or marked present by a test, matched without regard to case. */
 function findObjectAvatar(ctx: CallContext, id: string): WorldAvatar | undefined {
   if (!KEY_PATTERN.test(id) || id === NULL_KEY) return undefined
-  return ctx.linkset.world?.avatars.find(a => a.key.toLowerCase() === id.toLowerCase() && ctx.linkset.world!.avatarInRegion(a, ctx.linkset.region))
+  const wanted = id.toLowerCase()
+  const avatar = ctx.linkset.world?.avatars.find(a => a.key.toLowerCase() === wanted)
+  const present = avatar && (ctx.state.agentPresence.get(wanted) ?? ctx.linkset.world!.avatarInRegion(avatar, ctx.linkset.region))
+  return present ? avatar : undefined
 }
 
 /** An avatar that is not in the caller's region, which still knows it, and how. */
