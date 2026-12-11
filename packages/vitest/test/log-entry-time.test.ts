@@ -32,6 +32,21 @@ describe('time on log entries', () => {
     expect(c!.time).toBe(b!.time)
   })
 
+  it('stamps SLua chat and print at the time they were said', async () => {
+    const s = await loadScript({
+      source: `ll.Say(0, "a")\nll.Sleep(2.0)\nll.Say(0, "b")\nprint("c")\n`,
+      language: 'slua',
+      filename: 'p.luau',
+      owner: OWNER,
+    })
+    s.start()
+    s.advanceTime(3000)
+    const [a, b, c] = s.chat
+    expect([a!.text, b!.text, c!.text]).toEqual(['a', 'b', 'c'])
+    expect(b!.time - a!.time).toBe(2000)
+    expect(c!.time).toBe(b!.time)
+  })
+
   it('stamps dialog entries', async () => {
     const s = await loadScript({
       source: `default { touch_start(integer n) { llDialog(llGetOwner(), "Pick", ["A"], -5); llTextBox(llGetOwner(), "Say", -6); } }`,
