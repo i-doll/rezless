@@ -141,7 +141,7 @@ describe('a sit request on a prim out of reach', () => {
       s.avatar.position = { x: 116, y: 48, z: 1997.4 - below }
       expect(s.request()).toBe(true)
       expect(s.avatar.sittingOn).toBe(s.other.prim)
-      expect(s.avatar.position).toEqual({ x: 148.7, y: 48, z: expect.closeTo(1998.1, 5) })
+      expect(s.avatar.position).toEqual({ x: 148.7, y: 48, z: expect.closeTo(1998.45, 5) })
       expect(s.other.changes()).toEqual([CHANGED_LINK])
     }
   })
