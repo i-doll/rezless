@@ -21,8 +21,36 @@ head_dir="$out/head"
 draw_dir="$out/images"
 mkdir -p "$draw_dir"
 
+find_comment() {
+  [[ ${DRY_RUN:-} == 1 ]] && return
+  gh api --paginate "repos/$repo/issues/$pr/comments" \
+    --jq ".[] | select(.user.type == \"Bot\" and (.body | startswith(\"$marker\"))) | .id" | head -1
+}
+
+post_comment() {
+  local body=$1 existing=$2
+  if [[ ${DRY_RUN:-} == 1 ]]; then
+    printf '%s' "$body"
+  elif [[ -n $existing ]]; then
+    gh api -X PATCH "repos/$repo/issues/comments/$existing" -f body="$body" >/dev/null
+    echo "Updated the comment on #$pr."
+  else
+    gh api "repos/$repo/issues/$pr/comments" -f body="$body" >/dev/null
+    echo "Commented on #$pr."
+  fi
+}
+
 if ! gh run download "$run_id" -R "$repo" -n projections -D "$head_dir" 2>/dev/null; then
-  echo "CI run $run_id uploaded no projections artifact (a docs-only change skips it)."
+  lint=$(gh api "repos/$repo/actions/runs/$run_id/jobs" --jq '.jobs[] | select(.name == "lint") | .conclusion')
+  if [[ $lint != skipped ]]; then
+    echo "CI run $run_id uploaded no projections artifact (lint: ${lint:-missing})."
+    exit 0
+  fi
+  existing=$(find_comment)
+  if [[ -n $existing || ${DRY_RUN:-} == 1 ]]; then
+    sha=$(gh api "repos/$repo/actions/runs/$run_id" --jq .head_sha)
+    post_comment "$marker"$'\n'"## Projections"$'\n\n'"No projection changed in ${sha:0:12}: it only changes documentation."$'\n' "$existing"
+  fi
   exit 0
 fi
 manifest="$head_dir/projections.artifact.json"
@@ -88,11 +116,7 @@ while IFS= read -r id; do
   [[ " ${ids[*]} " == *" $id "* ]] || added+=("$id")
 done < <(jq -r '.projections[].id' "$manifest")
 
-existing=""
-if [[ ${DRY_RUN:-} != 1 ]]; then
-  existing=$(gh api --paginate "repos/$repo/issues/$pr/comments" \
-    --jq ".[] | select(.user.type == \"Bot\" and (.body | startswith(\"$marker\"))) | .id" | head -1)
-fi
+existing=$(find_comment)
 if [[ ${#changed[@]} == 0 && ${#added[@]} == 0 && ${#failed[@]} == 0 && -z $existing ]]; then
   echo "No projection changed; no comment to post."
   exit 0
@@ -108,13 +132,15 @@ if [[ ${#changed[@]} -gt 0 && ${DRY_RUN:-} != 1 ]]; then
     git init --quiet -b "$images_branch" "$pages"
     git -C "$pages" remote add origin "$remote"
   fi
+  git -C "$pages" config user.name 'github-actions[bot]'
+  git -C "$pages" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
   dest="pull/$pr/${revision:0:12}"
   mkdir -p "$pages/$dest"
   cp "$draw_dir"/*.png "$pages/$dest/"
   git -C "$pages" add -A
-  git -C "$pages" -c user.name='github-actions[bot]' \
-    -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-    commit --quiet -m "Projections for #$pr at ${revision:0:12}"
+  # A rerun draws the same images, so there may be nothing new to commit.
+  git -C "$pages" diff --cached --quiet ||
+    git -C "$pages" commit --quiet -m "Projections for #$pr at ${revision:0:12}"
   for attempt in 1 2 3; do
     git -C "$pages" push --quiet origin "HEAD:$images_branch" && break
     [[ $attempt == 3 ]] && { echo "::error::Could not push the images."; exit 1; }
@@ -149,13 +175,4 @@ if [[ ${#failed[@]} -gt 0 ]]; then
 fi
 body+=$'\n'"<sub>Explore it: \`projections compare --ci --all ${revision:0:12}^1..${revision:0:12}\`</sub>"$'\n'
 
-if [[ ${DRY_RUN:-} == 1 ]]; then
-  printf '%s' "$body"
-  exit 0
-fi
-if [[ -n $existing ]]; then
-  gh api -X PATCH "repos/$repo/issues/comments/$existing" -f body="$body" >/dev/null
-else
-  gh api "repos/$repo/issues/$pr/comments" -f body="$body" >/dev/null
-fi
-echo "Commented on #$pr."
+post_comment "$body" "$existing"

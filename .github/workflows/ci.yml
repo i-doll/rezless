@@ -126,7 +126,9 @@ jobs:
     # Same gate as the suite: skipped only for a successful docs-only
     # classification. A failed classifier still lints, unless this run was
     # cancelled. Lint config is classified as source, so it cannot skip this.
-    if: "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.source != 'false') }}"
+    # Pushes to main always run it, so every main commit gets the projections
+    # artifact that pull requests are compared against.
+    if: "${{ !cancelled() && (github.event_name == 'push' || needs.changes.result != 'success' || needs.changes.outputs.source != 'false') }}"
     runs-on: ubuntu-latest
     permissions:
       contents: read
