@@ -68,23 +68,24 @@ if [[ $kind != pull-request || $number != "$pr" ]]; then
   echo "::error::The artifact describes $kind #$number, not pull request #$pr."
   exit 1
 fi
-base=$(jq -r '.subject.base' "$manifest")
 revision=$(jq -r '.subject.revision' "$manifest")
-for sha in "$base" "$revision"; do
-  [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Bad commit in the manifest: $sha"; exit 1; }
-done
-# The PR's own CI wrote the manifest, so its base is only trusted (its
+[[ $revision =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Bad commit in the manifest: $revision"; exit 1; }
+# The manifest's base is the event's pull_request.base.sha, which goes stale
+# when the default branch moves without a push to the PR; the merge commit's
+# first parent is the base CI actually built on.
+git fetch --quiet --no-tags --depth=2 origin "$revision"
+base=$(git rev-parse "$revision^1")
+if [[ $(git rev-parse "$revision^2" 2>/dev/null) != "$run_head" ]]; then
+  echo "::error::${revision:0:12} isn't a merge of #$pr's head ${run_head:0:12}."
+  exit 1
+fi
+# The PR's own CI made the merge commit, so its base is only trusted (its
 # projection code runs below) once GitHub confirms it's on the default branch.
 default=$(gh api "repos/$repo" --jq .default_branch)
 case $(gh api "repos/$repo/compare/$base...$default" --jq .status 2>/dev/null || true) in
   ahead | identical) ;;
-  *) echo "::error::The artifact's base ${base:0:12} isn't a commit on $default."; exit 1 ;;
+  *) echo "::error::${revision:0:12}'s base ${base:0:12} isn't a commit on $default."; exit 1 ;;
 esac
-git fetch --quiet --no-tags --depth=2 origin "$base" "$revision"
-if [[ $(git rev-parse "$revision^1") != "$base" || $(git rev-parse "$revision^2" 2>/dev/null) != "$run_head" ]]; then
-  echo "::error::${revision:0:12} isn't the merge of #$pr's head ${run_head:0:12} onto ${base:0:12}."
-  exit 1
-fi
 
 # The CLI finds the base's CI run among the first 20 runs at that commit, and
 # every comment and release run also reports the default branch's head, so it

@@ -86,7 +86,7 @@ await loadScript('./script.lsl')
 await loadScript({
   source: `default { state_entry() { llSay(0, "hi"); } }`,
   filename: 'inline.lsl',         // optional, used in diagnostics
-  randomSeed: 42,                 // optional, default 1
+  randomSeed: 42,                 // optional; default derives from prim key + script name
   owner: 'aaaa-bbbb-...',         // optional, NULL_KEY default
   startUnixTime: 1700000000,      // optional, Unix time when the virtual clock starts, default 0
   startParameter: 42,             // optional, the start parameter the object was rezzed with, default 0
@@ -181,6 +181,8 @@ s.global(name)                                  // read a script global
 s.setGlobal(name, value)                        // seed a script global
 s.chat                                          // [{ channel, text, type, to?, from?, time }, ...]; time is virtual ms
 s.calls                                         // [{ name, args, returned }, ...]
+                                                // args as the script passed them: an SLua ll index stays 1-based
+                                                // (a mock still gets LSL's 0-based index)
 s.callsOf(name)                                 // filter call log by ll* name
 s.httpRequests                                  // [{ key, url, method, body, headers, mimetype, ... }]
 s.urls                                          // URLs the script holds from llRequestURL / llRequestSecureURL
@@ -318,6 +320,26 @@ that started before it. To test that, pass the scripts to start:
 same way with `copy.startAll`. An object
 rezzed from inventory runs all its scripts' `on_rez` handlers together, so
 each script gets the link messages the others send from `on_rez`.
+
+To test a rezzed object that turns up late, as on a lagging region, hold the
+rezzes of the rezzing object with `linkset.holdRezzes()`, or only those of one
+item with `linkset.holdRezzes('prop')` (or a test on the item name). A held rez
+call returns as usual, and a no-copy item leaves inventory, but the object, its
+`state_entry` and `on_rez` and the rezzer's `object_rez` wait until you call
+`release()` on the hold. Then they come as time moves on, in the order a rez
+that wasn't held gives. The rez call's 0.1 s delay is long over by then, so the
+script that called it gets `object_rez` as the rezzer's other scripts do: after
+the object's `state_entry` and before its `on_rez`. A rez that is never released
+never turns up.
+
+```ts
+const hold = linkset.holdRezzes('prop')
+// The menu picks pose A, and the seat rezzes its prop.
+scripts['seat'].fire('link_message', { sender_num: 1, num: 1, str: 'A', id: NULL_KEY })
+world.standAvatar(avatar)       // the sitter stands before the prop turns up
+hold.release()
+linkset.advanceTime(1000)       // object_rez finds no sitter, and the seat derezzes the prop
+```
 
 `scripts` is a flat name → `Script` lookup keyed by inventory name; duplicate
 names across prims throw to prevent silent overwrites. Each `Script` is the
@@ -848,9 +870,15 @@ Map landmark asset UUIDs to `{ region, position }` in `world.landmarks`.
 five seconds. Supply `avatar.home` or the `addAvatar` option `home` to move to
 a virtual destination; without it an authorized home request is recorded only.
 
-The model does not simulate avatar skeleton offsets, occupied avatar links in
+Sitting plays `sit`, or `sit_ground_constrained` on the ground. On a sit
+target the avatar's local position is the target offset plus `<0, 0, 0.4>`,
+less `llRot2Up(rotation) * 0.05` for the target rotation: 0.35 m above an
+unturned target. Sensors, touches, `OBJECT_POS` and the avatar's link read that
+position.
+
+The model does not simulate other avatar skeleton offsets, occupied avatar links in
 prim counts, parcel access/routing, group land powers, teleport throttles,
-viewer smoothing, or network failures. Sitting does not choose animations.
+viewer smoothing, or network failures.
 Successful forced seating needs an experience-enabled parcel for in-world
 validation. Cross-region and real
 home success were not probed because i Doll must stay in SLua Tideland.
@@ -2397,6 +2425,9 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   `ll.FindNotecardTextSync` counts its start from 0, as in Second Life (the
   lines and columns it returns are 1-based). Boolean-like integers are booleans.
   Keys are `uuid`s and lists are tables. `llcompat` keeps LSL's values.
+  The call log (`s.calls`, `s.callsOf`) holds the arguments as the script
+  passed them, so `ll.GetNotecardLine("n", 1)` logs `["n", 1]`, while a mock
+  gets LSL's 0-based index, `0`, so one mock serves both languages.
   Too few arguments raise `Fewer arguments than expected, 1 < 2`, before
   any argument's type is looked at, and extra arguments are ignored. That
   held for every function measured. Wrong-typed arguments raise SLua's errors.
@@ -2582,7 +2613,8 @@ The reporter is dormant during plain `vitest run`. When you invoke
   - `lcov.info` — opens in VS Code Coverage Gutters / Codecov / Coveralls
   - `coverage-final.json` — Istanbul-shaped, mergeable with JS coverage
   - `html/index.html` — browseable per-file source view with line annotations
-- A per-file pass/total table on stdout, for both languages.
+- A per-file pass/total table on stdout, one per language: "LSL coverage" and
+  "SLua coverage". SLua has no states, so its table has no States column.
 - `LslCoverageReporter`'s `outputDir` and `sluaOutputDir` options, and
   `rezless-coverage`'s `-o` and `--slua-output` flags, move them.
 
@@ -2621,6 +2653,20 @@ By default, reports for synthetic filenames (`<inline>`, names without a
 path separator, paths that don't exist on disk) are omitted — they're
 almost always throwaway test fixtures. Pass `--include-fixtures` to the
 CLI, or `{ includeFixtures: true }` to the reporter, to keep them.
+
+To test a setting at the top of a script, load a copy with that line
+changed and pass `coverageAs` with the original file's path. The copy's
+coverage then counts toward the original file, line by line: the first branch
+on a line counts toward the original's first branch on that line, and so on.
+A copy with a different number of lines keeps its own report, and rezless
+warns once, naming both files:
+
+```ts
+const source = (await readFile('scripts/lamp.lsl', 'utf8')).replace('integer USES_PROPS = FALSE;', 'integer USES_PROPS = TRUE;')
+const s = await loadScript({ source, coverageAs: 'scripts/lamp.lsl' })
+```
+
+`loadLinkset` and `addScript` take `coverageAs` on each script too.
 
 `examples/coverage/` has a runnable demo.
 
