@@ -224,6 +224,8 @@ export class SluaEngine {
   private busyMs: number | null = null
   /** Why an ll call stopped the script, rethrown once the VM has unwound. */
   private pendingThrow: unknown = null
+  /** The last ScriptError a mock raised as a Lua error while the script runs. */
+  private raised: ScriptError | null = null
   /** Whether the script's top level has run. */
   started = false
   /** Threads being run (more than one when an ll call fires an event into the script). */
@@ -450,11 +452,17 @@ export class SluaEngine {
         }
         break
       }
-      if (status !== Status.Ok) throw new SluaRuntimeError(this.scratch(), this.trace(), status === Status.OutOfMemory)
+      if (status !== Status.Ok) {
+        const error = new SluaRuntimeError(this.scratch(), this.trace(), status === Status.OutOfMemory)
+        // The uncaught error is the one a mock raised, or the script raised it again.
+        const raised = this.raised
+        if (raised && (error.message === raised.message || error.message.endsWith(`: ${raised.message}`))) error.cause = raised
+        throw error
+      }
       // A sleep the script never reached a yieldable point for.
       yield* this.sleep()
     } finally {
-      this.depth--
+      if (--this.depth === 0) this.raised = null
     }
   }
 
@@ -481,6 +489,7 @@ export class SluaEngine {
       result = this.host.call(spec.name, args)
     } catch (e) {
       if (e instanceof ScriptError) {
+        this.raised = e
         this.pushString(L, e.message)
         return RZ_ERROR
       }

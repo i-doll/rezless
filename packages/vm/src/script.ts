@@ -72,6 +72,7 @@ import {
 import { own } from './own.js'
 import { deterministicKey, scriptInstanceId } from './keys.js'
 import { Memory, RuntimeError, codeBytes } from './memory.js'
+import { ScriptError } from './script-error.js'
 import { invalidPrograms } from './typecheck.js'
 import type { Experience } from './experience.js'
 import type { ExperienceRequestEntry } from './builtins/experience.js'
@@ -1780,7 +1781,10 @@ export class Script {
       this.state.memory.startEvent()
       return yield* body()
     } catch (e) {
-      if (e instanceof RuntimeError) this.crash(e)
+      if (!(e instanceof RuntimeError)) throw e
+      this.crash(e)
+      // A crash a mock raised with ScriptError is the script's, not the test's.
+      if (e instanceof ScriptError || e.cause instanceof ScriptError) return false
       throw e
     } finally {
       if (pushed) this.state.detectedStack.pop()

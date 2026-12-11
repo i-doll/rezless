@@ -51,7 +51,7 @@ describe('ScriptError thrown by a mock', () => {
       throw new ScriptError('uncaught boom')
     })
     s.start()
-    expect(() => s.fire('touch_start', { num_detected: 1 })).toThrow(/lua_script:2: uncaught boom/)
+    s.fire('touch_start', { num_detected: 1 })
     expect(debug(s)[0]).toBe('Object [script:m] Script run-time error')
     expect(debug(s)[1]).toMatch(/^lua_script:2: uncaught boom\n/)
     expect(s.crashed).toBe(true)
@@ -71,12 +71,54 @@ describe('ScriptError thrown by a mock', () => {
       throw new ScriptError('lsl boom')
     })
     s.start()
-    expect(() => s.fire('touch_start', { num_detected: 1 })).toThrow(ScriptError)
+    s.fire('touch_start', { num_detected: 1 })
     expect(debug(s)).toEqual(['Object [script:m] Script run-time error', 'lsl boom'])
     expect(s.crashed).toBe(true)
     expect(s.chat.filter((c) => c.text === 'after' || c.text === 'link')).toEqual([])
     s.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
     expect(s.chat.filter((c) => c.text === 'link')).toEqual([])
+  })
+
+  it('crashes an SLua script from start() without throwing', async () => {
+    const s = await slua('ll.OwnerSay("before")\nll.GetRegionName()\nll.OwnerSay("after")')
+    s.mock('llGetRegionName', () => {
+      throw new ScriptError('top boom')
+    })
+    s.start()
+    expect(s.chat.filter((c) => c.channel === 0).map((c) => c.text)).toEqual(['before'])
+    expect(debug(s)[0]).toBe('Object [script:m] Script run-time error')
+    expect(debug(s)[1]).toMatch(/^lua_script:2: top boom\n/)
+    expect(s.crashed).toBe(true)
+  })
+
+  it('crashes an SLua script that catches the error and raises it again', async () => {
+    const s = await slua('local ok, e = pcall(ll.GetRegionName)\nerror(e)')
+    s.mock('llGetRegionName', () => {
+      throw new ScriptError('again')
+    })
+    s.start()
+    expect(debug(s)[1]).toMatch(/again\n/)
+    expect(s.crashed).toBe(true)
+  })
+
+  it('still throws for an SLua error of its own after one it caught', async () => {
+    const s = await slua('pcall(ll.GetRegionName)\nerror("its own")')
+    s.mock('llGetRegionName', () => {
+      throw new ScriptError('caught')
+    })
+    expect(() => s.start()).toThrow(/its own/)
+    expect(s.crashed).toBe(true)
+  })
+
+  it('crashes an LSL script from start() without throwing', async () => {
+    const s = await loadScript({ source: 'default { state_entry() { llOwnerSay("before"); llGetRegionName(); llOwnerSay("after"); } }', filename: 'm.lsl' })
+    s.mock('llGetRegionName', () => {
+      throw new ScriptError('entry boom')
+    })
+    s.start()
+    expect(s.chat.filter((c) => c.channel === 0).map((c) => c.text)).toEqual(['before'])
+    expect(debug(s)).toEqual(['Object [script:m] Script run-time error', 'entry boom'])
+    expect(s.crashed).toBe(true)
   })
 
   it('crashes the script again when the same instance is thrown after a reset', async () => {
@@ -86,9 +128,9 @@ describe('ScriptError thrown by a mock', () => {
       throw fault
     })
     s.start()
-    expect(() => s.fire('touch_start', { num_detected: 1 })).toThrow('again')
+    s.fire('touch_start', { num_detected: 1 })
     s.reset()
-    expect(() => s.fire('touch_start', { num_detected: 1 })).toThrow('again')
+    s.fire('touch_start', { num_detected: 1 })
     expect(debug(s)).toEqual(['Object [script:m] Script run-time error', 'again', 'Object [script:m] Script run-time error', 'again'])
     expect(s.crashed).toBe(true)
   })
