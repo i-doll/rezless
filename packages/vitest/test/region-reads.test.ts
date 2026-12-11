@@ -114,8 +114,46 @@ describe('llGetRegionTimeDilation', () => {
     linkset.advanceTime(3500)
     expect(scripts.s!.global('ticks')).toBe(3)
     expect(scripts.s!.global('at')).toBeCloseTo(3, 1)
+    world.setRegionTimeDilation('Laggy', 0.1)
     linkset.advanceTime(2600)
     expect(scripts.s!.global('woke')).toBeCloseTo(6, 1)
+  })
+
+  it('reads a time dilation changed during the test, in LSL and SLua', async () => {
+    const world = new World()
+    world.addRegion('Laggy', { x: 256000, y: 256000 })
+    const { linkset, scripts } = await loadLinkset({
+      world,
+      region: 'Laggy',
+      prims: [{
+        scripts: [
+          { name: 'lsl', source: { source: `float last;
+            default { state_entry() { llSetTimerEvent(1.0); } timer() { last = llGetRegionTimeDilation(); } }` } },
+          { name: 'slua', language: 'slua', source: { source: `last = 0
+            LLTimers:every(1, function() last = ll.GetRegionTimeDilation() end)` } },
+        ],
+      }],
+    })
+    scripts.lsl!.start()
+    scripts.slua!.start()
+    linkset.advanceTime(1000)
+    expect([scripts.lsl!.global('last'), scripts.slua!.global('last')]).toEqual([1, 1])
+    world.setRegionTimeDilation('Laggy', 0.5)
+    linkset.advanceTime(1000)
+    expect([scripts.lsl!.global('last'), scripts.slua!.global('last')]).toEqual([0.5, 0.5])
+  })
+
+  it('rejects a changed time dilation outside 0.0 to 1.0 and keeps the old one', async () => {
+    const world = new World()
+    world.addRegion('Laggy', { x: 256000, y: 256000 }, { timeDilation: 0.5 })
+    for (const timeDilation of [-0.1, 1.5, Number.NaN]) {
+      expect(() => world.setRegionTimeDilation('Laggy', timeDilation)).toThrow(/timeDilation/)
+    }
+    expect(() => world.setRegionTimeDilation('Nowhere', 0.5)).toThrow(/no region named 'Nowhere'/)
+    world.setRegionTimeDilation('Laggy', 0)
+    expect(await inRegion(world, 'Laggy', 'out = [llGetRegionTimeDilation()];')).toEqual([0])
+    world.setRegionTimeDilation('Laggy', 1)
+    expect(await inRegion(world, 'Laggy', 'out = [llGetRegionTimeDilation()];')).toEqual([1])
   })
 })
 

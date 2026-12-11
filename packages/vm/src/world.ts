@@ -245,6 +245,8 @@ export type SkyRotation = Rotation | ((dayFraction: number) => Rotation)
 
 export interface Region extends RegionSettings {
   readonly name: string
+  /** Set by World.setRegionTimeDilation after the region is created. */
+  timeDilation?: number
   readonly corner: RegionCorner
   /** llSetEnvironment overrides and llReplaceEnvironment settings for the whole region. */
   readonly environmentChanges: EnvironmentChanges
@@ -275,6 +277,12 @@ export interface EnvironmentChanges {
 }
 
 export const newEnvironmentChanges = (): EnvironmentChanges => ({ tracks: new Map(), overrides: new Map() })
+
+function checkTimeDilation(region: string, timeDilation: number): void {
+  if (!(timeDilation >= 0 && timeDilation <= 1)) {
+    throw new Error(`World: region '${region}' timeDilation must be from 0.0 to 1.0, got ${timeDilation}`)
+  }
+}
 
 type TerrainSource = RegionSettings & { readonly terrainEdits?: ReadonlyMap<string, number> }
 
@@ -1030,12 +1038,16 @@ export class World {
   }
 
   addRegion(name: string, corner: RegionCorner, settings: RegionSettings = {}): void {
-    const { timeDilation } = settings
-    if (timeDilation !== undefined && !(timeDilation >= 0 && timeDilation <= 1)) {
-      throw new Error(`World: region '${name}' timeDilation must be from 0.0 to 1.0, got ${timeDilation}`)
-    }
+    if (settings.timeDilation !== undefined) checkTimeDilation(name, settings.timeDilation)
     this.regions.set(name, { ...settings, name, corner, environmentChanges: newEnvironmentChanges(),
       terrainEdits: new Map(), groundTextures: new Map(), groundTextureCalls: [] })
+  }
+
+  /** Change what llGetRegionTimeDilation reports in region `name` from now on. */
+  setRegionTimeDilation(name: string, timeDilation: number): void {
+    const region = this.region(name)
+    checkTimeDilation(name, timeDilation)
+    region.timeDilation = timeDilation
   }
 
   addParcel(opts: WorldParcelOptions): Parcel {
