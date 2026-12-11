@@ -1,0 +1,190 @@
+import { describe, it, expect } from 'vitest'
+import { loadScript } from '../src/index.js'
+
+// Measured on Aditi, SLua Tideland, 2026-12-11. Each probe was a box holding one script (LSL
+// compiled to Mono, or SLua). Touching it ran the probe; a timer reported the counts a few
+// seconds later. 100 events is more than a script's queue holds (64).
+// https://wiki.secondlife.com/wiki/LlLinksetDataWrite, https://wiki.secondlife.com/wiki/LlMessageLinked,
+// https://wiki.secondlife.com/wiki/State
+
+type Lang = 'LSL' | 'SLua'
+
+async function probe(lang: Lang, source: string, touches = 1) {
+  const s = await loadScript({ source, ...(lang === 'SLua' && { language: 'slua' as const, filename: 'probe.luau' }) })
+  s.start()
+  s.advanceTime(500)
+  for (let i = 0; i < touches; i++) {
+    s.linkset.press(1)
+    s.linkset.release()
+    s.advanceTime(1200)
+  }
+  s.advanceTime(8000)
+  return (name: string) => s.global(name)
+}
+
+const RAISE = {
+  linkset_data: {
+    LSL: 'integer i; for (i = 0; i < 100; ++i) llLinksetDataWrite("k" + (string)i, "v");',
+    SLua: 'for i = 0, 99 do ll.LinksetDataWrite("k" .. i, "v") end',
+    handler: { LSL: 'linkset_data(integer a, string k, string v) { got++; }', SLua: 'LLEvents:on("linkset_data", function(a, k, v) got += 1 end)' },
+  },
+  link_message: {
+    LSL: 'integer i; for (i = 0; i < 100; ++i) llMessageLinked(LINK_THIS, i, "", NULL_KEY);',
+    SLua: 'for i = 0, 99 do ll.MessageLinked(LINK_THIS, i, "", NULL_KEY) end',
+    handler: { LSL: 'link_message(integer s, integer n, string m, key id) { got++; }', SLua: 'LLEvents:on("link_message", function(s, n, m, id) got += 1 end)' },
+  },
+} as const
+
+function flood(lang: Lang, event: keyof typeof RAISE, handled: boolean) {
+  const raise = RAISE[event]
+  if (lang === 'LSL') return `integer got; integer changes;
+default {
+  touch_start(integer n) { ${raise.LSL} llSetScale(<0.6, 0.6, 0.6>); }
+  ${handled ? raise.handler.LSL : ''}
+  changed(integer c) { if (c & CHANGED_SCALE) changes++; }
+}`
+  return `got, changes = 0, 0
+LLEvents:on("touch_start", function(d) ${raise.SLua} ll.SetScale(vector(0.6, 0.6, 0.6)) end)
+${handled ? raise.handler.SLua : ''}
+LLEvents:on("changed", function(c) if bit32.btest(c, CHANGED_SCALE) then changes += 1 end end)`
+}
+
+describe.each<Lang>(['LSL', 'SLua'])('%s events the script has no handler for', (lang) => {
+  describe.each(['linkset_data', 'link_message'] as const)('%s', (event) => {
+    it('take no queue slot, so an event raised after 100 of them still runs', async () => {
+      // In-world: no handler, 100 raised, then llSetScale -> changed ran once (LSL and SLua).
+      const got = await probe(lang, flood(lang, event, false))
+      expect(got('changes')).toBe(1)
+    })
+
+    it('fill the queue when the script handles them', async () => {
+      // In-world: with a handler, 100 raised, then llSetScale -> 64 ran and changed never did (LSL and SLua).
+      const got = await probe(lang, flood(lang, event, true))
+      expect([got('got'), got('changes')]).toEqual([64, 0])
+    })
+  })
+})
+
+describe('an LSL state change', () => {
+  const states = (first: boolean, second: boolean) => `integer got; integer changes;
+default {
+  touch_start(integer n) { ${RAISE.linkset_data.LSL} state two; }
+  ${first ? 'linkset_data(integer a, string k, string v) { got++; }' : ''}
+}
+state two {
+  state_entry() { llSetScale(<0.6, 0.6, 0.6>); }
+  ${second ? 'linkset_data(integer a, string k, string v) { got += 1000; }' : ''}
+  changed(integer c) { if (c & CHANGED_SCALE) changes++; }
+}`
+
+  it('drops events queued in a state with a handler, even if the next state handles them too', async () => {
+    // In-world: default handled linkset_data, wrote 100 keys, then changed state to one that also
+    // handled it -> no linkset_data ran in either state, and the next state's changed ran.
+    const got = await probe('LSL', states(true, true))
+    expect([got('got'), got('changes')]).toEqual([0, 1])
+  })
+
+  it('drops events queued in a state with a handler when the next state has none', async () => {
+    // In-world: the same into a state with no linkset_data handler -> changed ran.
+    const got = await probe('LSL', states(true, false))
+    expect([got('got'), got('changes')]).toEqual([0, 1])
+  })
+
+  it('does not deliver events raised in a state with no handler to the next state', async () => {
+    // In-world: default had neither handler, wrote 5 keys and sent 5 link messages, then changed to
+    // a state handling both -> none ran.
+    const got = await probe('LSL', `integer data; integer messages;
+default {
+  touch_start(integer n) {
+    integer i;
+    for (i = 0; i < 5; ++i) { llLinksetDataWrite("k" + (string)i, "v"); llMessageLinked(LINK_THIS, i, "", NULL_KEY); }
+    state two;
+  }
+}
+state two {
+  linkset_data(integer a, string k, string v) { data++; }
+  link_message(integer s, integer n, string m, key id) { messages++; }
+}`)
+    expect([got('data'), got('messages')]).toEqual([0, 0])
+  })
+})
+
+describe('SLua LLEvents handlers', () => {
+  it('get no events raised before they were added', async () => {
+    // In-world: 5 keys written and 5 link messages sent, then both handlers added in the same
+    // handler -> none ran.
+    const got = await probe('SLua', `data, messages = 0, 0
+LLEvents:on("touch_start", function(d)
+  for i = 0, 4 do ll.LinksetDataWrite("k" .. i, "v") ll.MessageLinked(LINK_THIS, i, "", NULL_KEY) end
+  LLEvents:on("linkset_data", function(a, k, v) data += 1 end)
+  LLEvents:on("link_message", function(s, n, m, id) messages += 1 end)
+end)`)
+    expect([got('data'), got('messages')]).toEqual([0, 0])
+  })
+
+  it('removed with LLEvents:off take their queued events with them, freeing the queue', async () => {
+    // In-world: handler added, 100 keys written, handler removed, llSetScale, handler added again
+    // -> no linkset_data ran and changed ran.
+    const got = await probe('SLua', `got, changes = 0, 0
+local h = function(a, k, v) got += 1 end
+LLEvents:on("touch_start", function(d)
+  LLEvents:on("linkset_data", h)
+  ${RAISE.linkset_data.SLua}
+  LLEvents:off("linkset_data", h)
+  ll.SetScale(vector(0.6, 0.6, 0.6))
+  LLEvents:on("linkset_data", h)
+end)
+LLEvents:on("changed", function(c) if bit32.btest(c, CHANGED_SCALE) then changes += 1 end end)`)
+    expect([got('got'), got('changes')]).toEqual([0, 1])
+  })
+
+  it('removed with LLEvents:off drop queued link messages', async () => {
+    // In-world: handler added, 3 link messages sent, handler removed and added again -> none ran.
+    const got = await probe('SLua', `got = 0
+local h = function(s, n, m, id) got += 1 end
+LLEvents:on("touch_start", function(d)
+  LLEvents:on("link_message", h)
+  for i = 0, 2 do ll.MessageLinked(LINK_THIS, i, "", NULL_KEY) end
+  LLEvents:off("link_message", h)
+  LLEvents:on("link_message", h)
+end)`)
+    expect(got('got')).toBe(0)
+  })
+
+  it('removed with LLEvents:off drop a touch held back by a sleep', async () => {
+    // In-world: the first touch_start slept 3 s, a second touch came during the sleep, then the
+    // handler was removed and added again -> touch_start ran once. LSL with no removal ran it twice.
+    const got = await probe('SLua', `got = 0
+local h
+h = function(d)
+  got += 1
+  if got == 1 then
+    ll.Sleep(3)
+    LLEvents:off("touch_start", h)
+    LLEvents:on("touch_start", h)
+  end
+end
+LLEvents:on("touch_start", h)`, 2)
+    expect(got('got')).toBe(1)
+  })
+
+  it('removed with LLEvents:off keep a changed raised before the removal', async () => {
+    // In-world: changed handler added, llSetScale, handler removed and added again -> changed ran once.
+    const got = await probe('SLua', `got = 0
+local h = function(c) if bit32.btest(c, CHANGED_SCALE) then got += 1 end end
+LLEvents:on("touch_start", function(d)
+  LLEvents:on("changed", h)
+  ll.SetScale(vector(0.6, 0.6, 0.6))
+  LLEvents:off("changed", h)
+  LLEvents:on("changed", h)
+end)`)
+    expect(got('got')).toBe(1)
+  })
+})
+
+it('an LSL touch_start held back by a sleep still runs', async () => {
+  // In-world: the first touch_start slept 3 s, a second touch came during the sleep -> it ran twice.
+  const got = await probe('LSL', `integer got;
+default { touch_start(integer n) { got++; if (got == 1) llSleep(3.0); } }`, 2)
+  expect(got('got')).toBe(2)
+})

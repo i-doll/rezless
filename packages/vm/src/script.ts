@@ -1938,6 +1938,9 @@ export class Script {
         print: (text) => this.sluaPrint(text),
         faceTextureIsItem: (face) => faceTextureIsItem(this.host, face),
         mocked: (name) => name in this.mocks,
+        unhandled: (event) => {
+          if (DROPPED_UNHANDLED.has(event)) this.linkset.clock.purgeEvent(this, event)
+        },
       },
       this.state.filename,
       this.sluaSource!,
@@ -2158,6 +2161,9 @@ export class Script {
 function throughInventory(event: string, detected: ReadonlyArray<DetectedEntry>): DetectedEntry[] {
   return isTouch(event) ? touchThroughInventory(detected) : detected.map(entry => ({ ...entry }))
 }
+
+/** Events an SLua script drops from its queue when its last LLEvents handler for them is removed. */
+const DROPPED_UNHANDLED: ReadonlySet<string> = new Set(['linkset_data', 'link_message', 'touch_start'])
 
 const isTouch = (event: string | undefined) => event === 'touch_start' || event === 'touch' || event === 'touch_end'
 

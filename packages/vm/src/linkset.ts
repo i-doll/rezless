@@ -1005,22 +1005,22 @@ export class Linkset {
   }
 
   /**
-   * Schedule `linkset_data` events on every script in the linkset. The
-   * caller is expected to have already mutated the shared LSD store before
-   * broadcasting.
+   * Schedule `linkset_data` events on every script in the linkset that
+   * handles them now. The caller is expected to have already mutated the
+   * shared LSD store before broadcasting.
    */
   broadcastLinksetData(action: number, name: string, value: string): void {
     const at = this.clock.now
     for (const s of this.allScripts()) {
-      this.clock.schedule(s, at, 'linkset_data', { action, name, value })
+      if (s.handles('linkset_data')) this.clock.schedule(s, at, 'linkset_data', { action, name, value })
     }
   }
 
   /**
    * Send a `link_message` according to LSL fan-out semantics.
    * `senderLink` is the calling prim's link number; the event payload's
-   * `sender_num` is set to that value. Scripts that are not running never
-   * get the message. The capture array on the linkset records every
+   * `sender_num` is set to that value. Scripts that are not running, or that
+   * have no `link_message` handler when it is sent, never get the message. The capture array on the linkset records every
    * invocation for cross-script test assertions.
    */
   deliverLinkMessage(
@@ -1035,7 +1035,7 @@ export class Linkset {
     const at = this.clock.now
     for (const p of targets) {
       for (const s of p.scripts) {
-        if (s.running && s.hasStarted) this.clock.schedule(s, at, 'link_message', { sender_num: senderLink, num, str, id })
+        if (s.running && s.hasStarted && s.handles('link_message')) this.clock.schedule(s, at, 'link_message', { sender_num: senderLink, num, str, id })
       }
     }
   }
