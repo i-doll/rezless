@@ -151,6 +151,36 @@ end)`)
     expect(got('got')).toBe(0)
   })
 
+  it.each(['link_message', 'linkset_data'] as const)('added with LLEvents:once drop the rest of the queued %s when the handler fires, even if it adds itself again', async (event) => {
+    // In-world: a once handler that added itself again with LLEvents:once, then 3 link messages
+    // or 3 linkset data writes -> it ran once for each kind.
+    const args = event === 'link_message' ? 's, n, m, id' : 'a, k, v'
+    const raise = event === 'link_message'
+      ? 'for i = 0, 2 do ll.MessageLinked(LINK_THIS, i, "", NULL_KEY) end'
+      : 'for i = 0, 2 do ll.LinksetDataWrite("k" .. i, "v") end'
+    const got = await probe('SLua', `got = 0
+local h
+h = function(${args}) got += 1 LLEvents:once("${event}", h) end
+LLEvents:on("touch_start", function(d)
+  LLEvents:once("${event}", h)
+  ${raise}
+end)`)
+    expect(got('got')).toBe(1)
+  })
+
+  it('added with LLEvents:once leave nothing queued for a handler added later', async () => {
+    // In-world: a once link_message handler, 3 link messages, then an LLEvents:on handler added
+    // a second later -> one ran.
+    const got = await probe('SLua', `got = 0
+local h = function(s, n, m, id) got += 1 end
+LLEvents:on("touch_start", function(d)
+  LLEvents:once("link_message", h)
+  for i = 0, 2 do ll.MessageLinked(LINK_THIS, i, "", NULL_KEY) end
+  LLTimers:once(1, function() LLEvents:on("link_message", h) end)
+end)`)
+    expect(got('got')).toBe(1)
+  })
+
   it('removed with LLEvents:off drop a touch held back by a sleep', async () => {
     // In-world: the first touch_start slept 3 s, a second touch came during the sleep, then the
     // handler was removed and added again -> touch_start ran once. LSL with no removal ran it twice.
