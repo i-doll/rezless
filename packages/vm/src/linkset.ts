@@ -14,7 +14,7 @@ import { mergeLinksetData, type LinksetDataEntry } from './builtins/linksetdata.
 import type { LinkedMessageEntry } from './builtins/linked.js'
 import { touchThroughInventory, type DetectedEntry } from './builtins/detected.js'
 import { rememberNotecardAsset } from './builtins/notecard-search.js'
-import { noteDetaching, urlsFitWearer } from './builtins/http.js'
+import { forgetDetaching, noteDetaching, urlsFitWearer } from './builtins/http.js'
 import type { ChatType } from './runtime.js'
 import type { World, WorldAvatar } from './world.js'
 import { NULL_KEY, ZERO_VECTOR, type Rotation, type Vector } from './values/types.js'
@@ -503,6 +503,7 @@ export class Linkset {
     const fromInventory = !this.peers.includes(this)
     if (fromInventory) {
       this.rekeyFromInventory()
+      forgetDetaching(this)
       this.peers.push(this)
       this.recountScripts()
       for (const prim of this.prims) restepRezzedShape(prim.params)
@@ -576,7 +577,10 @@ export class Linkset {
     for (const script of this.allScripts()) {
       const release = () => {
         if (this.hasQuickDetach(script)) this.clock.scheduleTask(script, this.clock.now + SIM_FRAME_MS, release, true)
-        else if (!this.attachment) script.releaseUrls()
+        else if (!this.attachment) {
+          script.releaseUrls()
+          if (this.allScripts().every(s => !s.urls.length)) forgetDetaching(this)
+        }
       }
       release()
     }
@@ -718,6 +722,7 @@ export class Linkset {
   /** Remove the object and cancel all its scripts, including sleeping handlers. */
   remove(): void {
     if (this.dead) return
+    forgetDetaching(this)
     for (const avatar of this.world?.avatars ?? []) {
       if (avatar.sittingOn?.linkset === this) this.world!.dropFromRemovedSeat(avatar)
     }

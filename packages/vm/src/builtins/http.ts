@@ -390,19 +390,20 @@ export function noteDetaching(linkset: Linkset, avatar: string): void {
   group.set(linkset, avatar.toLowerCase())
 }
 
+/** The object is back in the world, worn again or rezzed, or gone. */
+export function forgetDetaching(linkset: Linkset): void {
+  detaching.get(linkset.peers)?.delete(linkset)
+}
+
 function detachingFrom(linkset: Linkset): string | undefined {
-  return linkset.peers.includes(linkset) ? undefined : detaching.get(linkset.peers)?.get(linkset)
+  return detaching.get(linkset.peers)?.get(linkset)
 }
 
 /** URLs the avatar has left for its attachments, counting objects still on their way off. */
 export function wearerFreeUrls(peers: readonly Linkset[], avatar: string): number {
   avatar = avatar.toLowerCase()
   const worn = peers.filter((l) => l.attachment?.avatar.toLowerCase() === avatar)
-  const group = detaching.get(peers)
-  for (const [linkset, from] of group ?? []) {
-    if (peers.includes(linkset)) group!.delete(linkset)
-    else if (from === avatar) worn.push(linkset)
-  }
+  for (const [linkset, from] of detaching.get(peers) ?? []) if (from === avatar) worn.push(linkset)
   return Math.max(0, AVATAR_FREE_URLS - heldUrls(worn))
 }
 
