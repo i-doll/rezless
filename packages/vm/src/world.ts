@@ -1073,8 +1073,9 @@ export class World {
 
   private entity(opts: WorldObjectOptions): WorldEntity {
     this.region(opts.region)
+    const index = this.entitiesMade++
     return {
-      key: opts.key ?? deterministicKey(`world/entity/${this.entitiesMade++}`),
+      key: opts.key ?? deterministicKey(`world/entity/${index}`),
       name: opts.name ?? 'Object', region: opts.region,
       position: { ...(opts.position ?? ZERO_VECTOR) },
       rotation: { ...(opts.rotation ?? ZERO_ROTATION) },

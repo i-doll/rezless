@@ -270,6 +270,18 @@ describe('the avatar fixture across a logoff', () => {
     expect(new Set([a.key, b.key, c.key]).size).toBe(3)
   })
 
+  it('numbers generated keys after an entity with a key of its own as before', () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    world.addAvatar({ region: 'home', username: 'a', key: CAPTIVE })
+    const object = world.addObject({ region: 'home' })
+    const other = new World()
+    other.addRegion('home', { x: 0, y: 0 })
+    other.addObject({ region: 'home' })
+    expect(object.key).not.toBe(other.objects[0]!.key)
+    expect(object.key).toBe(other.addObject({ region: 'home' }).key)
+  })
+
   // A logoff ends the viewer session, as a relog does: restrictions go, and the viewer starts up
   // again at logon as its configuration says.
   it('ends the viewer session, so RLV restrictions do not survive it', async () => {
