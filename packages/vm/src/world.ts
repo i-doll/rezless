@@ -177,6 +177,8 @@ export interface WorldOptions {
   readonly startUnixTime?: number
   /** Which llRequestPermissions requests are granted without a dialog, for scripts that don't set their own. Default 'sl'. */
   readonly autoGrantPermissions?: import('./builtins/permissions.js').AutoGrantPermissions
+  /** Crash scripts that outgrow their memory limit, for scripts loaded without their own `memoryLimit`. Default false. */
+  readonly memoryLimit?: boolean
 }
 
 /** Global position of a region's south-west corner, in metres. Regions are 256 m squares. */
@@ -375,10 +377,13 @@ export class World {
   readonly sensorProperties = new Map<Linkset, SensorObjectProperties>()
   private readonly regions = new Map<string, Region>()
   autoGrantPermissions: import('./builtins/permissions.js').AutoGrantPermissions
+  /** Whether scripts loaded without their own `memoryLimit` crash when they outgrow their memory limit. */
+  readonly memoryLimit: boolean
 
   constructor(opts: WorldOptions = {}) {
     this.clock = new LinksetClock(opts.startUnixTime)
     this.autoGrantPermissions = opts.autoGrantPermissions ?? 'sl'
+    this.memoryLimit = opts.memoryLimit ?? false
   }
 
   /** Play a prepared gesture, recording its outcome and any emitted chat. */

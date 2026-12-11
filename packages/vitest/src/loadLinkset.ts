@@ -49,6 +49,8 @@ export interface LinksetInput extends LinksetOptions {
   readonly position?: Vector
   /** Permission auto-grant rule inherited by scripts and inventory objects that don't set their own. */
   readonly autoGrantPermissions?: AutoGrantPermissions
+  /** Memory-limit setting inherited by scripts and inventory objects that don't set their own; overrides the world's. */
+  readonly memoryLimit?: boolean
   /** Experience inherited by scripts in this linkset that don't set their own. */
   readonly experience?: Experience
 }
@@ -66,6 +68,7 @@ async function buildScript(
   numbered = false,
   linksetAutoGrant?: ScriptInput['autoGrantPermissions'],
   linksetExp?: Experience,
+  linksetMemoryLimit?: boolean,
 ): Promise<Script> {
   const {
     source: src,
@@ -74,12 +77,14 @@ async function buildScript(
     functions,
     autoGrantPermissions: ownAutoGrant,
     experience: ownExperience,
+    memoryLimit: ownMemoryLimit,
     ...rest
   } = input
   const { source, filename } = await readSource(src)
   const ast = parseLslOrSlua(source, filename, language, functions)
   const autoGrantPermissions = ownAutoGrant ?? linksetAutoGrant
   const experience = ownExperience ?? linksetExp
+  const memoryLimit = ownMemoryLimit ?? linksetMemoryLimit
   const given = invName ?? rest.scriptName
   const inventoryName = numbered
     ? prim.freeInventoryName(given ?? filename.split('/').pop()!.replace(/\.(lsl|luau?)$/i, ''))
@@ -93,6 +98,7 @@ async function buildScript(
     ...(functions !== undefined ? { functions } : {}),
     ...(autoGrantPermissions !== undefined ? { autoGrantPermissions } : {}),
     ...(experience ? { experience } : {}),
+    ...(memoryLimit !== undefined ? { memoryLimit } : {}),
     ...(inventoryName !== undefined ? { scriptName: inventoryName } : {}),
   })
   const item = prim.inventory.find((it) => it.script === s)
@@ -132,8 +138,9 @@ async function build(
   input: LinksetInput,
   inheritedMaker?: string,
   inheritedAutoGrant?: AutoGrantPermissions,
+  inheritedMemoryLimit?: boolean,
 ): Promise<LoadedLinkset> {
-  const { prims: primInputs, position, autoGrantPermissions: ownAutoGrant, experience: linksetExp } = input
+  const { prims: primInputs, position, autoGrantPermissions: ownAutoGrant, experience: linksetExp, memoryLimit: ownMemoryLimit } = input
   const linksetOpts: Record<string, unknown> = {}
   for (const key of LINKSET_OPTION_KEYS) {
     const value = input[key]
@@ -141,6 +148,7 @@ async function build(
   }
   const maker = inheritedMaker ?? (linksetOpts['owner'] as string | undefined)
   const linksetAutoGrant = ownAutoGrant ?? inheritedAutoGrant
+  const linksetMemoryLimit = ownMemoryLimit ?? inheritedMemoryLimit
   const linkset = new Linkset(linksetOpts as LinksetOptions)
   // Object.create(null) avoids prototype keys ('toString', 'constructor', …) tripping the duplicate check.
   const scripts: Record<string, Script> = Object.create(null) as Record<string, Script>
@@ -155,14 +163,14 @@ async function build(
     for (const item of inventory ?? []) prim.placeInventory(item)
 
     for (const [name, definition] of Object.entries(objects ?? {})) {
-      const object = (await build(definition, maker, linksetAutoGrant)).linkset
+      const object = (await build(definition, maker, linksetAutoGrant, linksetMemoryLimit)).linkset
       if (!object.prims.length) throw new Error(`loadLinkset: inventory object '${name}' has no prims`)
       if (maker !== undefined) for (const objectPrim of object.prims) objectPrim.madeBy ??= maker
       prim.placeInventory(makeInventoryItem({ name, type: InventoryType.OBJECT, key: object.prims[0]!.key, object }))
     }
 
     for (const sInput of scriptInputs ?? []) {
-      const s = await buildScript(prim, sInput, false, linksetAutoGrant, linksetExp)
+      const s = await buildScript(prim, sInput, false, linksetAutoGrant, linksetExp, linksetMemoryLimit)
       if (s.scriptName in scripts) {
         throw new Error(
           `loadLinkset: duplicate script name '${s.scriptName}' across prims; ` +
