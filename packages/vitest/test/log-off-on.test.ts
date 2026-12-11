@@ -168,6 +168,18 @@ describe('an avatar that is logged off', () => {
     expect(f.send('rd')[4]).toBe('Standing')
   })
 
+  // In-world: an avatar that logged off while flying (llGetAgentInfo 263, "Hovering") logged on
+  // where it had been, still flying and "Hovering" (one avatar, one run).
+  it('logs on flying when it logged off flying', async () => {
+    const f = await fixture()
+    f.captive.info |= 1
+    f.world.logOffAvatar(f.captive)
+    f.world.logOnAvatar(f.captive)
+    f.advance(3000)
+    expect(f.captive.info & 1).toBe(1)
+    expect(f.send('rd')[4]).toBe('Hovering')
+  })
+
   it('logs on where it logged off unless told otherwise', async () => {
     const f = await fixture()
     f.world.logOffAvatar(f.captive)
@@ -243,5 +255,78 @@ describe('what worn objects see', () => {
     f.world.logOnAvatar(f.captive)
     f.advance(3000)
     expect(f.wornSeen()).toEqual(['on_rez', 0, PERMISSION_ATTACH, SIZE, 'attach', CAPTIVE])
+  })
+})
+
+describe('the avatar fixture across a logoff', () => {
+  it('gives an avatar added while another is logged off a key of its own', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    const a = world.addAvatar({ region: 'home', username: 'a' })
+    const b = world.addAvatar({ region: 'home', username: 'b' })
+    world.logOffAvatar(a)
+    const c = world.addAvatar({ region: 'home', username: 'c' })
+    world.logOnAvatar(a)
+    expect(new Set([a.key, b.key, c.key]).size).toBe(3)
+  })
+
+  // A logoff ends the viewer session, as a relog does: restrictions go, and the viewer starts up
+  // again at logon as its configuration says.
+  it('ends the viewer session, so RLV restrictions do not survive it', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    const avatar = world.addAvatar({ region: 'home', username: 'rlv', viewer: { profile: 'rlva' } })
+    const { linkset, scripts } = await loadLinkset({ world, region: 'home', owner: avatar.key,
+      prims: [{ scripts: [{ name: 'relay', source: { source: 'default { state_entry() { llOwnerSay("@tploc=n"); } }' } }] }] })
+    linkset.attachToAvatar(avatar.key, 1)
+    scripts['relay']!.start()
+    linkset.advanceTime(100)
+    expect(avatar.viewer.restrictions.snapshot().map(rule => rule.rule)).toEqual(['tploc'])
+    world.logOffAvatar(avatar)
+    expect(avatar.viewer.restrictions.snapshot()).toEqual([])
+    expect(avatar.viewer.session.ready).toBe(false)
+    world.logOnAvatar(avatar)
+    expect(avatar.viewer.session.ready).toBe(true)
+  })
+})
+
+describe('logging off in the middle of other changes', () => {
+  it('keeps AGENT_ATTACHMENTS and AGENT_SCRIPTED when it logs off right after a teleport', async () => {
+    const f = await fixture()
+    f.captive.info = 6
+    expect(f.world.teleportAvatar(f.captive, { x: 25600 + 118, y: 25600 + 48, z: 30 })).toBe(true)
+    f.advance(100)
+    f.world.logOffAvatar(f.captive)
+    f.advance(1000)
+    f.world.logOnAvatar(f.captive)
+    f.advance(5000)
+    expect(f.captive.info & 6).toBe(6)
+  })
+
+  it('refuses a region it does not have and a position that is not finite, and stays logged off', async () => {
+    const f = await fixture()
+    f.world.logOffAvatar(f.captive)
+    expect(() => f.world.logOnAvatar(f.captive, { region: 'nowhere' })).toThrow(/no region named/)
+    expect(() => f.world.logOnAvatar(f.captive, { position: { x: NaN, y: 0, z: 0 } })).toThrow(RangeError)
+    expect(f.world.avatars).not.toContain(f.captive)
+    expect(f.world.logOnAvatar(f.captive)).toBe(true)
+  })
+
+  it('wears its objects in the region it logs on to, with no changed event', async () => {
+    const f = await fixture()
+    f.world.logOffAvatar(f.captive)
+    f.world.logOnAvatar(f.captive, { region: 'far', position: { x: 10, y: 20, z: 30 } })
+    f.advance(3000)
+    expect(f.wornSeen()).toEqual(['on_rez', 0, PERMISSION_ATTACH, SIZE, 'attach', CAPTIVE])
+    expect(f.worn.region).toBe('far')
+  })
+
+  it('does not wear an object that was deleted while it was offline', async () => {
+    const f = await fixture()
+    f.world.logOffAvatar(f.captive)
+    f.worn.remove()
+    f.world.logOnAvatar(f.captive)
+    f.advance(3000)
+    expect(f.worn.attachment).toBeNull()
   })
 })

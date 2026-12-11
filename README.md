@@ -855,6 +855,8 @@ a virtual destination; without it an authorized home request is recorded only.
 `changed(CHANGED_LINK)` and its sit target is free again; scripts that hold
 permissions for the avatar keep them. Its worn objects go back to its
 inventory without an `attach` event, and temporary attachments are deleted.
+Its viewer session ends as on a relog, so RLV restrictions and pending replies
+go, and at logon the viewer starts up again as its `viewer` options say.
 Until it logs on, scripts read it as no avatar at all: empty names, a zero
 size, `llGetObjectDetails` `[]`, no `llGetAgentList` entry and nothing for a
 sensor. `world.logOnAvatar(avatar, { region?, position? })` brings it back

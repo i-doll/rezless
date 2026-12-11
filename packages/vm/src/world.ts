@@ -368,6 +368,7 @@ export class World {
   readonly objects: WorldEntity[] = []
   readonly avatars: WorldAvatar[] = []
   private nextSittingOrder = 0
+  private entitiesMade = 0
   /** Landmark asset UUID to destination. Inventory landmark items resolve through this map. */
   readonly landmarks = new Map<string, AvatarDestination>()
   readonly parcels: Parcel[] = []
@@ -987,7 +988,8 @@ export class World {
 
   /**
    * Log `avatar` off. A seat it sits on gets changed(CHANGED_LINK); its worn objects go to
-   * inventory with no attach event, and temporary ones are deleted. Until it logs on again,
+   * inventory with no attach event, and temporary ones are deleted. Its viewer session ends,
+   * taking its RLV restrictions and pending replies with it. Until it logs on again,
    * scripts read it as no avatar at all. False if it is logged off already.
    */
   logOffAvatar(avatar: WorldAvatar): boolean {
@@ -995,10 +997,15 @@ export class World {
     if (index < 0) return false
     this.avatars.splice(index, 1)
     this.logons.delete(avatar)
+    // Ending the session first keeps the stand below from queueing RLV returns to the seat or ground.
+    avatar.viewer.session.reset()
     cancelPendingSit(avatar)
     cancelPendingGroundSit(avatar)
     this.unseat(avatar, null)
     regionAnimations(this.clock, avatar.region).delete(avatar.key.toLowerCase())
+    const arrival = this.arrivals.get(avatar)
+    if (arrival) avatar.info |= arrival.bits
+    for (const state of [this.arrivals, this.landings, this.flyingSits, this.departures, this.lingering, this.avatarCameras]) state.delete(avatar)
     const worn = this.linksets.filter(l => !l.dead && l.attachment?.avatar.toLowerCase() === avatar.key.toLowerCase())
     for (const linkset of worn) linkset.detachFromAvatar(true)
     const outfit = (this.outfits.get(avatar) ?? []).concat(worn.filter(l => !l.dead).map(linkset => ({ linkset, point: linkset.savedAttachmentPoint })))
@@ -1013,12 +1020,14 @@ export class World {
    */
   logOnAvatar(avatar: WorldAvatar, options: { region?: string, position?: Vector } = {}): boolean {
     if (this.avatars.includes(avatar) || !this.outfits.has(avatar)) return false
+    if (options.position && !Object.values(options.position).every(Number.isFinite)) throw new RangeError('logOnAvatar needs a finite position')
     if (options.region !== undefined) this.region(options.region)
     this.avatars.push(avatar)
     avatar.region = options.region ?? avatar.region
     avatar.position = { ...(options.position ?? avatar.position) }
     avatar.info &= ~CLEARED_ON_DEPARTURE
     this.arriveInAir(avatar)
+    avatar.viewer.session.login()
     const world = this
     const logon = {}
     this.logons.set(avatar, logon)
@@ -1065,7 +1074,7 @@ export class World {
   private entity(opts: WorldObjectOptions): WorldEntity {
     this.region(opts.region)
     return {
-      key: opts.key ?? deterministicKey(`world/entity/${this.objects.length + this.avatars.length}`),
+      key: opts.key ?? deterministicKey(`world/entity/${this.entitiesMade++}`),
       name: opts.name ?? 'Object', region: opts.region,
       position: { ...(opts.position ?? ZERO_VECTOR) },
       rotation: { ...(opts.rotation ?? ZERO_ROTATION) },
