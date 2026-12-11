@@ -851,6 +851,19 @@ Map landmark asset UUIDs to `{ region, position }` in `world.landmarks`.
 five seconds. Supply `avatar.home` or the `addAvatar` option `home` to move to
 a virtual destination; without it an authorized home request is recorded only.
 
+`world.logOffAvatar(avatar)` logs an avatar off. A seat it sits on gets
+`changed(CHANGED_LINK)` and its sit target is free again; scripts that hold
+permissions for the avatar keep them. Its worn objects go back to its
+inventory without an `attach` event, and temporary attachments are deleted.
+Until it logs on, scripts read it as no avatar at all: empty names, a zero
+size, `llGetObjectDetails` `[]`, no `llGetAgentList` entry and nothing for a
+sensor. `world.logOnAvatar(avatar, { region?, position? })` brings it back
+where it logged off, or where you say. It falls to the ground as after a
+teleport and does not sit again. Two seconds later its worn objects are worn
+again: each script gets `on_rez(0)` and then `attach`, with its variables and
+permissions kept. Each returns `false` when the avatar is already logged off
+or on.
+
 The model does not simulate avatar skeleton offsets, occupied avatar links in
 prim counts, parcel access/routing, group land powers, teleport throttles,
 viewer smoothing, or network failures. Sitting does not choose animations.

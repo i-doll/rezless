@@ -521,8 +521,11 @@ export class Linkset {
     for (const script of this.allScripts()) if (!script.running) script.applyPastWearChanges()
   }
 
-  /** Detach into inventory, preserving script state and the remembered point. */
-  detachFromAvatar(): void {
+  /**
+   * Detach into inventory, preserving script state and the remembered point. A wearer logging
+   * off takes it with no attach event.
+   */
+  detachFromAvatar(loggingOff = false): void {
     if (!this.attachment) return
     retainRlvAttachment(this)
     for (const avatar of this.world?.avatars ?? []) avatar.viewer.session.detached(this)
@@ -548,7 +551,7 @@ export class Linkset {
         delete click.lastTouch
       }
     }
-    this.broadcastAttach(NULL_KEY)
+    if (!loggingOff) this.broadcastAttach(NULL_KEY)
     this.finishTemporaryDetach()
   }
 

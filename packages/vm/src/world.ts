@@ -966,6 +966,11 @@ export class World {
     }
     avatar.region = region
     avatar.position = { ...position }
+    this.arriveInAir(avatar)
+  }
+
+  /** A teleport or logon puts the avatar in the air: it hovers if it flies and falls if not. */
+  private arriveInAir(avatar: WorldAvatar): void {
     if (avatar.info & AGENT_FLYING) {
       // Flying teleports (including ground sits or sit-event llTeleportAgent) keep AGENT_FLYING "Hovering".
       avatar.info = (avatar.info & ~AGENT_WALKING) | AGENT_IN_AIR
@@ -975,6 +980,54 @@ export class World {
     }
     // Non-flying teleports read AGENT_IN_AIR "Falling Down" until landing.
     this.landAvatar(avatar, 'Falling Down')
+  }
+
+  private readonly outfits = new WeakMap<WorldAvatar, Array<{ linkset: Linkset, point: number }>>()
+  private readonly logons = new WeakMap<WorldAvatar, object>()
+
+  /**
+   * Log `avatar` off. A seat it sits on gets changed(CHANGED_LINK); its worn objects go to
+   * inventory with no attach event, and temporary ones are deleted. Until it logs on again,
+   * scripts read it as no avatar at all. False if it is logged off already.
+   */
+  logOffAvatar(avatar: WorldAvatar): boolean {
+    const index = this.avatars.indexOf(avatar)
+    if (index < 0) return false
+    this.avatars.splice(index, 1)
+    this.logons.delete(avatar)
+    cancelPendingSit(avatar)
+    cancelPendingGroundSit(avatar)
+    this.unseat(avatar, null)
+    regionAnimations(this.clock, avatar.region).delete(avatar.key.toLowerCase())
+    const worn = this.linksets.filter(l => !l.dead && l.attachment?.avatar.toLowerCase() === avatar.key.toLowerCase())
+    for (const linkset of worn) linkset.detachFromAvatar(true)
+    const outfit = (this.outfits.get(avatar) ?? []).concat(worn.filter(l => !l.dead).map(linkset => ({ linkset, point: linkset.savedAttachmentPoint })))
+    this.outfits.set(avatar, outfit)
+    return true
+  }
+
+  /**
+   * Log a logged-off `avatar` on, where it logged off unless `region` and `position` say otherwise.
+   * It falls to the ground, and 2 s later (1.89-2.16 s in SL) its worn objects come back from
+   * inventory with on_rez and then attach. False if it is logged on already.
+   */
+  logOnAvatar(avatar: WorldAvatar, options: { region?: string, position?: Vector } = {}): boolean {
+    if (this.avatars.includes(avatar) || !this.outfits.has(avatar)) return false
+    if (options.region !== undefined) this.region(options.region)
+    this.avatars.push(avatar)
+    avatar.region = options.region ?? avatar.region
+    avatar.position = { ...(options.position ?? avatar.position) }
+    avatar.info &= ~CLEARED_ON_DEPARTURE
+    this.arriveInAir(avatar)
+    const world = this
+    const logon = {}
+    this.logons.set(avatar, logon)
+    this.clock.scheduleTask({ get dead() { return world.logons.get(avatar) !== logon } }, this.clock.now + 2000, () => {
+      const outfit = this.outfits.get(avatar) ?? []
+      this.outfits.set(avatar, [])
+      for (const { linkset, point } of outfit) if (!linkset.dead) linkset.attachToAvatar(avatar.key, point)
+    })
+    return true
   }
 
   /** Mask AGENT_ATTACHMENTS and AGENT_SCRIPTED for 0.35 s (0.34-0.38 s in SL) after a cross-region teleport arrival. */
