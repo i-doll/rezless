@@ -66,6 +66,56 @@ describe('region reads', () => {
   })
 })
 
+describe('llGetRegionTimeDilation', () => {
+  // https://wiki.secondlife.com/wiki/LlGetRegionTimeDilation: the value range is [0.0, 1.0],
+  // 0.0 full dilation and 1.0 none.
+  it('reads the time dilation set on the region, in LSL and SLua', async () => {
+    const world = new World()
+    world.addRegion('Laggy', { x: 256000, y: 256000 }, { timeDilation: 0.5 })
+    expect(await inRegion(world, 'Laggy', 'out = [llGetRegionTimeDilation()];')).toEqual([0.5])
+    const { scripts } = await loadLinkset({
+      world,
+      region: 'Laggy',
+      prims: [{ scripts: [{ name: 's', language: 'slua', source: { source: 'out = ll.GetRegionTimeDilation()' } }] }],
+    })
+    scripts.s!.start()
+    expect(scripts.s!.global('out')).toBe(0.5)
+  })
+
+  // In-world: llGetRegionTimeDilation() five times 0.5 s apart in SLua Tideland ->
+  // 0.999715, 1.000000, 1.000000, 1.000000, 1.000000 (Aditi, 2026-12-11).
+  it('reads 1.0 in a region that does not set it', async () => {
+    expect(await inRegion(tideland(), 'SLua Tideland', 'out = [llGetRegionTimeDilation()];')).toEqual([1])
+  })
+
+  it('accepts 0.0 and 1.0 and rejects values outside them when the region is created', () => {
+    const world = new World()
+    world.addRegion('Halted', { x: 0, y: 0 }, { timeDilation: 0 })
+    world.addRegion('Smooth', { x: 256, y: 0 }, { timeDilation: 1 })
+    for (const timeDilation of [-0.1, 1.5, Number.NaN]) {
+      expect(() => world.addRegion('Bad', { x: 512, y: 0 }, { timeDilation })).toThrow(/timeDilation/)
+    }
+    expect(() => world.region('Bad')).toThrow()
+  })
+
+  // https://wiki.secondlife.com/wiki/LlGetTime: script time "is unaffected by time dilation".
+  // The setting changes only the reported value; timers and llGetTime keep full speed.
+  it('leaves timers and llGetTime at full speed', async () => {
+    const world = new World()
+    world.addRegion('Laggy', { x: 256000, y: 256000 }, { timeDilation: 0.25 })
+    const { linkset, scripts } = await loadLinkset({
+      world,
+      region: 'Laggy',
+      prims: [{ scripts: [{ name: 's', source: { source: `integer ticks; float at;
+        default { state_entry() { llSetTimerEvent(1.0); } timer() { ++ticks; at = llGetTime(); } }` } }] }],
+    })
+    scripts.s!.start()
+    linkset.advanceTime(4000)
+    expect(scripts.s!.global('ticks')).toBe(4)
+    expect(scripts.s!.global('at')).toBeCloseTo(4, 1)
+  })
+})
+
 describe('llGetSimStats', () => {
   // In-world: SIM_STAT_PHYSICS_FPS -> 44.99768, SIM_STAT_AGENT_COUNT -> 2.0 (same as
   // llGetRegionAgentCount), SIM_STAT_SCRIPT_RUN_PCT -> 100.0, and -1 and 27..40 -> 0.0.

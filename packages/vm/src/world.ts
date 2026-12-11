@@ -195,6 +195,11 @@ export interface RegionSettings {
   readonly agentCount?: number
   /** llGetRegionFPS and SIM_STAT_PHYSICS_FPS. Default 45. */
   readonly fps?: number
+  /**
+   * llGetRegionTimeDilation, from 0.0 (full dilation) to 1.0 (none). Default 1.0.
+   * Timers, sleeps and llGetTime keep running at full speed.
+   */
+  readonly timeDilation?: number
   /** llGetSimStats values by SIM_STAT_* number, over the defaults. */
   readonly simStats?: Readonly<Record<number, number>>
   /** llGetEnv values by name, over the defaults. */
@@ -1025,6 +1030,10 @@ export class World {
   }
 
   addRegion(name: string, corner: RegionCorner, settings: RegionSettings = {}): void {
+    const { timeDilation } = settings
+    if (timeDilation !== undefined && !(timeDilation >= 0 && timeDilation <= 1)) {
+      throw new Error(`World: region '${name}' timeDilation must be from 0.0 to 1.0, got ${timeDilation}`)
+    }
     this.regions.set(name, { ...settings, name, corner, environmentChanges: newEnvironmentChanges(),
       terrainEdits: new Map(), groundTextures: new Map(), groundTextureCalls: [] })
   }
