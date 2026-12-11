@@ -93,7 +93,6 @@ mapfile -t ids < <(git ls-tree --name-only "$base" .github/projections/ |
   sed -n 's|^\.github/projections/\(.*\)\.json$|\1|p' | grep -vx environment)
 
 changed=()
-unchanged=()
 failed=()
 sections=""
 for id in "${ids[@]}"; do
@@ -110,10 +109,7 @@ for id in "${ids[@]}"; do
     failed+=("$title: ${reason:-$(tail -1 "$out/$id.log")}")
     continue
   fi
-  if [[ $(jq '.comparison.changes | length' "$out/$id.json") == 0 ]]; then
-    unchanged+=("$title")
-    continue
-  fi
+  [[ $(jq '.comparison.changes | length' "$out/$id.json") == 0 ]] && continue
   for theme in light dark; do
     # A fixed size: without one, dark renders of the job graph grew to 4096 px tall.
     "${compare[@]}" --png "$draw_dir/$id.$theme.png" --theme "$theme" --width 1600 --height 1600 \
@@ -181,9 +177,6 @@ if [[ ${#changed[@]} == 0 ]]; then
   body+="No projection changed in ${revision:0:12}."$'\n'
 else
   body+="What ${revision:0:12} changes, against ${base:0:12}:"$'\n'"$sections"
-fi
-if [[ ${#unchanged[@]} -gt 0 ]]; then
-  body+=$'\n'"Unchanged: $(IFS=,; echo "${unchanged[*]}" | sed 's/,/, /g')."$'\n'
 fi
 if [[ ${#added[@]} -gt 0 ]]; then
   body+=$'\n'"New in this pull request, so nothing to compare yet: $(IFS=,; echo "${added[*]}" | sed 's/,/, /g')."$'\n'
