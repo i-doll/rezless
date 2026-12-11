@@ -40,41 +40,60 @@ for sha in "$base" "$revision"; do
 done
 git fetch --quiet --no-tags --depth=2 origin "$base" "$revision"
 
+# --trust lets the custom projections reuse CI's unattested extractions. With
+# --definition base, any extractor that does run is the base commit's code
+# (the default branch's) reading the PR's files as data, never the PR's code;
+# so only projections the base defines are compared.
+mapfile -t ids < <(git ls-tree --name-only "$base" .github/projections/ |
+  sed -n 's|^\.github/projections/\(.*\)\.json$|\1|p' | grep -vx environment)
+
 changed=()
 unchanged=()
 failed=()
 sections=""
-while IFS=$'\t' read -r id status; do
-  title=$(jq -r '.projection.title // empty' "$head_dir/projections/$id.json" 2>/dev/null || true)
+for id in "${ids[@]}"; do
+  title=$(git show "$base:.github/projections/$id.json" | jq -r '.title // empty')
   title=${title:-$id}
+  status=$(jq -r --arg id "$id" '.projections[] | select(.id == $id) | .status' "$manifest")
   if [[ $status != extracted ]]; then
-    failed+=("$title: CI didn't extract it ($status)")
+    failed+=("$title: CI didn't extract it (${status:-missing})")
     continue
   fi
-  compare=(projections compare --ci --artifact "$head_dir" --workspace none -p "$id" "$base..$revision")
-  if ! "${compare[@]}" --json --output "$out/$id.json" --png "$draw_dir/$id.light.png" >"$out/$id.log" 2>&1; then
-    failed+=("$title: $(grep -m1 -i 'error' "$out/$id.log" || tail -1 "$out/$id.log")")
+  compare=(projections compare --ci --artifact "$head_dir" --workspace none --trust --definition base -p "$id" "$base..$revision")
+  if ! "${compare[@]}" --json --output "$out/$id.json" >"$out/$id.log" 2>&1; then
+    reason=$(head -1 "$out/$id.log" | jq -r '.error.message // empty' 2>/dev/null || true)
+    failed+=("$title: ${reason:-$(tail -1 "$out/$id.log")}")
     continue
   fi
   if [[ $(jq '.comparison.changes | length' "$out/$id.json") == 0 ]]; then
     unchanged+=("$title")
-    rm -f "$draw_dir/$id.light.png"
     continue
   fi
-  "${compare[@]}" --png "$draw_dir/$id.dark.png" --theme dark >>"$out/$id.log" 2>&1 || true
+  for theme in light dark; do
+    "${compare[@]}" --png "$draw_dir/$id.$theme.png" --theme "$theme" >>"$out/$id.log" 2>&1 || true
+  done
   counts=$(jq -r '
     [.comparison.changes[] | select(.collection == "entities") | .status]
     | group_by(.) | map("\(length) \(.[0])") | join(" · ")' "$out/$id.json")
+  if [[ ! -f $draw_dir/$id.light.png ]]; then
+    failed+=("$title: changed (${counts:-relationships only}), but couldn't be drawn")
+    continue
+  fi
   changed+=("$id")
   sections+=$'\n'"### $title"$'\n\n'"${counts:-relationships changed}"$'\n\n'"@@IMAGE:$id@@"$'\n'
-done < <(jq -r '.projections[] | [.id, .status] | @tsv' "$manifest")
+done
+
+added=()
+while IFS= read -r id; do
+  [[ " ${ids[*]} " == *" $id "* ]] || added+=("$id")
+done < <(jq -r '.projections[].id' "$manifest")
 
 existing=""
 if [[ ${DRY_RUN:-} != 1 ]]; then
   existing=$(gh api --paginate "repos/$repo/issues/$pr/comments" \
     --jq ".[] | select(.user.type == \"Bot\" and (.body | startswith(\"$marker\"))) | .id" | head -1)
 fi
-if [[ ${#changed[@]} == 0 && -z $existing && ${#failed[@]} == 0 ]]; then
+if [[ ${#changed[@]} == 0 && ${#added[@]} == 0 && ${#failed[@]} == 0 && -z $existing ]]; then
   echo "No projection changed; no comment to post."
   exit 0
 fi
@@ -120,6 +139,9 @@ else
 fi
 if [[ ${#unchanged[@]} -gt 0 ]]; then
   body+=$'\n'"Unchanged: $(IFS=,; echo "${unchanged[*]}" | sed 's/,/, /g')."$'\n'
+fi
+if [[ ${#added[@]} -gt 0 ]]; then
+  body+=$'\n'"New in this pull request, so nothing to compare yet: $(IFS=,; echo "${added[*]}" | sed 's/,/, /g')."$'\n'
 fi
 if [[ ${#failed[@]} -gt 0 ]]; then
   body+=$'\n'"Couldn't compare:"$'\n'
