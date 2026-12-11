@@ -570,6 +570,11 @@ export class Script {
     return this.state.urls
   }
 
+  /** @internal Release every URL the script holds, with no event, as a detach, region change or restart does. */
+  releaseUrls(): void {
+    this.state.urls.length = 0
+  }
+
   /** Grant later llRequestURL / llRequestSecureURL calls (the default). */
   grantUrls(): void {
     this.state.urlPolicy = 'grant'

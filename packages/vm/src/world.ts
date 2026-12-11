@@ -22,7 +22,7 @@ import { wearerMoved, wearerTeleported } from './builtins/motion.js'
 import type { Linkset } from './linkset.js'
 import type { Prim, PrimSoundState } from './prim.js'
 import type { PrimParams } from './prim-params.js'
-import { AGENT_ATTACHMENTS, AGENT_SCRIPTED, AGENT_MOUSELOOK, AGENT_SITTING, AGENT_ON_OBJECT, AGENT_FLYING, AGENT_IN_AIR, AGENT_WALKING, CHANGED_LINK, CHANGED_REGION, CHANGED_TELEPORT } from './generated/constants.js'
+import { AGENT_ATTACHMENTS, AGENT_SCRIPTED, AGENT_MOUSELOOK, AGENT_SITTING, AGENT_ON_OBJECT, AGENT_FLYING, AGENT_IN_AIR, AGENT_WALKING, CHANGED_LINK, CHANGED_REGION, CHANGED_REGION_START, CHANGED_TELEPORT } from './generated/constants.js'
 import type { Script } from './script.js'
 import type { LslValue, Rotation, Vector } from './values/types.js'
 
@@ -1319,6 +1319,21 @@ export class World {
 
   allScripts(): Script[] {
     return this.linksets.flatMap((l) => l.allScripts())
+  }
+
+  /**
+   * Restart a region: every script in it, worn or rezzed, loses its URLs and gets
+   * changed(CHANGED_REGION_START), and keeps its state.
+   */
+  restartRegion(name: string): void {
+    this.region(name)
+    for (const linkset of this.linksets) {
+      if (linkset.dead || linkset.region !== name) continue
+      for (const script of linkset.allScripts()) {
+        script.releaseUrls()
+        if (script.running) this.clock.schedule(script, this.clock.now, 'changed', { changes: CHANGED_REGION_START })
+      }
+    }
   }
 }
 

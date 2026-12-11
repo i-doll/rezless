@@ -509,6 +509,7 @@ export class Linkset {
     for (const script of this.allScripts()) {
       // Scripts stopped at detach (even by a sibling's attach(NULL_KEY)) reset on wear; started ones resume intact.
       if (script.clockView.inInventory) script.resetIntoInventory()
+      if (fromInventory) script.releaseUrls()
       // Viewer recovery may already have queued this inventory rez.
       if (fromInventory && !script.rezQueued) script.queueRez()
       resumeSensors(script)
@@ -567,11 +568,23 @@ export class Linkset {
       }
     }
     if (!loggingOff) this.broadcastAttach(NULL_KEY)
+    // A quick attach(NULL_KEY) still holds the URLs; they go once the object is in inventory.
+    for (const script of this.allScripts()) {
+      const release = () => {
+        if (this.hasQuickDetach(script)) this.clock.scheduleTask(script, this.clock.now + SIM_FRAME_MS, release, true)
+        else if (!this.attachment) script.releaseUrls()
+      }
+      release()
+    }
     this.finishTemporaryDetach()
   }
 
+  private hasQuickDetach(script: Script): boolean {
+    return script.running && script.wakeAt === undefined && !script.detachedInHandler && this.clock.hasPending(script, 'attach')
+  }
+
   private finishTemporaryDetach(): void {
-    if (!this.deleteAfterDetach || this.allScripts().some(s => s.running && s.wakeAt === undefined && !s.detachedInHandler && this.clock.hasPending(s, 'attach'))) return
+    if (!this.deleteAfterDetach || this.allScripts().some(s => this.hasQuickDetach(s))) return
     this.deleteAfterDetach = false
     this.remove()
   }
