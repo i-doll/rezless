@@ -71,6 +71,35 @@ describe('mesh prims', () => {
     expect(out).toEqual([{ x: 1, y: 1, z: 1 }, 1, '00000000-0000-0000-0000-000000000000', 8])
   })
 
+  // In-world: a second upload, a three-face mesh (a triangular tube, one material per side), read
+  // llGetNumberOfSides 3 and [7, <mesh asset key>, 5]. PRIM_COLOR set on faces 0 to 9 changed faces
+  // 0 to 2 only; PRIM_COLOR at faces 3 to 9 read an empty list. After llSetColor, llSetAlpha and
+  // llSetTexture on face 3, llGetColor(3) read <1, 1, 1>, llGetAlpha(3) 1.0, llGetTexture(3)
+  // NULL_KEY and llGetAlpha(ALL_SIDES) 3.0.
+  it('reads and writes nothing at the face just past a three-face count', async () => {
+    const out = await mesh(`list r; integer i;
+      for (i = 0; i <= 9; ++i) r += [PRIM_COLOR, i, <(i + 1) * 0.05, 0, 0>, 1.0];
+      llSetPrimitiveParams(r);
+      llSetColor(<0,1,0>, 3); llSetAlpha(0.25, 3); llSetTexture(TEXTURE_BLANK, 3);
+      out = [llGetNumberOfSides(), llGetListLength(llGetPrimitiveParams([PRIM_COLOR, 3]))]
+        + llGetPrimitiveParams([PRIM_COLOR, ALL_SIDES])
+        + [llGetColor(3), llGetAlpha(3), llGetTexture(3), llGetAlpha(ALL_SIDES)];`, 3)
+    expect(out).toEqual([
+      3, 0,
+      { x: Math.fround(0.05), y: 0, z: 0 }, 1, { x: Math.fround(0.1), y: 0, z: 0 }, 1, { x: Math.fround(0.15), y: 0, z: 0 }, 1,
+      { x: 1, y: 1, z: 1 }, 1, '00000000-0000-0000-0000-000000000000', 3,
+    ])
+  })
+
+  // In-world: on the three-face mesh, {PRIM_COLOR, ALL_SIDES, <0, 0, 1>, 0.5} set every face to
+  // <0, 0, 1> and alpha 0.5, and faces 3 to 9 still read an empty list.
+  it('writes every face for ALL_SIDES', async () => {
+    const out = await mesh(`llSetPrimitiveParams([PRIM_COLOR, ALL_SIDES, <0,0,1>, 0.5]);
+      out = llGetPrimitiveParams([PRIM_COLOR, ALL_SIDES, PRIM_COLOR, 3]);`, 3)
+    const blue = { x: 0, y: 0, z: 1 }
+    expect(out).toEqual([blue, 0.5, blue, 0.5, blue, 0.5])
+  })
+
   // In-world: PRIM_TYPE box, then PRIM_COLOR on face 0, set by the script in the mesh: the mesh
   // still read [7, <mesh>, 5] with 8 faces, face 0 took the colour, and no shape change came.
   it('keeps its shape when a script inside it sets PRIM_TYPE on it', async () => {
