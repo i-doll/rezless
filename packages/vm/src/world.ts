@@ -364,6 +364,16 @@ export interface Parcel extends WorldParcelOptions {
 export class World {
   readonly clock: LinksetClock
   readonly linksets: Linkset[] = []
+  /**
+   * Linksets deleted from this world, in the order they went: by llDie, a derez,
+   * a take, temporary expiry, a temporary attachment's detach or a collision death.
+   * Each is `dead` and keeps its scripts' logs. A linkset linked into another
+   * leaves `linksets` without being listed here, since its prims live on.
+   */
+  get removedLinksets(): readonly Linkset[] {
+    return this.removed
+  }
+  private readonly removed: Linkset[] = []
   /** Targets without scripts to execute. Returned entities may be moved between scans. */
   readonly objects: WorldEntity[] = []
   readonly avatars: WorldAvatar[] = []
@@ -379,6 +389,11 @@ export class World {
   constructor(opts: WorldOptions = {}) {
     this.clock = new LinksetClock(opts.startUnixTime)
     this.autoGrantPermissions = opts.autoGrantPermissions ?? 'sl'
+  }
+
+  /** @internal Record a linkset deleted from this world. */
+  recordRemoved(linkset: Linkset): void {
+    this.removed.push(linkset)
   }
 
   /** Play a prepared gesture, recording its outcome and any emitted chat. */
