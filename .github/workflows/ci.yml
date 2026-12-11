@@ -123,6 +123,7 @@ jobs:
 
   lint:
     needs: changes
+    timeout-minutes: 15
     # Same gate as the suite: skipped only for a successful docs-only
     # classification. A failed classifier still lints, unless this run was
     # cancelled. Lint config is classified as source, so it cannot skip this.
