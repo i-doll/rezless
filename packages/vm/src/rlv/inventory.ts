@@ -93,6 +93,13 @@ export class RlvInventory {
       Object.freeze({ itemId, rootKey })])
   }
 
+  /** An object worn again from inventory keeps its item under its new root key. */
+  rekeyAttachment(previous: string, rootKey: string): void {
+    previous = previous.toLowerCase()
+    this.attachments = Object.freeze(this.attachments.map(entry =>
+      entry.rootKey === previous ? Object.freeze({ ...entry, rootKey: rootKey.toLowerCase() }) : entry))
+  }
+
   /** An object dropped from the avatar leaves inventory, and its item with it. */
   forgetAttachment(object: Linkset): void {
     const rootKey = object.prims[0]!.key.toLowerCase()

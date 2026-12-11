@@ -21,10 +21,13 @@ async function fixture() {
       { id: 'issuer', parentId: 'a', kind: 'item' as const, name: 'Issuer', assetType: 'object' as const },
       { id: 'saved', parentId: 'b', kind: 'item' as const, name: 'Saved', assetType: 'object' as const },
     ],
-    wornAttachments: [
-      { itemId: 'issuer', rootKey: f.script.host.key },
-      { itemId: 'saved', rootKey: loaded.prims[0]!.key },
-    ],
+    // Read at each seed: an object worn again from inventory has new keys.
+    get wornAttachments() {
+      return [
+        { itemId: 'issuer', rootKey: f.script.host.key },
+        { itemId: 'saved', rootKey: loaded.prims[0]!.key },
+      ]
+    },
   }
   const wear = (folder = 'B') => {
     f.script.host.description = `@attachover:${folder}=force`
