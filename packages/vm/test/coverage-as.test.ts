@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { parse } from '@rezless/parser'
 import { Script } from '../src/script.js'
 import { Prim } from '../src/prim.js'
@@ -12,6 +12,10 @@ default {
     }
 }
 `
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 function lsl(source: string, options: ConstructorParameters<typeof Script>[1] = {}): Script {
   const { script: ast } = parse(source, 'edited.lsl')
@@ -59,19 +63,29 @@ describe('coverageAs (LSL)', () => {
     expect(r.statements.find((st) => st.line === 2)!.hits).toBe(1)
   })
 
-  it('refuses an edit that changes the line count', () => {
+  it('keeps its own report and warns once when the line count differs', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const edited = ORIGINAL.replace('default {', '\ndefault {')
-    expect(() => lsl(edited, { coverageAs: { filename: 'o.lsl', source: ORIGINAL } })).toThrow(
-      'coverageAs: the source has 8 lines but o.lsl has 7; edit it without adding or removing lines',
-    )
+    const s = lsl(edited, { filename: 'longer.lsl', coverageAs: { filename: 'o.lsl', source: ORIGINAL } })
+    s.start()
+    const r = s.coverage!
+    expect(r.filename).toBe('longer.lsl')
+    expect(r.source).toBe(edited)
+    expect(r.functions.find((f) => f.name === 'state_entry')!.hits).toBe(1)
+    lsl(edited, { filename: 'longer.lsl', coverageAs: { filename: 'o.lsl', source: ORIGINAL } })
+    expect(warn.mock.calls).toEqual([['coverageAs: longer.lsl has 8 lines but o.lsl has 7, so longer.lsl keeps its own coverage report']])
   })
 
   it('refuses an original that does not parse', () => {
     expect(() => lsl(ORIGINAL, { coverageAs: { filename: 'o.lsl', source: ORIGINAL.replace('default {', 'default') } })).toThrow(/o\.lsl/)
   })
 
-  it('refuses a line-count change even with coverage off', () => {
-    expect(() => lsl(`${ORIGINAL}\n`, { coverage: false, coverageAs: { filename: 'o.lsl', source: ORIGINAL } })).toThrow(/coverageAs/)
+  it('loads a copy with a different line count without a warning when coverage is off', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const s = lsl(`// note\n${ORIGINAL}`, { filename: 'quiet.lsl', coverage: false, coverageAs: { filename: 'o.lsl', source: ORIGINAL } })
+    s.start()
+    expect(s.coverage).toBeNull()
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it('counts a copy rezzed into another prim under the original', () => {
@@ -143,9 +157,15 @@ describe('coverageAs (SLua)', () => {
     expect(merged.statements.find((st) => st.line === 5)!.hits).toBe(1)
   })
 
-  it('refuses an edit that changes the line count', () => {
-    expect(() =>
-      Script.fromSlua(`-- added\n${SLUA_ORIGINAL}`, { coverage: true, coverageAs: { filename: 'props.luau', source: SLUA_ORIGINAL } }),
-    ).toThrow('coverageAs: the source has 7 lines but props.luau has 6; edit it without adding or removing lines')
+  it('keeps its own report when the line count differs', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const edited = `-- added\n${SLUA_ORIGINAL}`
+    const s = Script.fromSlua(edited, { filename: 'longer.luau', coverage: true, coverageAs: { filename: 'props.luau', source: SLUA_ORIGINAL } })
+    s.start()
+    const r = s.coverage!
+    expect(r.filename).toBe('longer.luau')
+    expect(r.source).toBe(edited)
+    expect(r.statements.find((st) => st.line === 6)!.hits).toBe(1)
+    expect(warn).toHaveBeenCalledWith('coverageAs: longer.luau has 7 lines but props.luau has 6, so longer.luau keeps its own coverage report')
   })
 })

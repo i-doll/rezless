@@ -1277,9 +1277,9 @@ CLI, or `{ includeFixtures: true }` to the reporter, to keep them.
 
 To test a setting at the top of a script, load a copy with that line
 changed and pass `coverageAs` with the original file's path. The copy's
-coverage then counts toward the original file. The copy must have the same
-number of lines as the original (loading throws otherwise), and lines the edit
-changed count no hits:
+coverage then counts toward the original file, and lines the edit changed
+count no hits. A copy with a different number of lines keeps its own report,
+and rezless warns once, naming both files:
 
 ```ts
 const source = (await readFile('scripts/lamp.lsl', 'utf8')).replace('integer USES_PROPS = FALSE;', 'integer USES_PROPS = TRUE;')

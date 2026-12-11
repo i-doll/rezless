@@ -1,9 +1,11 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { loadScript, loadLinkset } from '../src/index.js'
 import { aggregateReports } from '../src/coverage-aggregate.js'
+import { renderConsoleSummary } from '../src/format/console.js'
+import { renderHtml } from '../src/format/html.js'
 
 const ORIGINAL = `integer USES_PROPS = FALSE;
 default {
@@ -31,6 +33,23 @@ describe('coverageAs', () => {
     expect(out).toHaveLength(1)
     expect(out[0]!.filename).toBe(file)
     expect(out[0]!.branches[0]!.hits).toEqual([1, 1])
+  })
+
+  it('shows the merged report in the HTML and text outputs', async () => {
+    const file = materialize('props.lsl', ORIGINAL)
+    const original = await loadScript({ source: ORIGINAL, filename: file, coverage: true })
+    original.start()
+    const alone = aggregateReports([original.coverage!])
+    const copy = await loadScript({ source: ORIGINAL.replace('FALSE', 'TRUE'), coverage: true, coverageAs: file })
+    copy.start()
+    const merged = aggregateReports([original.coverage!, copy.coverage!])
+    const detail = (reports: typeof merged) => [...renderHtml(reports).entries()].find(([k]) => k.endsWith('.lsl.html'))![1]
+    expect(detail(alone)).toMatch(/<tr class="partial"><td class="ln">4</)
+    expect(detail(merged)).toMatch(/<tr class="hit"><td class="ln">4</)
+    const row = (reports: typeof merged) => renderConsoleSummary(reports).split('\n').find((l) => l.includes('props.lsl'))!
+    expect(row(alone)).toMatch(/\b50\.0+%/)
+    expect(row(merged)).not.toMatch(/\b50\.0+%/)
+    expect(row(merged)).toMatch(/100\.0+%/)
   })
 
   it('counts an edited copy in a linkset toward the original file', async () => {
@@ -66,8 +85,17 @@ describe('coverageAs', () => {
     expect(lsl.language).toBe('lsl')
   })
 
-  it('refuses an edit that adds a line', async () => {
+  it('keeps a copy with an added line in its own report, with a warning naming both files', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const file = materialize('props.lsl', ORIGINAL)
-    await expect(loadScript({ source: `// note\n${ORIGINAL}`, coverageAs: file })).rejects.toThrow(/coverageAs: the source has 8 lines but .*props\.lsl has 7/)
+    const copyFile = materialize('props-longer.lsl', `// note\n${ORIGINAL}`)
+    const original = await loadScript({ source: ORIGINAL, filename: file, coverage: true })
+    original.start()
+    const copy = await loadScript({ source: `// note\n${ORIGINAL}`, filename: copyFile, coverage: true, coverageAs: file })
+    copy.start()
+    const out = aggregateReports([original.coverage!, copy.coverage!])
+    expect(out.map((r) => r.filename).sort()).toEqual([file, copyFile].sort())
+    expect(warn).toHaveBeenCalledWith(`coverageAs: ${copyFile} has 8 lines but ${file} has 7, so ${copyFile} keeps its own coverage report`)
+    warn.mockRestore()
   })
 })

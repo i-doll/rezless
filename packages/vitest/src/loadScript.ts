@@ -7,7 +7,7 @@ import { isCoverageEnabled, registerScript } from './coverage-registry.js'
 export interface CoverageAsInput {
   /**
    * Path of the file this source is an edited copy of: its coverage counts
-   * toward that file. The edit must keep the line count.
+   * toward that file. A copy with a different line count keeps its own report.
    */
   readonly coverageAs?: string
 }

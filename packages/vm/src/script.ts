@@ -50,7 +50,7 @@ import { typedList, listElementTypes } from './values/list-types.js'
 import { boxedMap } from './values/nan.js'
 import { NULL_KEY } from './values/types.js'
 import { execHandler, StateChangeSignal } from './interpreter.js'
-import { buildCoveragePlan, checkCoverageAs, CoverageCollector, mapCoverage } from './coverage.js'
+import { buildCoveragePlan, CoverageCollector, coverageAsFits, mapCoverage } from './coverage.js'
 import type { CoverageAs, CoverageReport } from './coverage.js'
 import type { EvalResult, LslType, LslValue } from './values/types.js'
 import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
@@ -142,8 +142,9 @@ export interface ScriptOptions {
   readonly coverage?: boolean
   /**
    * Report coverage under another file: the original this source is an edited
-   * copy of, for example with a setting at the top changed. The source must have
-   * the same number of lines; lines the edit changed count no hits.
+   * copy of, for example with a setting at the top changed. Lines the edit
+   * changed count no hits. A source whose line count differs keeps its own
+   * report, with a warning.
    */
   readonly coverageAs?: CoverageAs
   /**
@@ -333,11 +334,11 @@ export class Script {
 
     const filename = options.filename ?? '<inline>'
     const source = options.source ?? ''
-    if (options.coverageAs) checkCoverageAs(source, options.coverageAs)
+    const coverageAs = options.coverage && options.coverageAs && coverageAsFits(filename, source, options.coverageAs) ? options.coverageAs : null
     const coverage = options.coverage && sluaSource === undefined
       ? new CoverageCollector(buildCoveragePlan(ast, filename, source))
       : null
-    if (coverage && options.coverageAs) coverage.reportAs = lslCoverageAs(options.coverageAs)
+    if (coverage && coverageAs) coverage.reportAs = lslCoverageAs(coverageAs)
 
     this.state = {
       currentState: 'default',
@@ -414,7 +415,7 @@ export class Script {
       if (options.coverage) {
         const collector = new SluaCoverage(engine.plan, filename, source)
         collector.attach(engine)
-        if (options.coverageAs) collector.reportAs = sluaCoverageAs(options.coverageAs)
+        if (coverageAs) collector.reportAs = sluaCoverageAs(coverageAs)
         this.state.coverage = collector
       }
     }

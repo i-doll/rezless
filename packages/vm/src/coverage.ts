@@ -331,13 +331,23 @@ function lineCount(source: string): number {
   return all.at(-1) === '' ? all.length - 1 : all.length
 }
 
-/** Throws unless `source` has as many lines as `target`, so lines can be matched one for one. */
-export function checkCoverageAs(source: string, target: CoverageAs): void {
+const warnedCoverageAs = new Set<string>()
+
+/**
+ * Whether a copy named `filename` with `source` can report as `target`: only
+ * when both have the same number of lines, so lines match one for one.
+ * Otherwise it warns once per pair of files and the copy keeps its own report.
+ */
+export function coverageAsFits(filename: string, source: string, target: CoverageAs): boolean {
   const have = lineCount(source)
   const want = lineCount(target.source)
-  if (have !== want) {
-    throw new Error(`coverageAs: the source has ${have} lines but ${target.filename} has ${want}; edit it without adding or removing lines`)
+  if (have === want) return true
+  const pair = `${filename}\0${target.filename}`
+  if (!warnedCoverageAs.has(pair)) {
+    warnedCoverageAs.add(pair)
+    console.warn(`coverageAs: ${filename} has ${have} lines but ${target.filename} has ${want}, so ${filename} keeps its own coverage report`)
   }
+  return false
 }
 
 /**
