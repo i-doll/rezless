@@ -849,9 +849,10 @@ five seconds. Supply `avatar.home` or the `addAvatar` option `home` to move to
 a virtual destination; without it an authorized home request is recorded only.
 
 Sitting plays `sit`, or `sit_ground_constrained` on the ground. On a sit
-target the avatar sits 0.4 m above the target offset, less 0.05 m along the
-target rotation's up axis with its z part negated: 0.35 m above an unturned
-target.
+target the avatar's local position is the target offset plus `<0, 0, 0.4>`,
+less 0.05 times `<0, 0, 1>` rotated by the target rotation with that
+quaternion's z component negated: 0.35 m above an unturned target. Sensors,
+touches, `OBJECT_POS` and the avatar's link read that position.
 
 The model does not simulate other avatar skeleton offsets, occupied avatar links in
 prim counts, parcel access/routing, group land powers, teleport throttles,

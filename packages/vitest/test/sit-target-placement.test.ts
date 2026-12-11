@@ -98,6 +98,57 @@ describe('a sitter on a sit target', () => {
 // 0.35>, r) read <0.7, -1, -0.04761> with r = ZERO_ROTATION and <0.75, -0.95,
 // -0.04761> with r turned 90 degrees about X: the child's position plus the spot
 // turned by the child (Aditi, SLua Tideland, 2026-12-11).
+// In-world, reported on the issue (https://github.com/i-doll/rezless/issues/800#issuecomment-7181619046),
+// one avatar of agent size <0.45, 0.6, 1.587574> on an unturned box: <0, 0, 0.5> -> <0, 0, 0.849998>,
+// turned <0, 0, 90> -> <0, 0, 0.849998>, turned <0, 90, 0> -> <-0.050003, 0, 0.900002>;
+// <0.3, 0.2, 0.5> -> <0.300003, 0.199997, 0.849998>; <0, 0, -0.35> -> <0, 0, 0>. The
+// last was measured again here: OBJECT_POS read the box's own position (Aditi, SLua
+// Tideland, 2026-12-11).
+describe('the reporter\'s seats', () => {
+  it.each([
+    [{ x: 0, y: 0, z: 0.5 }, [0, 0, 0], { x: 0, y: 0, z: 0.849998 }],
+    [{ x: 0, y: 0, z: 0.5 }, [0, 0, 90], { x: 0, y: 0, z: 0.849998 }],
+    [{ x: 0, y: 0, z: 0.5 }, [0, 90, 0], { x: -0.050003, y: 0, z: 0.900002 }],
+    [{ x: 0.3, y: 0.2, z: 0.5 }, [0, 0, 0], { x: 0.300003, y: 0.199997, z: 0.849998 }],
+    [{ x: 0, y: 0, z: -0.35 }, [0, 0, 0], { x: 0, y: 0, z: 0 }],
+  ] as const)('offset %o turned %o sits at %o', async (offset, turn, local) => {
+    const f = await fixture(1.587574)
+    f.root.params.sitTarget = { enabled: true, offset: { ...offset }, rotation: euler(...turn) }
+    f.world.userSitAvatar(f.avatar, f.root)
+    near(f.read().global('local'), local)
+  })
+})
+
+// https://wiki.secondlife.com/wiki/LlDetectedPos
+// In-world: seated on llSitTarget(<0, 0, -0.35>, ZERO_ROTATION) and on <0, 0, 0.35>
+// turned <0, 30, 60>, llSensor from the seat and from another box, and touches of
+// both, gave llDetectedPos equal to OBJECT_POS: the box's position, then the box's
+// plus <-0.025, 0, 0.707> (Aditi, SLua Tideland, 2026-12-11).
+describe('a seated avatar seen by other scripts', () => {
+  it.each([
+    [{ x: 0, y: 0, z: -0.35 }, [0, 0, 0], { x: 0, y: 0, z: 0 }],
+    [{ x: 0, y: 0, z: 0.35 }, [0, 30, 60], { x: -0.025, y: 0, z: 0.70667 }],
+  ] as const)('senses and detects a sitter on %o turned %o at its seated position', async (offset, turn, local) => {
+    const f = await fixture()
+    f.root.params.sitTarget = { enabled: true, offset: { ...offset }, rotation: euler(...turn) }
+    const { scripts, linkset } = await loadLinkset({ world: f.world, region: 'home', owner: AVATAR, position: { x: 118, y: 50, z: 1998 },
+      prims: [{ scripts: [{ name: 'eye', source: { source: `list seen; list touched;
+        default {
+          state_entry() { llSensor("", "${AVATAR}", AGENT, 20.0, PI); }
+          sensor(integer n) { seen = [llDetectedPos(0)]; }
+          touch_start(integer n) { touched = [llDetectedPos(0)]; }
+        }` } }] }] })
+    f.world.userSitAvatar(f.avatar, f.root)
+    const eye = scripts.eye!
+    eye.start()
+    linkset.advanceTime(500)
+    expect(f.world.attemptAvatarTouch(f.avatar, linkset.prims[0]!).status).toBe('touched')
+    const expected = { x: 118 + local.x, y: 48 + local.y, z: 1997.399 + local.z }
+    near((eye.global('seen') as unknown[])[0], expected)
+    near((eye.global('touched') as unknown[])[0], expected)
+  })
+})
+
 describe('a sitter on a sit target, other seats', () => {
   it('sits the same height above the target for a taller avatar', async () => {
     const f = await fixture(1.70672)
