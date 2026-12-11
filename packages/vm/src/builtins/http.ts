@@ -351,6 +351,8 @@ function requestUrl(ctx: CallContext, secure: boolean): string {
     state.urls.push(body)
     method = URL_REQUEST_GRANTED
   }
+  // A request from an object on its way into inventory is counted but never answered.
+  if (!ctx.linkset.peers.includes(ctx.linkset)) return key
   ctx.state.clock.schedule(ctx.state.clock.now, 'http_request', { request_id: key, method, body })
   return key
 }
