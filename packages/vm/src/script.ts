@@ -50,8 +50,8 @@ import { typedList, listElementTypes } from './values/list-types.js'
 import { boxedMap } from './values/nan.js'
 import { NULL_KEY } from './values/types.js'
 import { execHandler, StateChangeSignal } from './interpreter.js'
-import { buildCoveragePlan, CoverageCollector } from './coverage.js'
-import type { CoverageReport } from './coverage.js'
+import { buildCoveragePlan, checkCoverageAs, CoverageCollector, mapCoverage } from './coverage.js'
+import type { CoverageAs, CoverageReport } from './coverage.js'
 import type { EvalResult, LslType, LslValue } from './values/types.js'
 import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
@@ -77,12 +77,12 @@ import type { Experience } from './experience.js'
 import type { ExperienceRequestEntry } from './builtins/experience.js'
 import { grantExperience } from './builtins/experience.js'
 import { SluaEngine } from './slua/engine.js'
-import { SluaCoverage } from './slua/coverage.js'
+import { SluaCoverage, sluaCoverageAs } from './slua/coverage.js'
 import { invokeBuiltin } from './dispatch.js'
 import type { Journal } from './dispatch.js'
 import { BUILTIN_SPECS } from './generated/functions.js'
 import type { BuiltinSpec } from './generated/functions.js'
-import { parse } from '@rezless/parser'
+import { LslParseError, parse } from '@rezless/parser'
 import { flood, FLOOD, ownerErrorText } from './builtins/debug.js'
 import { sayToOwner } from './builtins/chat.js'
 
@@ -140,6 +140,12 @@ export interface ScriptOptions {
    * returns a snapshot after each test; default false (zero overhead).
    */
   readonly coverage?: boolean
+  /**
+   * Report coverage under another file: the original this source is an edited
+   * copy of, for example with a setting at the top changed. The source must have
+   * the same number of lines; lines the edit changed count no hits.
+   */
+  readonly coverageAs?: CoverageAs
   /**
    * Functions outside the LSL definitions the script may call, keyed by name. Second Life
    * rejects calls to undeclared names, so the type checker only accepts these
@@ -327,9 +333,11 @@ export class Script {
 
     const filename = options.filename ?? '<inline>'
     const source = options.source ?? ''
+    if (options.coverageAs) checkCoverageAs(source, options.coverageAs)
     const coverage = options.coverage && sluaSource === undefined
       ? new CoverageCollector(buildCoveragePlan(ast, filename, source))
       : null
+    if (coverage && options.coverageAs) coverage.reportAs = lslCoverageAs(options.coverageAs)
 
     this.state = {
       currentState: 'default',
@@ -406,6 +414,7 @@ export class Script {
       if (options.coverage) {
         const collector = new SluaCoverage(engine.plan, filename, source)
         collector.attach(engine)
+        if (options.coverageAs) collector.reportAs = sluaCoverageAs(options.coverageAs)
         this.state.coverage = collector
       }
     }
@@ -464,7 +473,10 @@ export class Script {
    * without seeing later mutations.
    */
   get coverage(): CoverageReport | null {
-    return this.state.coverage?.snapshot() ?? null
+    const collector = this.state.coverage
+    if (!collector) return null
+    const report = collector.snapshot()
+    return collector.reportAs ? mapCoverage(report, collector.reportAs) : report
   }
 
   /** Captured chat output (llSay/llShout/llWhisper/llOwnerSay/...). */
@@ -1981,7 +1993,8 @@ export class Script {
   private freshSluaCopy(host: Prim): Script {
     const coverage = this.state.coverage instanceof SluaCoverage ? this.state.coverage : null
     // An instrumented VM when the original is covered, counting into the original's collector.
-    const copy = Script.fromSlua(this.sluaSource!, { ...this.options, host, coverage: coverage !== null })
+    const { coverageAs: _, ...options } = this.options
+    const copy = Script.fromSlua(this.sluaSource!, { ...options, host, coverage: coverage !== null })
     if (coverage) {
       copy.state.coverage = coverage
       coverage.attach(copy.slua!)
@@ -2162,6 +2175,14 @@ function bindPayload(
     }
   }
   return args
+}
+
+/** An empty report on `target`'s LSL source, to map an edited copy's hits onto. */
+function lslCoverageAs(target: CoverageAs): CoverageReport {
+  const { script, diagnostics } = parse(target.source, target.filename)
+  const errors = diagnostics.filter((d) => d.severity === 'error')
+  if (errors.length > 0) throw new LslParseError(errors)
+  return new CoverageCollector(buildCoveragePlan(script, target.filename, target.source)).snapshot()
 }
 
 function indexHandlers(ast: Ast): Map<string, Map<string, EventHandler>> {

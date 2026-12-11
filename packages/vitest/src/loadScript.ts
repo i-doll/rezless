@@ -4,7 +4,15 @@ import { Script, typecheck } from '@rezless/vm'
 import type { ScriptOptions } from '@rezless/vm'
 import { isCoverageEnabled, registerScript } from './coverage-registry.js'
 
-export interface InlineScriptInput extends ScriptOptions {
+export interface CoverageAsInput {
+  /**
+   * Path of the file this source is an edited copy of: its coverage counts
+   * toward that file. The edit must keep the line count.
+   */
+  readonly coverageAs?: string
+}
+
+export interface InlineScriptInput extends Omit<ScriptOptions, 'coverageAs'>, CoverageAsInput {
   /** Script source code as a string. */
   readonly source: string
   /** Optional virtual filename for diagnostics; defaults to "<inline>". */
@@ -23,6 +31,11 @@ export async function readSource(
 ): Promise<{ source: string; filename: string }> {
   if (typeof src === 'string') return { source: await readFile(src, 'utf8'), filename: src }
   return { source: src.source, filename: src.filename ?? '<inline>' }
+}
+
+/** Read the file `coverageAs` names, for ScriptOptions.coverageAs. */
+export async function readCoverageAs(path: string | undefined): Promise<Pick<ScriptOptions, 'coverageAs'>> {
+  return path === undefined ? {} : { coverageAs: { filename: path, source: await readFile(path, 'utf8') } }
 }
 
 export function parseLslOrSlua(
@@ -65,9 +78,10 @@ export async function loadScript(input: LoadScriptInput): Promise<Script> {
     const { source, filename } = await readSource(input)
     return createScript(parseLslOrSlua(source, filename, undefined), source, { filename })
   }
-  const { source, language, filename = '<inline>', functions, ...rest } = input
+  const { source, language, filename = '<inline>', functions, coverageAs, ...rest } = input
   return createScript(parseLslOrSlua(source, filename, language, functions), source, {
     ...rest,
+    ...(await readCoverageAs(coverageAs)),
     filename,
     ...(functions !== undefined ? { functions } : {}),
   })

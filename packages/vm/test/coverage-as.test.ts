@@ -1,0 +1,141 @@
+import { describe, it, expect } from 'vitest'
+import { parse } from '@rezless/parser'
+import { Script } from '../src/script.js'
+import { Prim } from '../src/prim.js'
+import { mergeReports } from '../src/coverage.js'
+
+const ORIGINAL = `integer USES_PROPS = FALSE;
+default {
+    state_entry() {
+        if (USES_PROPS) llSay(0, "props");
+        else llSay(0, "plain");
+    }
+}
+`
+
+function lsl(source: string, options: ConstructorParameters<typeof Script>[1] = {}): Script {
+  const { script: ast } = parse(source, 'edited.lsl')
+  return new Script(ast, { filename: 'edited.lsl', source, coverage: true, ...options })
+}
+
+describe('coverageAs (LSL)', () => {
+  it('reports an edited copy under the original file, with its hits on the original lines', () => {
+    const edited = ORIGINAL.replace('FALSE', 'TRUE')
+    const s = lsl(edited, { coverageAs: { filename: 'scripts/props.lsl', source: ORIGINAL } })
+    s.start()
+    const r = s.coverage!
+    expect(r.filename).toBe('scripts/props.lsl')
+    expect(r.source).toBe(ORIGINAL)
+    expect(r.branches.find((b) => b.line === 4)!.hits).toEqual([1, 0])
+    expect(r.statements.filter((st) => st.line === 4 && st.kind === 'ExpressionStatement')[0]!.hits).toBe(1)
+    expect(r.functions.find((f) => f.name === 'state_entry')!.hits).toBe(1)
+    expect(r.states.find((st) => st.name === 'default')!.hits).toBe(1)
+  })
+
+  it('merges with a run of the original, so both branches count', () => {
+    const original = lsl(ORIGINAL, { filename: 'scripts/props.lsl' })
+    original.start()
+    const copy = lsl(ORIGINAL.replace('FALSE', 'TRUE'), { coverageAs: { filename: 'scripts/props.lsl', source: ORIGINAL } })
+    copy.start()
+    const merged = mergeReports([original.coverage!, copy.coverage!])
+    expect(merged.branches.find((b) => b.line === 4)!.hits).toEqual([1, 1])
+    expect(merged.statements.filter((st) => st.hits === 0)).toEqual([])
+  })
+
+  it('drops hits on lines the edit changed', () => {
+    const original = `default {
+    state_entry() {
+        llSay(0, "a");
+    }
+}
+`
+    const edited = original.replace('llSay(0, "a");', 'llSay(0, "a"); llSay(0, "b");')
+    const s = lsl(edited, { coverageAs: { filename: 'o.lsl', source: original } })
+    s.start()
+    const r = s.coverage!
+    expect(r.statements.filter((st) => st.line === 3).map((st) => st.hits)).toEqual([0])
+    // Lines 1, 2 and 4 are unchanged: the handler and its body block still count.
+    expect(r.functions[0]!.hits).toBe(1)
+    expect(r.statements.find((st) => st.line === 2)!.hits).toBe(1)
+  })
+
+  it('refuses an edit that changes the line count', () => {
+    const edited = ORIGINAL.replace('default {', '\ndefault {')
+    expect(() => lsl(edited, { coverageAs: { filename: 'o.lsl', source: ORIGINAL } })).toThrow(
+      'coverageAs: the source has 8 lines but o.lsl has 7; edit it without adding or removing lines',
+    )
+  })
+
+  it('refuses an original that does not parse', () => {
+    expect(() => lsl(ORIGINAL, { coverageAs: { filename: 'o.lsl', source: ORIGINAL.replace('default {', 'default') } })).toThrow(/o\.lsl/)
+  })
+
+  it('refuses a line-count change even with coverage off', () => {
+    expect(() => lsl(`${ORIGINAL}\n`, { coverage: false, coverageAs: { filename: 'o.lsl', source: ORIGINAL } })).toThrow(/coverageAs/)
+  })
+
+  it('counts a copy rezzed into another prim under the original', () => {
+    const s = lsl(ORIGINAL.replace('FALSE', 'TRUE'), { coverageAs: { filename: 'o.lsl', source: ORIGINAL } })
+    s.start()
+    const other = new Prim({ key: '22222222-2222-2222-2222-222222222222', name: 'Other' })
+    s.linkset.addPrim(other)
+    const copy = s.copyTo(other, { fresh: true })
+    copy.start()
+    expect(copy.coverage!.filename).toBe('o.lsl')
+    expect(s.coverage!.branches[0]!.hits).toEqual([2, 0])
+  })
+})
+
+const SLUA_ORIGINAL = `local USES_PROPS = false
+if USES_PROPS then
+  ll.OwnerSay("props")
+else
+  ll.OwnerSay("plain")
+end
+`
+
+describe('coverageAs (SLua)', () => {
+  it('reports an edited copy under the original file', () => {
+    const edited = SLUA_ORIGINAL.replace('false', 'true')
+    const s = Script.fromSlua(edited, { filename: 'edited.luau', coverage: true, coverageAs: { filename: 'props.luau', source: SLUA_ORIGINAL } })
+    s.start()
+    const r = s.coverage!
+    expect(r.language).toBe('slua')
+    expect(r.filename).toBe('props.luau')
+    expect(r.source).toBe(SLUA_ORIGINAL)
+    expect(r.statements.find((st) => st.line === 3)!.hits).toBe(1)
+    expect(r.statements.find((st) => st.line === 5)!.hits).toBe(0)
+    // Line 1 is the edited line: its statement keeps no hits.
+    expect(r.statements.find((st) => st.line === 1)!.hits).toBe(0)
+  })
+
+  it('counts a fresh copy in another prim under the original', () => {
+    const s = Script.fromSlua(SLUA_ORIGINAL.replace('false', 'true'), { coverage: true, coverageAs: { filename: 'props.luau', source: SLUA_ORIGINAL } })
+    s.start()
+    const other = new Prim({ key: '22222222-2222-2222-2222-222222222222', name: 'Other' })
+    s.linkset.addPrim(other)
+    s.copyTo(other, { fresh: true }).start()
+    expect(s.coverage!.statements.find((st) => st.line === 3)!.hits).toBe(2)
+  })
+
+  it('merges with a run of the original', () => {
+    const original = Script.fromSlua(SLUA_ORIGINAL, { filename: 'props.luau', coverage: true })
+    original.start()
+    const copy = Script.fromSlua(SLUA_ORIGINAL.replace('false', 'true'), {
+      filename: 'edited.luau',
+      coverage: true,
+      coverageAs: { filename: 'props.luau', source: SLUA_ORIGINAL },
+    })
+    copy.start()
+    const merged = mergeReports([original.coverage!, copy.coverage!])
+    expect(merged.branches.find((b) => b.line === 2)!.hits).toEqual([1, 1])
+    expect(merged.statements.find((st) => st.line === 3)!.hits).toBe(1)
+    expect(merged.statements.find((st) => st.line === 5)!.hits).toBe(1)
+  })
+
+  it('refuses an edit that changes the line count', () => {
+    expect(() =>
+      Script.fromSlua(`-- added\n${SLUA_ORIGINAL}`, { coverage: true, coverageAs: { filename: 'props.luau', source: SLUA_ORIGINAL } }),
+    ).toThrow('coverageAs: the source has 7 lines but props.luau has 6; edit it without adding or removing lines')
+  })
+})

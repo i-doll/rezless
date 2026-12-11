@@ -201,6 +201,8 @@ export class CoverageCollector {
   private readonly branchHits = new Map<number, [number, number]>()
   private readonly functionHits = new Map<number, number>()
   private readonly stateHits = new Map<string, number>()
+  /** An empty report on the original file when this script is an edited copy of it (`coverageAs`). */
+  reportAs: CoverageReport | null = null
 
   constructor(plan: CoveragePlan) {
     this.plan = plan
@@ -311,5 +313,58 @@ export function mergeReports(reports: ReadonlyArray<CoverageReport>): CoverageRe
     branches,
     functions: sumHits((r) => r.functions),
     states: sumHits((r) => r.states),
+  }
+}
+
+/** Where an edited copy of a script reports its coverage: the file it was copied from. */
+export interface CoverageAs {
+  readonly filename: string
+  readonly source: string
+}
+
+function lines(source: string): string[] {
+  return source.split(/\r\n|\r|\n/)
+}
+
+function lineCount(source: string): number {
+  const all = lines(source)
+  return all.at(-1) === '' ? all.length - 1 : all.length
+}
+
+/** Throws unless `source` has as many lines as `target`, so lines can be matched one for one. */
+export function checkCoverageAs(source: string, target: CoverageAs): void {
+  const have = lineCount(source)
+  const want = lineCount(target.source)
+  if (have !== want) {
+    throw new Error(`coverageAs: the source has ${have} lines but ${target.filename} has ${want}; edit it without adding or removing lines`)
+  }
+}
+
+/**
+ * Moves the hits in `from`, a report on an edited copy, onto `onto`, an empty
+ * report on the original. Items on lines whose text is the same in both
+ * sources keep their hits; items on edited lines count nothing.
+ */
+export function mapCoverage(from: CoverageReport, onto: CoverageReport): CoverageReport {
+  const fromLines = lines(from.source)
+  const ontoLines = lines(onto.source)
+  const same = (line: number) => fromLines[line - 1] === ontoLines[line - 1]
+  const carry = <T extends { readonly line: number; readonly col: number }, H>(
+    source: ReadonlyArray<T & { readonly hits: H }>,
+    target: ReadonlyArray<T & { readonly hits: H }>,
+    key: (e: T) => string,
+  ) => {
+    const at = (e: T) => `${e.line}:${e.col}:${key(e)}`
+    const hits = new Map(source.filter((e) => same(e.line)).map((e) => [at(e), e.hits]))
+    return target.map((e) => ({ ...e, hits: hits.get(at(e)) ?? e.hits }))
+  }
+  return {
+    ...(onto.language ? { language: onto.language } : {}),
+    filename: onto.filename,
+    source: onto.source,
+    statements: carry(from.statements, onto.statements, (s) => s.kind),
+    branches: carry(from.branches, onto.branches, (b) => b.kind),
+    functions: carry(from.functions, onto.functions, (f) => `${f.kind}:${f.name}`),
+    states: carry(from.states, onto.states, (s) => s.name),
   }
 }
