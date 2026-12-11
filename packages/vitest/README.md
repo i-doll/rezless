@@ -2608,7 +2608,8 @@ The reporter is dormant during plain `vitest run`. When you invoke
   - `lcov.info` — opens in VS Code Coverage Gutters / Codecov / Coveralls
   - `coverage-final.json` — Istanbul-shaped, mergeable with JS coverage
   - `html/index.html` — browseable per-file source view with line annotations
-- A per-file pass/total table on stdout, for both languages.
+- A per-file pass/total table on stdout, one per language: "LSL coverage" and
+  "SLua coverage". SLua has no states, so its table has no States column.
 - `LslCoverageReporter`'s `outputDir` and `sluaOutputDir` options, and
   `rezless-coverage`'s `-o` and `--slua-output` flags, move them.
 
