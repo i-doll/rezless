@@ -27,9 +27,10 @@ async function fixture(avatarRegion = 'R') {
   const avatar = world.addAvatar({ region: avatarRegion, key: AV, name: 'a Resident', username: 'a.resident', displayName: 'A',
     position: { x: 10, y: 10, z: 20 }, size: SIZE, language: 'en', info: 4 })
   const { linkset, scripts } = await loadLinkset({ world, region: 'R', prims: [{ scripts: [{ name: 's', source: { filename: 's.lsl', source: `
-    list out;
+    list out; list agents;
     default { link_message(integer s, integer n, string str, key id) {
       key a = "${AV}";
+      agents = llGetAgentList(AGENT_LIST_REGION, []);
       out = [llGetUsername(a), llGetDisplayName(a), llGetAgentInfo(a), llGetAgentLanguage(a),
         llGetAgentSize(a) != ZERO_VECTOR, llListFindList(llGetAgentList(AGENT_LIST_REGION, []), [a]) != -1,
         llGetListLength(llGetVisualParams(a, ["height"]))];
@@ -73,6 +74,15 @@ describe('an avatar in another region that a test marks present', () => {
     expect(read()).toEqual(ABSENT)
     s.setAgentInRegion(AV, true)
     expect(read()).toEqual(PRESENT)
+  })
+
+  it('lists an avatar marked present once while it would still read "Init"', async () => {
+    const { world, avatar, linkset, s } = await fixture()
+    linkset.advanceTime(100)
+    expect(world.teleportAvatar(avatar, { x: 118, y: 256 + 48, z: 30 })).toBe(true)
+    s.setAgentInRegion(AV, true)
+    s.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
+    expect(s.global('agents')).toEqual([AV])
   })
 })
 
