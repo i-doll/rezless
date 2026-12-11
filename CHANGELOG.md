@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.0](https://github.com/i-doll/rezless/compare/v0.14.1...v0.15.0) (2026-12-11)
+
+
+### Features
+
+* show LSL builtin changes as a table ([#825](https://github.com/i-doll/rezless/issues/825)) ([39b6df4](https://github.com/i-doll/rezless/commit/39b6df469020202151f810742d0b8c9c55f8e34c))
+* show RLV coverage changes as a per-profile table ([#824](https://github.com/i-doll/rezless/issues/824)) ([fba85b5](https://github.com/i-doll/rezless/commit/fba85b55202c1141f3b325a3d9daa5c0733546f1))
+
 ## [0.14.1](https://github.com/i-doll/rezless/compare/v0.14.0...v0.14.1) (2026-11-25)
 
 
