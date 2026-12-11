@@ -612,7 +612,7 @@ describe('llGetFreeURLs', () => {
     const s = await loadScript({
       source: `default { state_entry() {
         integer i;
-        for (i = 0; i < 20001; i++) llRequestURL();
+        for (i = 0; i < 20001; i++) { llRequestURL(); llSleep(1.5); }
         llSay(0, (string)llGetFreeURLs());
       } }`,
     })
