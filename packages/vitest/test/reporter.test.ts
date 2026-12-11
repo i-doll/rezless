@@ -115,6 +115,28 @@ describe('LslCoverageReporter', () => {
     fs.rmSync(reportsDirectory, { recursive: true, force: true })
   })
 
+  it('prints LSL and SLua summaries under their own headings, as the CLI does', async () => {
+    const sluaFile = path.join(sampleDir, 'w.luau')
+    const source = 'll.Say(0, "hi")'
+    fs.writeFileSync(sluaFile, source)
+    const slua = Script.fromSlua(source, { filename: sluaFile, source, coverage: true })
+    slua.start()
+    const sluaOutputDir = tmpdir('lslcov-slua-')
+    const reporter = new LslCoverageReporter({ mode: 'always', outputDir, sluaOutputDir, disableHtml: true })
+    reporter.onInit()
+    const reports = [freshReport(), slua.coverage!]
+    fs.writeFileSync(path.join(dumpDir, 'pid-1.json'), JSON.stringify(reports))
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    reporter.onTestRunEnd()
+    const printed = write.mock.calls.map((c) => String(c[0])).join('')
+    write.mockRestore()
+    const { renderConsoleSummary } = await import('../src/format/console.js')
+    const { aggregateReports } = await import('../src/coverage-aggregate.js')
+    expect(printed).toBe('\n' + renderConsoleSummary(aggregateReports(reports)))
+    expect(printed.indexOf('LSL coverage')).toBeLessThan(printed.indexOf('SLua coverage'))
+    fs.rmSync(sluaOutputDir, { recursive: true, force: true })
+  })
+
   it('merges multiple worker dumps for the same file', () => {
     const reporter = new LslCoverageReporter({ mode: 'always', outputDir, disableConsole: true })
     reporter.onInit()

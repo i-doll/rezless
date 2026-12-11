@@ -86,7 +86,7 @@ await loadScript('./script.lsl')
 await loadScript({
   source: `default { state_entry() { llSay(0, "hi"); } }`,
   filename: 'inline.lsl',         // optional, used in diagnostics
-  randomSeed: 42,                 // optional, default 1
+  randomSeed: 42,                 // optional; default derives from prim key + script name
   owner: 'aaaa-bbbb-...',         // optional, NULL_KEY default
   startUnixTime: 1700000000,      // optional, Unix time when the virtual clock starts, default 0
   startParameter: 42,             // optional, the start parameter the object was rezzed with, default 0
@@ -318,6 +318,26 @@ that started before it. To test that, pass the scripts to start:
 same way with `copy.startAll`. An object
 rezzed from inventory runs all its scripts' `on_rez` handlers together, so
 each script gets the link messages the others send from `on_rez`.
+
+To test a rezzed object that turns up late, as on a lagging region, hold the
+rezzes of the rezzing object with `linkset.holdRezzes()`, or only those of one
+item with `linkset.holdRezzes('prop')` (or a test on the item name). A held rez
+call returns as usual, and a no-copy item leaves inventory, but the object, its
+`state_entry` and `on_rez` and the rezzer's `object_rez` wait until you call
+`release()` on the hold. Then they come as time moves on, in the order a rez
+that wasn't held gives. The rez call's 0.1 s delay is long over by then, so the
+script that called it gets `object_rez` as the rezzer's other scripts do: after
+the object's `state_entry` and before its `on_rez`. A rez that is never released
+never turns up.
+
+```ts
+const hold = linkset.holdRezzes('prop')
+// The menu picks pose A, and the seat rezzes its prop.
+scripts['seat'].fire('link_message', { sender_num: 1, num: 1, str: 'A', id: NULL_KEY })
+world.standAvatar(avatar)       // the sitter stands before the prop turns up
+hold.release()
+linkset.advanceTime(1000)       // object_rez finds no sitter, and the seat derezzes the prop
+```
 
 `scripts` is a flat name → `Script` lookup keyed by inventory name; duplicate
 names across prims throw to prevent silent overwrites. Each `Script` is the
@@ -866,9 +886,15 @@ again: each script gets `on_rez(0)` and then `attach`, with its variables and
 permissions kept. Each returns `false` when the avatar is already logged off
 or on.
 
-The model does not simulate avatar skeleton offsets, occupied avatar links in
+Sitting plays `sit`, or `sit_ground_constrained` on the ground. On a sit
+target the avatar's local position is the target offset plus `<0, 0, 0.4>`,
+less `llRot2Up(rotation) * 0.05` for the target rotation: 0.35 m above an
+unturned target. Sensors, touches, `OBJECT_POS` and the avatar's link read that
+position.
+
+The model does not simulate other avatar skeleton offsets, occupied avatar links in
 prim counts, parcel access/routing, group land powers, teleport throttles,
-viewer smoothing, or network failures. Sitting does not choose animations.
+viewer smoothing, or network failures.
 Successful forced seating needs an experience-enabled parcel for in-world
 validation. Cross-region and real
 home success were not probed because i Doll must stay in SLua Tideland.
@@ -2600,7 +2626,8 @@ The reporter is dormant during plain `vitest run`. When you invoke
   - `lcov.info` — opens in VS Code Coverage Gutters / Codecov / Coveralls
   - `coverage-final.json` — Istanbul-shaped, mergeable with JS coverage
   - `html/index.html` — browseable per-file source view with line annotations
-- A per-file pass/total table on stdout, for both languages.
+- A per-file pass/total table on stdout, one per language: "LSL coverage" and
+  "SLua coverage". SLua has no states, so its table has no States column.
 - `LslCoverageReporter`'s `outputDir` and `sluaOutputDir` options, and
   `rezless-coverage`'s `-o` and `--slua-output` flags, move them.
 

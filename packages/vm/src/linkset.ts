@@ -18,6 +18,7 @@ import type { World, WorldAvatar } from './world.js'
 import { NULL_KEY, ZERO_VECTOR, type Rotation, type Vector } from './values/types.js'
 import { conjugate, mulRotation, rotateVector } from './values/ops.js'
 import type { InventoryItem } from './inventory.js'
+import { holdRezzes, type RezFilter, type RezHold } from './rez-hold.js'
 import {
   LINK_ROOT,
   LINK_SET,
@@ -588,6 +589,18 @@ export class Linkset {
     if (opts.world || from) for (const prim of copy.prims) restepRezzedShape(prim.params)
     copy.recountScripts()
     return copy
+  }
+
+  /**
+   * Hold the rezzes this object's scripts make, or those of items `filter` takes, until the
+   * returned hold is released, as a lagging region can. A held rez call returns as usual and a
+   * no-copy item leaves inventory, but the object, object_rez and the object's state_entry and
+   * on_rez wait for `release()`. They then come as for a rez that wasn't held, except that the
+   * rez call's forced delay is over, so the calling script takes object_rez as its other
+   * scripts do: after the object's state_entry, ahead of its on_rez.
+   */
+  holdRezzes(filter?: RezFilter): RezHold {
+    return holdRezzes(this, filter)
   }
 
   /**

@@ -20,6 +20,8 @@ import { loadLinkset, NULL_KEY, World } from '../src/index.js'
 const FIRST = 'aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa'
 const SECOND = 'bbbbbbbb-2222-2222-2222-bbbbbbbbbbbb'
 const TARGET = { enabled: true, offset: { x: 0, y: 0, z: 0.5 }, rotation: { x: 0, y: 0, z: 0, s: 1 } }
+// In-world: a sitter on a sit target sits 0.35 m above it (sit-target-placement.test.ts).
+const SEATED = { x: 0, y: 0, z: expect.closeTo(0.85, 6) }
 const SCRIPTED_ONLY = 6
 const REPORT = `list log;
   report() {
@@ -76,7 +78,7 @@ it('makes a second sitter the last link and renumbers the sitters after it when 
   expect(sit(first)).toBe(true)
   expect(sit(second)).toBe(true)
   expect(log()).toEqual(report(3, FIRST, SECOND, FIRST, FIRST, 'First Resident'))
-  expect(first.sitPlacement?.position).toEqual(TARGET.offset)
+  expect(first.sitPlacement?.position).toEqual(SEATED)
 
   // In-world: when the first sitter stood, the second moved down to link 2 without moving
   // in the region, and did not take the sit target: llAvatarOnLinkSitTarget(1) read NULL_KEY.
@@ -89,7 +91,7 @@ it('makes a second sitter the last link and renumbers the sitters after it when 
   // second, which stayed the first other link.
   expect(sit(first)).toBe(true)
   expect(log()).toEqual(report(3, SECOND, FIRST, FIRST, SECOND, 'Second Resident'))
-  expect(first.sitPlacement?.position).toEqual(TARGET.offset)
+  expect(first.sitPlacement?.position).toEqual(SEATED)
 
   // In-world: when the second stood, the first moved down to link 2.
   stand(second)
@@ -154,7 +156,7 @@ it('refuses a sit request when every sit target without SIT_FLAG_SCRIPTED_ONLY i
   p3!.params.sitFlags = 2
   expect(sit(second, 2)).toBe(true)
   expect(second.sittingOn).toBe(p3)
-  expect(second.sitPlacement?.position).toEqual({ x: 3, y: 0, z: 0.5 })
+  expect(second.sitPlacement?.position).toEqual({ x: 3, y: 0, z: expect.closeTo(0.85, 6) })
   expect(log().slice(0, 2)).toEqual([1, 5])
 })
 
@@ -223,7 +225,7 @@ it('tracks the sit target through the sittingOn setter', async () => {
   world.standAvatar(first)
   second.sittingOn = box
   expect(world.avatarOnSitTarget(box)).toBe(second)
-  expect(second.sitPlacement?.position).toEqual(TARGET.offset)
+  expect(second.sitPlacement?.position).toEqual(SEATED)
 })
 
 it('gives a sit target set under seated avatars to the next avatar to sit', async () => {
@@ -240,7 +242,7 @@ it('gives a sit target set under seated avatars to the next avatar to sit', asyn
   expect(log()).toEqual(report(2, SECOND, NULL_KEY, NULL_KEY, SECOND, 'Second Resident'))
   expect(sit(first)).toBe(true)
   expect(log()).toEqual(report(3, SECOND, FIRST, FIRST, SECOND, 'Second Resident'))
-  expect(first.sitPlacement?.position).toEqual(TARGET.offset)
+  expect(first.sitPlacement?.position).toEqual(SEATED)
 })
 
 it('keeps reading the holder after its sit target is removed or set again', async () => {
@@ -267,7 +269,7 @@ it('leaves the holder seated when it asks again after its sit target is removed'
   expect(linkset.world!.sitAvatar(second, box)).toBe(true)
   box.params.sitTarget = { enabled: false, offset: { x: 0, y: 0, z: 0 }, rotation: TARGET.rotation }
   expect(sit(first)).toBe(true)
-  expect(first.sitPlacement?.position).toEqual(TARGET.offset)
+  expect(first.sitPlacement?.position).toEqual(SEATED)
   expect(first.viewer.alerts).toEqual([])
 })
 

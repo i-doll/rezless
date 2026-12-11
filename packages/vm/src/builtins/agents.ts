@@ -8,12 +8,15 @@ import { sayError } from './debug.js'
 import { getOrInit, sameKey } from './helpers.js'
 import { WindowThrottle } from '../throttle.js'
 
+/** A test's presence override for `key`, which replaces both region presence and departure timing. */
+const override = (ctx: CallContext, key: string) => ctx.state.agentPresence.get(key.toLowerCase())
 const localAvatars = (ctx: CallContext): WorldAvatar[] =>
-  (ctx.linkset.world?.avatars ?? []).filter(a => ctx.linkset.world!.avatarInRegion(a, ctx.linkset.region))
+  (ctx.linkset.world?.avatars ?? []).filter(a => override(ctx, a.key) ?? ctx.linkset.world!.avatarInRegion(a, ctx.linkset.region))
 const avatar = (ctx: CallContext, key: string): WorldAvatar | undefined =>
   localAvatars(ctx).find(a => sameKey(a.key, key))
 
-const named = (ctx: CallContext, key: string) => avatar(ctx, key) ?? lingeringAvatar(ctx, key)
+const named = (ctx: CallContext, key: string) =>
+  avatar(ctx, key) ?? (override(ctx, key) === undefined ? lingeringAvatar(ctx, key) : undefined)
 
 export const llGetUsername: BuiltinImpl = (ctx, args) => named(ctx, args[0] as string)?.username ?? ''
 export const llGetDisplayName: BuiltinImpl = (ctx, args) => named(ctx, args[0] as string)?.displayName ?? ''
@@ -21,7 +24,7 @@ export const llGetDisplayName: BuiltinImpl = (ctx, args) => named(ctx, args[0] a
 /** An avatar that has just teleported out of the script's region, which still reads it for a moment. */
 function departed(ctx: CallContext, key: string): { agent: WorldAvatar, info: number } | undefined {
   const world = ctx.linkset.world
-  const agent = world?.avatars.find(a => sameKey(a.key, key))
+  const agent = override(ctx, key) === undefined ? world?.avatars.find(a => sameKey(a.key, key)) : undefined
   const info = agent && world!.departingAvatarInfo(agent, ctx.linkset.region ?? '')
   return agent && info !== undefined ? { agent, info } : undefined
 }
@@ -29,7 +32,7 @@ function departed(ctx: CallContext, key: string): { agent: WorldAvatar, info: nu
 export const llGetAgentInfo: BuiltinImpl = (ctx, args) =>
   avatar(ctx, args[0] as string)?.info ?? departed(ctx, args[0] as string)?.info ?? 0
 const departing = (ctx: CallContext, key: string) => {
-  const agent = ctx.linkset.world?.avatars.find(a => sameKey(a.key, key))
+  const agent = override(ctx, key) === undefined ? ctx.linkset.world?.avatars.find(a => sameKey(a.key, key)) : undefined
   return agent && ctx.linkset.world!.lingeringAvatar(agent, ctx.linkset.region)?.mode === 'departing' ? agent : undefined
 }
 export const llGetAgentLanguage: BuiltinImpl = (ctx, args) =>
@@ -108,7 +111,7 @@ export const llGetAgentList: BuiltinImpl = (ctx, args) => {
   // In-world: an avatar that teleported out stayed in the region's and its parcel's lists until one
   // frame after its "Init".
   for (const a of world?.avatars ?? []) {
-    const left = world!.lingeringAvatar(a, region)
+    const left = override(ctx, a.key) === undefined ? world!.lingeringAvatar(a, region) : undefined
     if (left?.mode === 'departing' && !agents.includes(a) && inScope(left.position!)) agents.push(a)
   }
   return uniformList(agents.slice(0, 100).map(a => a.key), 'key')

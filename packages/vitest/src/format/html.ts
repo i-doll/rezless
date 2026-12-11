@@ -1,11 +1,16 @@
 import type { CoverageReport } from '@rezless/vm'
-import { METRIC_KEYS, countMetrics, lineHitMap, sumMetrics, type ReportMetrics } from './metrics.js'
+import { countMetrics, coverageTitle, lineHitMap, metricKeysFor, sumMetrics, type MetricKey, type ReportMetrics } from './metrics.js'
 
-const METRIC_LABELS: Record<(typeof METRIC_KEYS)[number], string> = {
+const METRIC_LABELS: Record<MetricKey, string> = {
   statements: 'Statements',
   branches: 'Branches',
   functions: 'Functions',
   states: 'States',
+}
+
+interface Labels {
+  title: string
+  keys: ReadonlyArray<MetricKey>
 }
 
 interface SummaryRow {
@@ -18,6 +23,7 @@ export function renderHtml(reports: ReadonlyArray<CoverageReport>): Map<string, 
   const out = new Map<string, string>()
   const summary: SummaryRow[] = []
   const slugCounts = new Map<string, number>()
+  const labels: Labels = { title: coverageTitle(reports), keys: metricKeysFor(reports) }
 
   for (const r of reports) {
     const base = slugFor(r.filename)
@@ -25,11 +31,11 @@ export function renderHtml(reports: ReadonlyArray<CoverageReport>): Map<string, 
     slugCounts.set(base, n + 1)
     const slug = n === 0 ? base : `${base}-${n}`
     const metrics = countMetrics(r)
-    out.set(`${slug}.html`, renderFile(r, metrics))
+    out.set(`${slug}.html`, renderFile(r, metrics, labels))
     summary.push({ filename: r.filename, slug, metrics })
   }
 
-  out.set('index.html', renderIndex(summary))
+  out.set('index.html', renderIndex(summary, labels))
   out.set('style.css', STYLE_CSS)
   return out
 }
@@ -60,10 +66,10 @@ function page(title: string, header: string, main: string): string {
 `
 }
 
-function renderIndex(rows: ReadonlyArray<SummaryRow>): string {
+function renderIndex(rows: ReadonlyArray<SummaryRow>, { title, keys }: Labels): string {
   const total = sumMetrics(rows.map((r) => r.metrics))
   const metricCells = (m: ReportMetrics, withFrac: boolean) =>
-    METRIC_KEYS.map((k) => {
+    keys.map((k) => {
       const p = pct(m[k].hit, m[k].total)
       return `<td class="${p.cls}">${p.text}${withFrac ? ` <span class="frac">${m[k].hit}/${m[k].total}</span>` : ''}</td>`
     }).join('\n      ')
@@ -82,13 +88,13 @@ function renderIndex(rows: ReadonlyArray<SummaryRow>): string {
     .join('\n')
 
   return page(
-    'LSL coverage',
-    '<h1>LSL coverage</h1>',
+    title,
+    `<h1>${title}</h1>`,
     `<table class="summary">
       <thead>
         <tr>
           <th>File</th>
-          ${METRIC_KEYS.map((k) => `<th>${METRIC_LABELS[k]}</th>`).join('\n          ')}
+          ${keys.map((k) => `<th>${METRIC_LABELS[k]}</th>`).join('\n          ')}
         </tr>
       </thead>
       <tbody>
@@ -99,7 +105,7 @@ function renderIndex(rows: ReadonlyArray<SummaryRow>): string {
   )
 }
 
-function renderFile(r: CoverageReport, sum: ReportMetrics): string {
+function renderFile(r: CoverageReport, sum: ReportMetrics, { title, keys }: Labels): string {
   const lineHits = lineHitMap(r)
   const lineBranchPartial = new Set<number>()
   for (const b of r.branches) {
@@ -121,14 +127,14 @@ function renderFile(r: CoverageReport, sum: ReportMetrics): string {
     })
     .join('\n')
 
-  const meta = METRIC_KEYS.map((k) => {
+  const meta = keys.map((k) => {
     const p = pct(sum[k].hit, sum[k].total)
     return `<li>${METRIC_LABELS[k]} <span class="${p.cls}">${p.text}</span> <span class="frac">${sum[k].hit}/${sum[k].total}</span></li>`
   }).join('\n      ')
 
   return page(
-    `${esc(r.filename)} — LSL coverage`,
-    `<h1><a href="index.html">LSL coverage</a> &raquo; ${esc(r.filename)}</h1>
+    `${esc(r.filename)} — ${title}`,
+    `<h1><a href="index.html">${title}</a> &raquo; ${esc(r.filename)}</h1>
     <ul class="meta">
       ${meta}
     </ul>`,
