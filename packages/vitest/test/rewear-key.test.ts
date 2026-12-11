@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadLinkset, loadRlvPair, seedRlvInventory, World } from '../src/index.js'
+import { getRlvAttachmentReply, getRlvViewerState, loadLinkset, loadRlvPair, seedRlvInventory, setRlvAttachmentBridge, World } from '../src/index.js'
 
 // https://wiki.secondlife.com/wiki/LlGetKey
 // https://wiki.secondlife.com/wiki/LlGetLinkKey
@@ -160,5 +160,53 @@ describe('RLV inventory across a wear', () => {
     expect(inventory.attachmentItem(after)?.id).toBe('saved')
     expect(inventory.attachmentItem(before)).toBeUndefined()
     expect(inventory.attachmentObject('saved')).toBe(loaded.linkset)
+  })
+})
+
+describe('RLV viewer state across a wear', () => {
+  it('keeps the Firestorm bridge registered after a relog', async () => {
+    const { script, world, avatar } = (await loadRlvPair({ source: 'default { state_entry() {} }' })).rlva
+    const bridge = (await loadLinkset({ world, region: avatar.region, owner: avatar.key, prims: [{}] })).linkset
+    bridge.attachToAvatar(avatar.key, 31)
+    setRlvAttachmentBridge(avatar.viewer, bridge.prims[0]!.key)
+    const centre2 = () => getRlvAttachmentReply(script.linkset, avatar.viewer, 'getattach', 'center 2')
+    expect(centre2()).toBe('0')
+    world.logOffAvatar(avatar)
+    bridge.advanceTime(100)
+    world.logOnAvatar(avatar)
+    bridge.advanceTime(3000)
+    expect(bridge.attachment?.point).toBe(31)
+    expect(centre2()).toBe('0')
+  })
+
+  it('does not replay a moved rule as a new one in the Kokua profile', async () => {
+    const source = 'string command; default { touch_start(integer n) { llOwnerSay(command); } }'
+    const T1 = '11111111-1111-1111-1111-111111111111', T2 = '22222222-2222-2222-2222-222222222222'
+    const f = (await loadRlvPair({ source })).rlv
+    f.script.start()
+    const a = f.script.linkset
+    a.attachToAvatar(f.avatar.key, 6)
+    a.advanceTime(100)
+    const b = await loadLinkset({ world: f.world, region: f.avatar.region, owner: f.avatar.key,
+      prims: [{ scripts: [{ name: 'b', source: { source } }] }] })
+    const other = b.scripts['b']!
+    other.start()
+    b.linkset.attachToAvatar(f.avatar.key, 7)
+    const send = (s: typeof other, command: string) => {
+      s.setGlobal('command', command)
+      s.fire('touch_start', { num_detected: 1 })
+      a.advanceTime(100)
+    }
+    send(f.script, `@detach=n,camtextures:${T1}=n`)
+    send(other, `@camtextures:${T2}=n`)
+    const texture = () => getRlvViewerState(f.avatar).find(e => e.behaviour === 'setcam_textures')?.parameters
+    const before = texture()
+    const key = a.prims[0]!.key
+    a.detachFromAvatar()
+    a.advanceTime(100)
+    a.attachToAvatar(f.avatar.key, 6)
+    a.advanceTime(100)
+    expect(a.prims[0]!.key).not.toBe(key)
+    expect(texture()).toEqual(before)
   })
 })

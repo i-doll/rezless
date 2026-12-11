@@ -65,17 +65,12 @@ export class RlvRestrictions {
   /** Session reset releases state without command notifications. */
   reset(): void { this.rules.clear(); this.avatar = undefined; this.revision++ }
 
-  /** An object worn again keeps its rules under its prim's new key. */
+  /** An object worn again keeps its rules, the same rule objects, under its prim's new key. */
   rekey(previous: string, key: string): void {
     const rules = this.rules.get(previous)
     if (!rules) return
     this.rules.delete(previous)
-    this.rules.set(key, new Map([...rules].map(([name, entry]) => {
-      const moved = Object.freeze({ ...entry, sourcePrim: key })
-      this.parameters.set(moved, this.parameters.get(entry)!)
-      return [name, moved]
-    })))
-    this.revision++
+    this.rules.set(key, rules)
   }
 
   /** Frozen copies in emitter and rule insertion order, optionally for one prim. */
@@ -113,7 +108,8 @@ export class RlvRestrictions {
       let rules = this.rules.get(prim.key)
       if (!rules) this.rules.set(prim.key, rules = new Map())
       if (!existing) {
-        const entry = Object.freeze({ sourcePrim: prim.key, behaviour, option, rule, support })
+        // sourcePrim follows the prim's key, which changes when its object is worn again from inventory.
+        const entry: RlvRestriction = Object.freeze({ get sourcePrim() { return prim.key }, behaviour, option, rule, support })
         rules.set(rule, entry)
         this.parameters.set(entry, parameter)
         this.revision++

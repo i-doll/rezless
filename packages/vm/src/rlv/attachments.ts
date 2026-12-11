@@ -144,6 +144,7 @@ export function rekeyRlvAttachment(linkset: Linkset, previous: readonly string[]
   for (const avatar of linkset.world?.avatars ?? []) {
     const { inventory, restrictions, session } = avatar.viewer
     inventory.rekeyAttachment(previous[0]!, linkset.prims[0]!.key)
+    if (bridges.get(avatar.viewer) === previous[0]!.toLowerCase()) setRlvAttachmentBridge(avatar.viewer, linkset.prims[0]!.key)
     linkset.prims.forEach((prim, i) => {
       restrictions.rekey(previous[i]!, prim.key)
       session.rekey(previous[i]!, prim.key)
