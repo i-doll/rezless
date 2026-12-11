@@ -53,6 +53,19 @@ describe('coverageAs', () => {
     expect(copy.coverage!.statements.find((s) => s.line === 3)!.hits).toBe(1)
   })
 
+  it('runs an inline copy of an SLua file as SLua without a language', async () => {
+    const source = 'local USES_PROPS = false\nif USES_PROPS then\n  ll.OwnerSay("props")\nend\n'
+    const file = materialize('props.luau', source)
+    const edited = source.replace('false', 'true')
+    const copy = await loadScript({ source: edited, coverage: true, coverageAs: file })
+    expect(copy.language).toBe('slua')
+    const { scripts } = await loadLinkset({ prims: [{ name: 'Root', scripts: [{ source: { source: edited }, name: 'props', coverageAs: file }] }] })
+    expect(scripts['props']!.language).toBe('slua')
+    // A filename or language of its own still decides.
+    const lsl = await loadScript({ source: ORIGINAL, filename: 'copy.lsl', coverageAs: materialize('props.luau', ORIGINAL) })
+    expect(lsl.language).toBe('lsl')
+  })
+
   it('refuses an edit that adds a line', async () => {
     const file = materialize('props.lsl', ORIGINAL)
     await expect(loadScript({ source: `// note\n${ORIGINAL}`, coverageAs: file })).rejects.toThrow(/coverageAs: the source has 8 lines but .*props\.lsl has 7/)

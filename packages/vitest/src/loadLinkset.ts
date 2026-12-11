@@ -12,7 +12,7 @@ import {
   makeInventoryItem,
   InventoryType,
 } from '@rezless/vm'
-import { createScript, parseLslOrSlua, readCoverageAs, readSource } from './loadScript.js'
+import { createScript, languageWith, parseLslOrSlua, readCoverageAs, readSource } from './loadScript.js'
 import type { CoverageAsInput } from './loadScript.js'
 
 export interface InlineSource {
@@ -79,7 +79,7 @@ async function buildScript(
     ...rest
   } = input
   const { source, filename } = await readSource(src)
-  const ast = parseLslOrSlua(source, filename, language, functions)
+  const ast = parseLslOrSlua(source, filename, languageWith(language, typeof src === 'string' ? src : src.filename, coverageAs), functions)
   const autoGrantPermissions = ownAutoGrant ?? linksetAutoGrant
   const experience = ownExperience ?? linksetExp
   const given = invName ?? rest.scriptName

@@ -118,6 +118,16 @@ describe('coverageAs (SLua)', () => {
     expect(s.coverage!.statements.find((st) => st.line === 3)!.hits).toBe(2)
   })
 
+  it('keeps the mapping across ll.ResetScript', () => {
+    const original = 'local USES_PROPS = false\nif USES_PROPS then ll.OwnerSay("props") end\nLLEvents:on("touch_start", function() ll.ResetScript() end)\n'
+    const s = Script.fromSlua(original.replace('false', 'true'), { coverage: true, coverageAs: { filename: 'props.luau', source: original } })
+    s.start()
+    s.fire('touch_start', { num_detected: 1, detected: [{ key: 'a', name: 'A' }] })
+    const r = s.coverage!
+    expect(r.filename).toBe('props.luau')
+    expect(r.branches.find((b) => b.line === 2)!.hits).toEqual([2, 0])
+  })
+
   it('merges with a run of the original', () => {
     const original = Script.fromSlua(SLUA_ORIGINAL, { filename: 'props.luau', coverage: true })
     original.start()

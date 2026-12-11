@@ -38,6 +38,16 @@ export async function readCoverageAs(path: string | undefined): Promise<Pick<Scr
   return path === undefined ? {} : { coverageAs: { filename: path, source: await readFile(path, 'utf8') } }
 }
 
+/** The language of an inline copy with no filename comes from the file it reports coverage as. */
+export function languageWith(
+  language: 'lsl' | 'slua' | undefined,
+  filename: string | undefined,
+  coverageAs: string | undefined,
+): 'lsl' | 'slua' | undefined {
+  if (language !== undefined || filename !== undefined || coverageAs === undefined) return language
+  return /\.luau?$/i.test(coverageAs) ? 'slua' : undefined
+}
+
 export function parseLslOrSlua(
   source: string,
   filename: string,
@@ -79,7 +89,8 @@ export async function loadScript(input: LoadScriptInput): Promise<Script> {
     return createScript(parseLslOrSlua(source, filename, undefined), source, { filename })
   }
   const { source, language, filename = '<inline>', functions, coverageAs, ...rest } = input
-  return createScript(parseLslOrSlua(source, filename, language, functions), source, {
+  const lang = languageWith(language, input.filename, coverageAs)
+  return createScript(parseLslOrSlua(source, filename, lang, functions), source, {
     ...rest,
     ...(await readCoverageAs(coverageAs)),
     filename,
