@@ -11,9 +11,9 @@ import { loadLinkset, World } from '../src/index.js'
 //   later was denied, a burst of 4 at 2.2 s got none, at 3.0 s two of four (the window's edge),
 //   and at 4.0, 4.5, 6.5 and 9.0 s all four.
 // - Denied requests count. A burst of 4, then 4 denied 1.0 s later, then 4 at 4.0 s: all four
-//   granted. With the denied 4 at 2.0 s instead, the 4 at 4.0 s were all denied. One request
-//   every 0.25 s or 0.5 s after a burst of 4 was denied for the next 6.4 s; 12 requests 0.8 s
-//   apart were all granted.
+//   granted. With the denied 4 at 2.0 s instead, the 4 at 4.0 s were all denied. After a burst
+//   of 4, 24 requests 0.25 s apart, over 6.4 s, were all denied. 12 requests 0.5 s apart got 4
+//   grants and then 8 denials; 12 requests 0.8 s apart were all granted.
 // - With the wearer's URLs used up, a worn probe's burst of 4 was denied for want of URLs. A URL
 //   released, a request 1.2 s after that burst was still denied; 5 s later a release and a
 //   request at once was granted. Requests denied for want of URLs count too.
@@ -90,7 +90,7 @@ describe('URL request throttle', () => {
     o.request(4)
     o.settle()
     expect(o.log()).toEqual([G, G, G, G, D, D, D, D, D, D, D, D])
-    o.settle(3000)
+    o.settle(3500)
     o.request(5)
     o.settle()
     expect(o.log().slice(12)).toEqual([G, G, G, G, D])
@@ -116,9 +116,9 @@ describe('URL request throttle', () => {
     o.request(4)
     o.settle(1000)
     o.request(4)
-    o.settle(3000)
+    o.settle(3100)
     o.request(4)
-    o.settle(3000)
+    o.settle(3100)
     o.request(4)
     o.settle(2000)
     o.request(4)
@@ -155,7 +155,7 @@ describe('URL request throttle', () => {
     o.request(5)
     o.settle(2200)
     o.request(1)
-    o.settle(3000)
+    o.settle(3100)
     o.request(1)
     o.settle()
     expect(o.log()).toEqual([G, G, G, G, D, D, G])
