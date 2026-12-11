@@ -25,6 +25,7 @@ import type { EvalResult } from '../values/types.js'
 import type { Suspension } from '../runtime.js'
 import { own } from '../own.js'
 import { RuntimeError } from '../memory.js'
+import { ScriptError } from '../script-error.js'
 import { isKey } from '../builtins/viewer.js'
 
 /** What the engine needs from the script hosting it. */
@@ -479,6 +480,10 @@ export class SluaEngine {
     try {
       result = this.host.call(spec.name, args)
     } catch (e) {
+      if (e instanceof ScriptError) {
+        this.pushString(L, e.message)
+        return RZ_ERROR
+      }
       // Script control flow (llDie, llResetScript, crashes) and harness errors.
       this.pendingThrow = e
       return RZ_KILL

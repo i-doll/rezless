@@ -238,6 +238,17 @@ s.mock('llOwnerSay', (ctx) => { ctx.busy(10_000); return undefined }) // this ca
 
 Events that come up while a handler is busy wait for it and run in the order they came up. A `changed`, touch, `timer`, `sensor` or `game_control` event that comes up while one of its kind already waits is held back and merged as in a sleep, and the merged event runs after the others. The first contact's `collision_start`, first `collision` and `collision_end` run where they came up; its later `collision` events are held, and then its `collision_end` is held too. A later contact is held whole and merged with what is held, also through a sleep that follows, and its `collision_start` runs ahead of the held `collision` and `collision_end`. A change held in that sleep runs ahead of the held contact. A `collision_start` from an object that is already in a held `collision` is dropped. A land collision or target event that comes up while one of its kind already waits is dropped. A handler that sleeps instead holds back every such event. An object taken or copied while its handler is busy carries the handler on busy after it is rezzed. On the Aditi grid an empty `for` loop took about 0.2 s per 100,000 rounds in LSL (Mono) and about 0.24 s in SLua.
 
+A mock that throws `ScriptError` raises an error in the script at the call. In SLua it is a Lua error that `pcall` and `xpcall` catch; uncaught, it crashes the script as any SLua run-time error does. In LSL it crashes the script with a run-time error that says the message. Any other exception from a mock reaches the test.
+
+```ts
+import { ScriptError } from '@rezless/vitest'
+
+const s = await loadScript({ source: 'xpcall(function() ll.OwnerSay(ll.GetRegionName()) end, function(e) print("handled " .. e) end)', filename: 'm.luau', language: 'slua' })
+s.mock('llGetRegionName', () => { throw new ScriptError('no region') })
+s.start()
+s.printed // ['handled lua_script:1: no region']
+```
+
 ### `loadLinkset(input)` → `Promise<LoadedLinkset>`
 
 For tests that exercise more than one script — sibling scripts in the same
@@ -2497,7 +2508,8 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   name and the text come to 1151 bytes. Scripts listening on
   `DEBUG_CHANNEL` hear the short text.
   `ll.ResetScript` starts a fresh VM and runs the script again. `pcall`
-  can't catch `ll.ResetScript` or an error thrown by a mock. `ll.Die`
+  can't catch `ll.ResetScript` or an exception a mock throws that isn't a
+  `ScriptError`. `ll.Die`
   returns, and the script stops at its next `ll` call (which still runs),
   as LSL scripts do in rezless.
 * **Environment**: scripts get the libraries SLua's host gives them. There
