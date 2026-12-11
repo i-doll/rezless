@@ -79,6 +79,12 @@ struct RzScript : lua_SLRuntimeState
     std::vector<int32_t> statementHits;
     std::vector<int32_t> branchHits; // [true, false] per branch
     std::vector<int32_t> functionHits;
+    // A test's ScriptError: the id JavaScript gave the next error an ll call
+    // raises, each such error's exact text with its id, and the id of the
+    // last uncaught error (-1 if it wasn't one).
+    int pendingRaise = -1;
+    std::unordered_map<std::string, int> raised;
+    int raisedId = -1;
 };
 
 static RzScript* rz(lua_State* L)
@@ -105,6 +111,14 @@ static int ll_forward(lua_State* L)
     luaL_where(L, 1);
     lua_insert(L, -2);
     lua_concat(L, 2);
+    RzScript* s = rz(L);
+    if (s->pendingRaise >= 0)
+    {
+        size_t len;
+        const char* text = lua_tolstring(L, -1, &len);
+        s->raised[std::string(text, len)] = s->pendingRaise;
+        s->pendingRaise = -1;
+    }
     lua_error(L);
 }
 
@@ -931,6 +945,40 @@ static std::string debug_trace(RzScript* s, lua_State* L)
 // Resume T with nargs values on its stack. Returns LUA_OK, LUA_YIELD, or an
 // error status with the message in rz_string and, for a string error, the call
 // stack in rz_trace.
+// The id of the ScriptError whose exact text this is, or that text with the
+// positions error() puts in front when the script raises it again; else -1.
+static int raised_id(RzScript* s, std::string text)
+{
+    for (;;)
+    {
+        auto it = s->raised.find(text);
+        if (it != s->raised.end())
+            return it->second;
+        // A position is "<source>:<line>: ".
+        size_t colon = text.find(':');
+        if (colon == std::string::npos || text.find('\n') < colon)
+            return -1;
+        size_t end = colon + 1;
+        while (end < text.size() && text[end] >= '0' && text[end] <= '9')
+            ++end;
+        if (end == colon + 1 || text.compare(end, 2, ": ") != 0)
+            return -1;
+        text.erase(0, end + 2);
+    }
+}
+
+// The next error an ll call raises is the test's ScriptError `id`.
+RZ_EXPORT void rz_mark_raise(RzScript* s, int id)
+{
+    s->pendingRaise = id;
+}
+
+// The id of the ScriptError the last failed run ended in, or -1.
+RZ_EXPORT int rz_raised(RzScript* s)
+{
+    return s->raisedId;
+}
+
 RZ_EXPORT int rz_resume(RzScript* s, lua_State* T, int nargs)
 {
     bool nested = s->inExecution;
@@ -948,11 +996,15 @@ RZ_EXPORT int rz_resume(RzScript* s, lua_State* T, int nargs)
         {
             s->scratch = lua_tostring(T, -1);
             s->trace = debug_trace(s, T);
+            size_t len;
+            const char* text = lua_tolstring(T, -1, &len);
+            s->raisedId = raised_id(s, std::string(text, len));
         }
         else
         {
             s->scratch = std::string("error object is a ") + lua_typename(T, lua_type(T, -1)) + " value";
             s->trace.clear();
+            s->raisedId = -1;
         }
         lua_pop(T, 1);
     }

@@ -140,6 +140,32 @@ describe('ScriptError thrown by a mock', () => {
     expect(copy.crashed).toBe(true)
   })
 
+  it('crashes an SLua script on a message holding a NUL', async () => {
+    const s = await slua('ll.GetRegionName()')
+    s.mock('llGetRegionName', () => {
+      throw new ScriptError('a\0b')
+    })
+    s.start()
+    expect(s.crashed).toBe(true)
+  })
+
+  it('still throws for an SLua error of its own whose text ends in a caught one', async () => {
+    const s = await slua('pcall(ll.GetRegionName)\nerror("independent: boom")')
+    s.mock('llGetRegionName', () => {
+      throw new ScriptError('boom')
+    })
+    expect(() => s.start()).toThrow(/independent: boom/)
+    expect(s.crashed).toBe(true)
+  })
+
+  it('still throws for the same text raised by the script on another line', async () => {
+    const s = await slua('pcall(function() return ll.GetRegionName() end)\nerror("boom")')
+    s.mock('llGetRegionName', () => {
+      throw new ScriptError('boom')
+    })
+    expect(() => s.start()).toThrow(/lua_script:2: boom/)
+  })
+
   it('still throws for an SLua error of its own after one it caught', async () => {
     const s = await slua('pcall(ll.GetRegionName)\nerror("its own")')
     s.mock('llGetRegionName', () => {
