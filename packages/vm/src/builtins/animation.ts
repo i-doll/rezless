@@ -278,7 +278,7 @@ export const llGetAnimation: BuiltinImpl = (ctx, args) => {
     }
     if (!ctx.linkset.world!.avatarInRegion(avatar, ctx.linkset.region)) return ''
   }
-  const state = ctx.state.animations.get(key)?.state
+  const state = (avatar ? regionAnimations(ctx.linkset.clock, avatar.region) : ctx.state.animations).get(key)?.state
   if (state) return state
   if (!avatar) return ''
   if (avatar.info & AGENT_SITTING) return avatar.info & AGENT_ON_OBJECT ? 'Sitting' : 'Sitting on Ground'

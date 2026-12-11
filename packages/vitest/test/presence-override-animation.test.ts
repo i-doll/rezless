@@ -9,12 +9,12 @@ import { loadLinkset, World } from '../src/index.js'
 const AV = 'aaaaaaaa-0000-4000-8000-000000000001'
 const AGENT_FLYING = 1
 
-async function fixture(avatarRegion: string, lua: boolean) {
+async function fixture(avatarRegion: string | undefined, lua: boolean) {
   const world = new World()
   world.addRegion('R', { x: 0, y: 0 })
   world.addRegion('north', { x: 0, y: 256 })
   world.addRegion('far', { x: 25600, y: 25600 })
-  const avatar = world.addAvatar({ region: avatarRegion, key: AV, username: 'a.resident', position: { x: 10, y: 10, z: 20 }, info: AGENT_FLYING })
+  const avatar = avatarRegion === undefined ? undefined : world.addAvatar({ region: avatarRegion, key: AV, username: 'a.resident', position: { x: 10, y: 10, z: 20 }, info: AGENT_FLYING })
   const source = lua
     ? { filename: 's.luau', source: `LLEvents:on("touch_start", function() print(ll.GetAnimation(uuid("${AV}"))) end)` }
     : { filename: 's.lsl', source: `string out; default { touch_start(integer n) { out = llGetAnimation("${AV}"); } }` }
@@ -41,7 +41,7 @@ describe.each([['LSL', false], ['SLua', true]] as const)('llGetAnimation with a 
   it('reads "" instead of "Init" for an avatar marked out while it departs', async () => {
     const { world, avatar, linkset, s, read } = await fixture('R', lua)
     linkset.advanceTime(100)
-    expect(world.teleportAvatar(avatar, { x: 118, y: 256 + 48, z: 30 })).toBe(true)
+    expect(world.teleportAvatar(avatar!, { x: 118, y: 256 + 48, z: 30 })).toBe(true)
     expect(read()).toBe('Init')
     s.setAgentInRegion(AV, false)
     expect(read()).toBe('')
@@ -52,5 +52,30 @@ describe.each([['LSL', false], ['SLua', true]] as const)('llGetAnimation with a 
     expect(read()).toBe('')
     s.setAgentInRegion(AV, true)
     expect(read()).toBe('Hovering')
+  })
+
+  it('reads the live state of an avatar marked present after it teleports elsewhere', async () => {
+    const { world, avatar, linkset, s, read } = await fixture('R', lua)
+    avatar!.info = 0
+    linkset.advanceTime(100)
+    expect(world.teleportAvatar(avatar!, { x: 25600 + 118, y: 25600 + 48, z: 30 })).toBe(true)
+    const there = await loadLinkset({ world, region: 'far', prims: [{ scripts: [{ name: 't', source: { filename: 't.lsl',
+      source: `string out; default { touch_start(integer n) { out = llGetAnimation("${AV}"); } }` } }] }] })
+    const t = there.scripts['t']!
+    t.start()
+    t.fire('touch_start', { num_detected: 1, detected: [{ key: AV, name: 'a' }] })
+    expect(t.global('out')).not.toBe('Standing')
+    s.setAgentInRegion(AV, true)
+    expect(read()).toBe(t.global('out'))
+  })
+
+  it('reads a state a test set for an avatar the world does not know, unless marked out', async () => {
+    const { s, read } = await fixture(undefined, lua)
+    s.setAnimationState(AV, 'Walking')
+    expect(read()).toBe('Walking')
+    s.setAgentInRegion(AV, false)
+    expect(read()).toBe('')
+    s.setAgentInRegion(AV, true)
+    expect(read()).toBe('Walking')
   })
 })
