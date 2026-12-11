@@ -241,8 +241,43 @@ describe('the first run of a started object', () => {
     const rezzer = await loadLinkset({ prims: [{ objects: { payload: lsl(`string region;
       default { state_entry() { region = llGetRegionName(); llRezObject("helper", llGetPos(), ZERO_VECTOR, ZERO_ROTATION, 0); } }`,
     true, { helper: { prims: [{ name: 'helper' }] } }) } }] })
-    expect(rezzer.linkset.peers.map(object => object.prims[0]!.name)).toEqual(['Object', 'helper'])
+    const [rezzerLinkset, helper] = rezzer.linkset.peers
+    expect(rezzer.linkset.peers).toHaveLength(2)
+    expect(rezzerLinkset).toBe(rezzer.linkset)
+    expect(helper!.prims[0]!.name).toBe('helper')
     const payload = rezzer.prims[0]!.inventory.find(item => item.name === 'payload')!.object!
     expect(payload.allScripts()[0]!.global('region')).toBe('Rezless')
+  })
+
+  it("lists the taken first-run object among the region's removed objects", async () => {
+    const { world } = await load(lsl(LSL_PAYLOAD))
+    expect(world.removedLinksets).toHaveLength(1)
+    expect(world.removedLinksets[0]!.dead).toBe(true)
+    expect(world.removedLinksets[0]!.allScripts()[0]!.chat.map(c => c.text)).toEqual(['state_entry'])
+  })
+
+  it("runs in the rezzer's region when it sits inside an object that hasn't started", async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    await loadLinkset({ world, region: 'home', position: { x: 50, y: 60, z: 30 }, prims: [{ objects: { outer: { prims: [{ objects: {
+      inner: lsl(`string region; vector pos;
+        default { state_entry() { region = llGetRegionName(); pos = llGetPos(); llRezObject("helper", llGetPos(), ZERO_VECTOR, ZERO_ROTATION, 0); } }`,
+      true, { helper: { prims: [{ name: 'helper' }] } }),
+    } }] } } }] })
+    expect(world.linksets.map(object => object.prims[0]!.name)).toEqual(['Object', 'helper'])
+    expect(world.removedLinksets[0]!.allScripts()[0]!.global('region')).toBe('home')
+    expect(world.removedLinksets[0]!.allScripts()[0]!.global('pos')).toEqual({ x: 50, y: 60, z: 30 })
+  })
+
+  it('runs at the rezzer unless the definition gives its own position', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    const where = 'vector pos; default { state_entry() { pos = llGetPos(); } }'
+    await loadLinkset({ world, region: 'home', position: { x: 100, y: 100, z: 30 }, prims: [
+      { objects: { here: lsl(where), placed: { ...lsl(where), position: { x: 10, y: 20, z: 40 } } } },
+    ] })
+    expect(world.removedLinksets.map(object => object.allScripts()[0]!.global('pos'))).toEqual([
+      { x: 100, y: 100, z: 30 }, { x: 10, y: 20, z: 40 },
+    ])
   })
 })

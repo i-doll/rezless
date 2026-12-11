@@ -143,14 +143,15 @@ export async function loadLinkset(input: LinksetInput): Promise<LoadedLinkset> {
   return build(input)
 }
 
-async function savedObject(definition: ObjectInput, rezzer: Linkset, maker?: string, autoGrant?: AutoGrantPermissions, memoryLimit?: boolean) {
+async function savedObject(definition: ObjectInput, holder: Prim, maker?: string, autoGrant?: AutoGrantPermissions, memoryLimit?: boolean) {
   const { started, ...input } = definition
-  if (!started) return withMaker((await build(input, maker, autoGrant, memoryLimit)).linkset, maker)
-  // A started object ran in the rezzer's region under the owner who took it.
+  if (!started) return withMaker((await build(input, maker, autoGrant, memoryLimit, undefined, holder)).linkset, maker)
+  // A started object ran in the rezzer's region, beside the prim that holds it, under the owner who took it.
+  const rezzer = holder.linkset!
   const { world, region } = rezzer
   const placed = {
     ...input,
-    position: input.position ?? rezzer.prims[0]!.params.position,
+    position: input.position ?? { ...holder.regionPosition() },
     ...(maker !== undefined && { owner: maker }),
     ...(world && { world }),
     ...(region !== undefined && { region }),
@@ -173,6 +174,7 @@ async function build(
   inheritedAutoGrant?: AutoGrantPermissions,
   inheritedMemoryLimit?: boolean,
   rezzer?: Linkset,
+  holder?: Prim,
 ): Promise<LoadedLinkset> {
   const { prims: primInputs, position, autoGrantPermissions: ownAutoGrant, experience: linksetExp, memoryLimit: ownMemoryLimit } = input
   const linksetOpts: Record<string, unknown> = {}
@@ -197,7 +199,7 @@ async function build(
     for (const item of inventory ?? []) prim.placeInventory(item)
 
     for (const [name, definition] of Object.entries(objects ?? {})) {
-      const object = await savedObject(definition, linkset, maker, linksetAutoGrant, linksetMemoryLimit)
+      const object = await savedObject(definition, holder ?? prim, maker, linksetAutoGrant, linksetMemoryLimit)
       if (!object.prims.length) throw new Error(`loadLinkset: inventory object '${name}' has no prims`)
       prim.placeInventory(makeInventoryItem({ name, type: InventoryType.OBJECT, key: object.prims[0]!.key, object }))
     }

@@ -444,8 +444,8 @@ globals, state, listens and timers that leaves, and a rez then runs only
 position unless the definition gives one, so region reads such as
 `llGetRegionName` see that region. Its chat reaches the region, objects it rezzes
 stay there, and the region's clock moves on by the time it takes. The object is
-then taken, so only its rezzed copies remain, and what the first run logged
-doesn't appear in them.
+then taken, so it joins the world's `removedLinksets` and only its rezzed
+copies remain. What the first run logged doesn't appear in them.
 
 ```ts
 payload: { started: true, prims: [/* … */] }
