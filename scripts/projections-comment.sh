@@ -18,6 +18,7 @@ out=${OUT:-$(mktemp -d)}
 images_branch=${IMAGES_BRANCH:-projections-images}
 marker='<!-- projections-diff -->'
 head_dir="$out/head"
+base_dir="$out/base"
 draw_dir="$out/images"
 mkdir -p "$draw_dir"
 
@@ -85,6 +86,16 @@ if [[ $(git rev-parse "$revision^1") != "$base" || $(git rev-parse "$revision^2"
   exit 1
 fi
 
+# The CLI finds the base's CI run among the first 20 runs at that commit, and
+# every comment and release run also reports the default branch's head, so it
+# can miss it. Hand it the base's push artifact instead.
+base_artifact=()
+base_run=$(gh api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$base&event=push&status=success&per_page=1" \
+  --jq '.workflow_runs[0].id // empty')
+if [[ -n $base_run ]] && gh run download "$base_run" -R "$repo" -n projections -D "$base_dir" 2>/dev/null; then
+  base_artifact=(--artifact "$base_dir")
+fi
+
 # --trust lets the custom projections reuse CI's unattested extractions. With
 # --definition base, any extractor that does run is the base commit's code
 # (the default branch's) reading the PR's files as data, never the PR's code;
@@ -104,7 +115,7 @@ for id in "${ids[@]}"; do
     failed+=("$title: CI didn't extract it (${status:-missing})")
     continue
   fi
-  compare=(projections compare --ci --artifact "$head_dir" --workspace none --trust --definition base -p "$id" "$base..$revision")
+  compare=(projections compare --ci --artifact "$head_dir" "${base_artifact[@]}" --workspace none --trust --definition base -p "$id" "$base..$revision")
   if ! "${compare[@]}" --json --output "$out/$id.json" >"$out/$id.log" 2>&1; then
     reason=$(head -1 "$out/$id.log" | jq -r '.error.message // empty' 2>/dev/null || true)
     failed+=("$title: ${reason:-$(tail -1 "$out/$id.log")}")
