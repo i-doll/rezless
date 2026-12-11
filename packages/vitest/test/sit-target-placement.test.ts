@@ -143,6 +143,34 @@ describe('a sitter on a sit target, other seats', () => {
   })
 })
 
+// In-world: llSitTarget and llSetLinkPrimitiveParamsFast PRIM_SIT_TARGET with
+// <0, 0, 0, 2> and <0, 0, 0, 0> read back ZERO_ROTATION, and with <1, 0, 0, 1>
+// and <0.5, 0, 0, 0.5> read back <0.707107, 0, 0, 0.707107>. A sitter on
+// <0, 0, 0.35> with <0, 0, 0, 2> or <0, 0, 0, 0> read PRIM_POS_LOCAL <0, 0,
+// 0.69995> and with <1, 0, 0, 1> or <0.5, 0, 0, 0.5> <0, 0.05, 0.75>, as for
+// the unit rotations (Aditi, SLua Tideland, 2026-12-11).
+describe('a sit target rotation that is not unit length', () => {
+  it.each([
+    ['<0, 0, 0, 2>', { x: 0, y: 0, z: 0, s: 1 }, { x: 0, y: 0, z: 0.69995 }],
+    ['<0, 0, 0, 0>', { x: 0, y: 0, z: 0, s: 1 }, { x: 0, y: 0, z: 0.69995 }],
+    ['<1, 0, 0, 1>', { x: Math.SQRT1_2, y: 0, z: 0, s: Math.SQRT1_2 }, { x: 0, y: 0.05, z: 0.75 }],
+    ['<0.5, 0, 0, 0.5>', { x: Math.SQRT1_2, y: 0, z: 0, s: Math.SQRT1_2 }, { x: 0, y: 0.05, z: 0.75 }],
+  ])('normalizes %s', async (literal, stored, local) => {
+    for (const set of [`llSitTarget(<0, 0, 0.35>, ${literal})`, `llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_SIT_TARGET, TRUE, <0, 0, 0.35>, ${literal}])`]) {
+      const f = await fixture()
+      const { scripts } = await loadLinkset({ world: f.world, region: 'home', owner: AVATAR, position: { x: 120, y: 48, z: 1997.399 },
+        prims: [{ scripts: [{ name: 'set', source: { source: `list got; default { state_entry() { ${set}; got = llGetLinkPrimitiveParams(LINK_THIS, [PRIM_SIT_TARGET]); } }` } }] }] })
+      const setter = scripts.set!
+      setter.start()
+      const rotation = (setter.global('got') as unknown[])[2] as Record<string, number>
+      for (const k of ['x', 'y', 'z', 's']) expect(rotation[k]).toBeCloseTo(stored[k as keyof typeof stored], 5)
+      f.root.params.sitTarget = { ...setter.host.params.sitTarget }
+      f.world.userSitAvatar(f.avatar, f.root)
+      near(f.read().global('local'), local)
+    }
+  })
+})
+
 // https://wiki.secondlife.com/wiki/LlGetAnimationList
 // In-world: seated on the box, with and without a sit target, llGetAnimationList
 // held sit in place of stand and llGetAnimation said Sitting. A ground sit played

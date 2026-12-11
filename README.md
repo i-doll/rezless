@@ -853,7 +853,8 @@ a virtual destination; without it an authorized home request is recorded only.
 
 Sitting plays `sit`, or `sit_ground_constrained` on the ground. On a sit
 target the avatar sits 0.4 m above the target offset, less 0.05 m along the
-target rotation's up axis: 0.35 m above an unturned target.
+target rotation's up axis with its z part negated: 0.35 m above an unturned
+target.
 
 The model does not simulate other avatar skeleton offsets, occupied avatar links in
 prim counts, parcel access/routing, group land powers, teleport throttles,
