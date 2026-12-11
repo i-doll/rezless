@@ -1,7 +1,7 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
 import { rezzedMoving } from './motion.js'
 import type { Linkset, LinksetOptions } from '../linkset.js'
-import { SIM_FRAME_MS } from '../clock.js'
+import { rezHoldFor } from '../rez-hold.js'
 import type { LslType, LslValue, Rotation, Vector } from '../values/types.js'
 import { NULL_KEY, ZERO_ROTATION, ZERO_VECTOR, isVector, isRotation } from '../values/types.js'
 import { rotateVector, mulRotation } from '../values/ops.js'
@@ -175,15 +175,13 @@ function rez(ctx: CallContext, name: string, o: Options): string {
     rezzerKey: ctx.linkset.prims[0]!.key,
     inherited: o.inherit ? { ...ctx.linkset.rez?.velocity ?? ctx.linkset.world?.sensorProperties.get(ctx.linkset)?.velocity ?? ZERO_VECTOR } : undefined,
   }
-  const lag = ctx.linkset.rezLag
-  // A rez without lag raises its events a frame after the call: the lag counts from there.
-  // The rez outlives its rezzer, as one without lag does.
-  if (lag > 0) ctx.linkset.clock.scheduleTask({ dead: false }, ctx.state.clock.now + SIM_FRAME_MS + lag, () => place(ctx, call, o))
+  const hold = rezHoldFor(ctx.linkset, item.name)
+  if (hold) hold.keep(() => place(ctx, call, o))
   else place(ctx, call, o)
   return key
 }
 
-/** What a rez call settled: the object turns up from it now, or after `Linkset.rezLag`. */
+/** What a rez call settled: the object turns up from it now, or when a hold on it is released. */
 interface Call {
   item: InventoryItem
   stored: Linkset
@@ -194,7 +192,7 @@ interface Call {
   inherited: Vector | undefined
 }
 
-/** Make the object a rez call asked for and tell the rezzer's scripts. */
+/** Make the object a rez call asked for, start it and tell the rezzer's scripts. */
 function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey, inherited }: Call, o: Options): void {
   const object = stored.copy(copy, ctx.linkset)
   const root = object.prims[0]!
