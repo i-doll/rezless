@@ -9,7 +9,6 @@ import { loadLinkset, World } from '../src/index.js'
 // region never saw. In-world (Aditi, SLua Tideland, 2026-11-23, see departed-avatar-reads.test.ts):
 // once an avatar was gone, llKey2Name read "" and llGetObjectDetails [].
 const AV = 'aaaaaaaa-0000-4000-8000-000000000001'
-const OBJECT_NAME = 1, OBJECT_POS = 3
 
 async function fixture(avatarRegion = 'R') {
   const world = new World()
