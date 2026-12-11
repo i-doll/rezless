@@ -65,7 +65,9 @@ async function rezTwice(seed: Seeded = {}) {
   rezzer.scripts['rezzer']!.advanceTime(1000)
   const rezzed = world.linksets.filter((l) => l !== rezzer.linkset)
   expect(rezzed).toHaveLength(2)
-  return rezzed.map((l) => said(l.prims[0]!.scripts[0]!, 'rez')[0])
+  const draws = rezzed.map((l) => said(l.prims[0]!.scripts[0]!, 'rez')[0])
+  for (const d of draws) expect(d).toMatch(/^[\d.e-]+ [\d.e-]+ [\d.e-]+$/)
+  return draws
 }
 
 describe('SLua math.random', () => {
@@ -96,7 +98,6 @@ describe('SLua math.random', () => {
 
   it('gives objects rezzed from one inventory item different sequences', async () => {
     const [a, b] = await rezTwice()
-    expect(a).toBeDefined()
     expect(a).not.toBe(b)
   })
 
