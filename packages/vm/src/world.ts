@@ -365,7 +365,7 @@ export class World {
   readonly clock: LinksetClock
   readonly linksets: Linkset[] = []
   /**
-   * Linksets deleted from this world, in the order they went: by llDie, a derez,
+   * Linksets this world deleted for good, in the order they went: by llDie, a derez,
    * a take, temporary expiry, a temporary attachment's detach or a collision death.
    * Each is `dead` and keeps its scripts' logs. A linkset linked into another
    * leaves `linksets` without being listed here, since its prims live on.

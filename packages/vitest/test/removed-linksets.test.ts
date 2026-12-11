@@ -112,3 +112,30 @@ it('keeps a die-on-collide object deleted by a collision', async () => {
   expect(f.world.linksets).toEqual([f.linkset])
   expect(f.world.removedLinksets).toEqual([child])
 })
+
+it('keeps an object its owner takes', async () => {
+  const owner = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const world = new World()
+  world.addRegion('home', { x: 0, y: 0 })
+  const avatar = world.addAvatar({ region: 'home', key: owner, username: 'owner', position: { x: 118, y: 48, z: 20 } })
+  const { linkset } = await loadLinkset({ world, region: 'home', owner, position: { x: 117, y: 49.5, z: 20 }, prims: [{ name: 'box' }] })
+  expect(world.attemptAvatarTake(avatar, linkset.prims[0]!).status).toBe('taken')
+  expect(world.linksets).toEqual([])
+  expect(world.removedLinksets).toEqual([linkset])
+})
+
+it('keeps a temporary attachment once it is detached, but not a detached ordinary one', async () => {
+  const owner = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const world = new World()
+  world.addRegion('home', { x: 0, y: 0 })
+  world.addAvatar({ region: 'home', key: owner, username: 'owner' })
+  const temporary = (await loadLinkset({ world, region: 'home', owner, prims: [{ name: 'temporary' }] })).linkset
+  const ordinary = (await loadLinkset({ world, region: 'home', owner, prims: [{ name: 'ordinary' }] })).linkset
+  temporary.attachToAvatar(owner, 6, true)
+  ordinary.attachToAvatar(owner, 5)
+  temporary.detachFromAvatar()
+  ordinary.detachFromAvatar()
+  temporary.advanceTime(100)
+  expect(world.linksets).toEqual([])
+  expect(world.removedLinksets).toEqual([temporary])
+})
