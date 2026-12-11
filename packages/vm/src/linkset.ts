@@ -694,6 +694,7 @@ export class Linkset {
     }
     this.leavePeers()
     this.world?.sensorProperties.delete(this)
+    this.world?.recordRemoved(this)
   }
 
   private leavePeers(): void {

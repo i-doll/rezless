@@ -482,6 +482,19 @@ Temporary objects expire after exactly 60 seconds of virtual time, without
 simulator cleanup jitter. Clearing temporary status cancels expiry; re-enabling
 it starts a new countdown. Setting it true again keeps the current deadline.
 Derez and `llDie` remove objects from `world.linksets`.
+`world.removedLinksets` lists every object deleted from the world, in the order
+they went, so a test can read what a short-lived object did after it died:
+
+```ts
+const [died] = world.removedLinksets
+expect(died.allScripts()[0].chat.map(c => c.text)).toContain('last words')
+```
+
+A derez, `llDie`, a take, temporary expiry, a collision death and the detach of
+a temporary attachment all add to it. Each listed object is `dead` and keeps
+its scripts' logs. An object linked into another leaves `world.linksets`
+without being listed, because its prims and scripts carry on in the object it
+joined.
 
 #### Several objects in a world
 
