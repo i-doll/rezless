@@ -114,6 +114,17 @@ describe('ScriptError thrown by a mock', () => {
     expect(s.crashed).toBe(true)
   })
 
+  it('crashes an SLua script that raises a caught error again in a later event', async () => {
+    const s = await slua('local _, saved = pcall(ll.GetRegionName)\nLLEvents:on("touch_start", function() error(saved) end)')
+    s.mock('llGetRegionName', () => {
+      throw new ScriptError('boom')
+    })
+    s.start()
+    s.fire('touch_start', { num_detected: 1 })
+    expect(debug(s)[1]).toMatch(/boom\n/)
+    expect(s.crashed).toBe(true)
+  })
+
   it('still throws for an SLua error of its own after one it caught', async () => {
     const s = await slua('pcall(ll.GetRegionName)\nerror("its own")')
     s.mock('llGetRegionName', () => {
