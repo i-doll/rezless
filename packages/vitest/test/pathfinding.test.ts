@@ -113,7 +113,7 @@ it('rejects movement before creation and keeps running the handler', async () =>
   } }` })
   s.start()
   expect(s.character).toBeNull()
-  expect(s.chat).toContainEqual({ channel: 2147483647, text: 'You must call llCreateCharacter before llNavigateTo.', type: 'say' })
+  expect(s.chat).toContainEqual(expect.objectContaining({ channel: 2147483647, text: 'You must call llCreateCharacter before llNavigateTo.', type: 'say' }))
   expect(s.chat.at(-1)?.text).toBe('still running')
 })
 

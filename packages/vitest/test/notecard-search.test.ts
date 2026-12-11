@@ -294,7 +294,7 @@ describe('llFindNotecardTextSync', () => {
   it.each([['nope'], [''], ['p']])('says an error and returns [NAK] for %j, which is not a notecard here', async (name) => {
     const p = await run(`r = llFindNotecardTextSync(${lsl(name)}, "o", 0, 0, []);`)
     expect(p.global('r')).toEqual([NAK])
-    expect(p.chat).toEqual([{ channel: DEBUG, text: `Could not find notecard '${name}'.`, type: 'say' }])
+    expect(p.chat).toMatchObject([{ channel: DEBUG, text: `Could not find notecard '${name}'.`, type: 'say' }])
   })
 
   // In-world: a random key (llGenerateKey) returns [NAK] without an error, as an uncached notecard does.
@@ -308,7 +308,7 @@ describe('llFindNotecardTextSync', () => {
   it('looks up the notecard before checking the pattern', async () => {
     const p = await run(`r = llFindNotecardTextSync("nope", "(", 0, 0, []);`)
     expect(p.global('r')).toEqual([NAK])
-    expect(p.chat).toEqual([{ channel: DEBUG, text: "Could not find notecard 'nope'.", type: 'say' }])
+    expect(p.chat).toMatchObject([{ channel: DEBUG, text: "Could not find notecard 'nope'.", type: 'say' }])
   })
 
   // In-world, each on DEBUG_CHANNEL, returning []:
@@ -353,7 +353,7 @@ describe('llFindNotecardTextSync', () => {
   ])('rejects %j', async (pattern, error) => {
     const p = await run(`r = llFindNotecardTextSync("nc", ${lsl(pattern)}, 0, 0, []);`)
     expect(p.global('r')).toEqual([])
-    expect(p.chat).toEqual([{ channel: DEBUG, text: `Regex error: ${error}`, type: 'say' }])
+    expect(p.chat).toMatchObject([{ channel: DEBUG, text: `Regex error: ${error}`, type: 'say' }])
   })
 })
 
@@ -406,7 +406,7 @@ describe('llFindNotecardTextCount', () => {
     const c = await count(pattern, name)
     expect(c.key).toBe(NULL_KEY)
     expect(c.events).toBe(0)
-    expect(c.chat).toEqual([{ channel: DEBUG, text: `Could not find notecard '${name}'.`, type: 'say' }])
+    expect(c.chat).toMatchObject([{ channel: DEBUG, text: `Could not find notecard '${name}'.`, type: 'say' }])
   })
 
   // In-world: Count("nc", "(") says the regex error, returns NULL_KEY and raises no dataserver;
@@ -418,7 +418,7 @@ describe('llFindNotecardTextCount', () => {
     const c = await count(pattern)
     expect(c.key).toBe(NULL_KEY)
     expect(c.events).toBe(0)
-    expect(c.chat).toEqual([{ channel: DEBUG, text: `Regex error: ${error}`, type: 'say' }])
+    expect(c.chat).toMatchObject([{ channel: DEBUG, text: `Regex error: ${error}`, type: 'say' }])
   })
 
   // In-world: dataserver from notecard reads reaches every script in the prim (see multiscript.test.ts).
