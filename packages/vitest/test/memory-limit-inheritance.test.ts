@@ -77,13 +77,16 @@ describe('memoryLimit set for a world or a linkset', () => {
     expect({ lsl: outcome(byName.l!), slua: outcome(byName.s!) }).toEqual({ lsl: 'crashed', slua: 'crashed' })
   })
 
-  it('carries the linkset value into scripts rezzed from its contents', async () => {
-    const world = home(new World())
+  it.each([
+    ['linkset', { linkset: true }],
+    ['world', { world: true }],
+  ] as const)('carries the %s value into scripts rezzed from its contents', async (_, opts: { world?: boolean; linkset?: boolean }) => {
+    const world = home(opts.world === undefined ? new World() : new World({ memoryLimit: opts.world }))
     const rezzer = 'default { state_entry() { llRezObject("probe", llGetPos() + <0, 0, 1>, ZERO_VECTOR, ZERO_ROTATION, 0); } }'
     const { linkset, scripts } = await loadLinkset({
       world,
       region: 'home',
-      memoryLimit: true,
+      ...(opts.linkset !== undefined ? { memoryLimit: opts.linkset } : {}),
       prims: [{
         name: 'rezzer',
         scripts: [{ source: { source: rezzer, filename: 'r.lsl' }, name: 'r' }],
