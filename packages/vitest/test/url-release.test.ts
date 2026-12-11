@@ -163,21 +163,51 @@ describe('URLs of a worn object', () => {
     expect(script.urls).toEqual([])
   })
 
-  it('releases a URL that a quick attach(NULL_KEY) requests', async () => {
+  // In-world (Aditi, SLua Tideland, 2026-12-11, two runs): a quick attach(NULL_KEY) that called
+  // llRequestURL saw llGetFreeURLs drop by one, but no http_request (granted or denied) ever
+  // arrived, before or after the next wear, and the object came back holding no URL. When the
+  // handler only ran after the next wear, its request was granted as usual.
+  it.each([
+    ['LSL', `list log; integer chain;
+      default {
+        attach(key id) {
+          if (id != NULL_KEY) return;
+          log += llGetFreeURLs(); llRequestURL(); log += llGetFreeURLs();
+        }
+        http_request(key id, string m, string b) {
+          log += m;
+          if (m == URL_REQUEST_GRANTED && ++chain < 3) llRequestURL();
+        }
+      }`, undefined],
+    ['SLua', `log = {}
+      local chain = 0
+      LLEvents:on("attach", function(id)
+        if id ~= NULL_KEY then return end
+        table.insert(log, ll.GetFreeURLs()); ll.RequestURL(); table.insert(log, ll.GetFreeURLs())
+      end)
+      LLEvents:on("http_request", function(id, m, b)
+        table.insert(log, m)
+        chain += 1
+        if m == URL_REQUEST_GRANTED and chain < 3 then ll.RequestURL() end
+      end)`, 'slua' as const],
+  ])('%s: a URL a quick attach(NULL_KEY) requests is never granted, and no chain of requests follows', async (_, source, language) => {
     const world = new World()
     world.addRegion('home', { x: 0, y: 0 })
     world.addAvatar({ region: 'home', key: OWNER, username: 'owner.resident' })
-    const { linkset, scripts } = await loadLinkset({ world, region: 'home', owner: OWNER, prims: [{ scripts: [{ name: 'probe', source: { source: `default {
-      attach(key id) { if (id == NULL_KEY) llRequestURL(); } }` } }] }] })
+    const { linkset, scripts } = await loadLinkset({ world, region: 'home', owner: OWNER,
+      prims: [{ scripts: [{ name: 'probe', source: { source }, ...(language ? { language } : {}) }] }] })
     const script = scripts['probe']!
     script.start()
     linkset.attachToAvatar(OWNER, 5)
     linkset.advanceTime(100)
     linkset.detachFromAvatar()
-    linkset.advanceTime(100)
+    linkset.advanceTime(4000)
+    const log = () => { const l = script.global('log'); return Array.isArray(l) ? l : Object.values(l as Record<string, unknown>) }
+    expect(log()).toEqual([20000, 19999])
     expect(script.urls).toEqual([])
     linkset.attachToAvatar(OWNER, 5)
-    linkset.advanceTime(100)
+    linkset.advanceTime(4000)
+    expect(log()).toEqual([20000, 19999])
     expect(script.urls).toEqual([])
   })
 
