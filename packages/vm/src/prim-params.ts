@@ -1496,10 +1496,11 @@ function remapFaces(p: PrimParams, oldShape: PrimShape): void {
   p.glow = p.faces.map((f) => f.glow)
 }
 
-/** Make a prim a mesh of `faces` faces, 1 to 8, with plain faces. */
+/** Make a prim a mesh of `faces` faces, 1 to 8, with plain faces and a convex hull physics shape. */
 export function setMesh(p: PrimParams, faces: number, map: string): void {
   if (!Number.isInteger(faces) || faces < 1 || faces > 8) throw new RangeError(`A mesh has 1 to 8 faces, not ${faces}`)
   p.shape = { kind: SHAPE_SCULPT, map, type: PRIM_SCULPT_TYPE_MESH, faces }
+  p.physicsShapeType = PRIM_PHYSICS_SHAPE_CONVEX
   p.faces = Array.from({ length: faces }, () => defaultFace())
   p.glow = p.faces.map((f) => f.glow)
 }

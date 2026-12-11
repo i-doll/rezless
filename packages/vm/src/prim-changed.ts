@@ -91,7 +91,8 @@ export function setPrimParamWithChanged(
   // PRIM_TYPE cannot convert a prim to mesh, and ignores a sculpt type it does not know or a
   // rule without one. Mesh shapes remain available as fixtures.
   if (rule === PRIM_TYPE && rules[cursor] === PRIM_TYPE_SCULPT && !isSculptType(rules[cursor + 2])) return 3
-  if (rule === PRIM_TYPE && isMesh(caller.params.shape)) return writePrimParamSlots(PRIM_TYPE, rules, cursor)
+  // A mesh keeps its shape, whichever script sets PRIM_TYPE on it; the rules after it still apply.
+  if (rule === PRIM_TYPE && isMesh(prim.params.shape)) return writePrimParamSlots(PRIM_TYPE, rules, cursor)
   const before = snapshot(prim, rule)
   const consumed = prim.setPrimParam(rule, rules, cursor, caller)
   if (consumed === null) return consumed
