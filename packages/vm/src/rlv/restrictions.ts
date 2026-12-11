@@ -69,8 +69,9 @@ export class RlvRestrictions {
   rekey(previous: string, key: string): void {
     const rules = this.rules.get(previous)
     if (!rules) return
-    this.rules.delete(previous)
-    this.rules.set(key, rules)
+    const moved = [...this.rules].map(([source, entries]) => [source === previous ? key : source, entries] as const)
+    this.rules.clear()
+    for (const [source, entries] of moved) this.rules.set(source, entries)
   }
 
   /** Frozen copies in emitter and rule insertion order, optionally for one prim. */

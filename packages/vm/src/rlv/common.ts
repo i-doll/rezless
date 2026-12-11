@@ -73,7 +73,7 @@ export function evaluateTargetedSecDenials(
 
 export interface SortedModifierState {
   previous: readonly RlvRestriction[]
-  readonly values: { readonly issuer: string; readonly value: number }[]
+  readonly values: { readonly rule: RlvRestriction; readonly value: number }[]
 }
 
 /** Synchronize RLVa `lower_bound`-sorted modifier lists, retaining NaN entries after rule removal. */
@@ -84,7 +84,7 @@ export function syncSortedModifiers(
 ): number | undefined {
   for (const rule of state.previous.filter(rule => !rules.includes(rule))) {
     const value = parse(rule.option)!
-    const index = state.values.findIndex(entry => entry.issuer === rule.sourcePrim && entry.value === value)
+    const index = state.values.findIndex(entry => entry.rule === rule && entry.value === value)
     if (index >= 0) state.values.splice(index, 1)
   }
   for (const rule of rules.filter(rule => !state.previous.includes(rule))) {
@@ -95,7 +95,7 @@ export function syncSortedModifiers(
       if (state.values[middle]!.value < value) low = middle + 1
       else high = middle
     }
-    state.values.splice(low, 0, { issuer: rule.sourcePrim, value })
+    state.values.splice(low, 0, { rule, value })
   }
   state.previous = rules
   return state.values[0]?.value

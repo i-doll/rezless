@@ -209,6 +209,58 @@ describe('RLV viewer state across a wear', () => {
     expect(centre2()).toBe('0')
   })
 
+  it('drops a cleared RLVa sittp limit when its object is worn again before the next command', async () => {
+    const source = `default {
+      state_entry() { llSitTarget(<0.0, 0.0, 0.5>, ZERO_ROTATION); }
+      link_message(integer s, integer n, string m, key id) { llOwnerSay(m); } }`
+    const f = (await loadRlvPair({ source })).rlva
+    const worn = await loadLinkset({ world: f.world, region: f.avatar.region, owner: f.avatar.key,
+      prims: [{ scripts: [{ name: 'lock', source: { source } }] }] })
+    const lock = worn.scripts['lock']!
+    f.script.start()
+    lock.start()
+    worn.linkset.attachToAvatar(f.avatar.key, 6)
+    const send = (s: typeof lock, str: string) => {
+      s.fire('link_message', { sender_num: 1, num: 0, str, id: f.avatar.key })
+      s.linkset.advanceTime(250)
+    }
+    f.avatar.position = { x: 2.5, y: 0, z: 0 }
+    send(lock, '@sittp:1=n')
+    expect(f.userSit(f.script.host)).toBe(false)
+    worn.linkset.detachFromAvatar()
+    worn.linkset.attachToAvatar(f.avatar.key, 6)
+    worn.linkset.advanceTime(100)
+    expect(f.avatar.viewer.restrictions.snapshot().filter(rule => rule.behaviour === 'sittp')).toEqual([])
+    send(f.script, '@sittp:5=n')
+    expect(f.userSit(f.script.host)).toBe(true)
+  })
+
+  it('keeps the order of the issuers when an object is worn again in the Kokua profile', async () => {
+    const source = 'string command; default { touch_start(integer n) { llOwnerSay(command); } }'
+    const f = (await loadRlvPair({ source })).rlv
+    const a = f.script.linkset
+    const b = await loadLinkset({ world: f.world, region: f.avatar.region, owner: f.avatar.key,
+      prims: [{ scripts: [{ name: 'b', source: { source } }] }] })
+    const other = b.scripts['b']!
+    f.script.start()
+    other.start()
+    a.attachToAvatar(f.avatar.key, 6)
+    b.linkset.attachToAvatar(f.avatar.key, 7)
+    const send = (s: typeof other, command: string) => {
+      s.setGlobal('command', command)
+      s.fire('touch_start', { num_detected: 1 })
+      a.advanceTime(100)
+    }
+    send(f.script, '@detach=n,tploc=n')
+    send(other, '@sendchat=n')
+    const order = () => f.avatar.viewer.restrictions.snapshot().map(rule => rule.rule)
+    expect(order()).toEqual(['detach', 'tploc', 'sendchat'])
+    a.detachFromAvatar()
+    a.attachToAvatar(f.avatar.key, 6)
+    a.advanceTime(100)
+    expect(order()).toEqual(['detach', 'tploc', 'sendchat'])
+  })
+
   it('does not replay a moved rule as a new one in the Kokua profile', async () => {
     const source = 'string command; default { touch_start(integer n) { llOwnerSay(command); } }'
     const T1 = '11111111-1111-1111-1111-111111111111', T2 = '22222222-2222-2222-2222-222222222222'
