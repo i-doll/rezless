@@ -4,15 +4,15 @@
  * output we want to be repeatable across test runs.
  */
 export class Mulberry32 {
-  private state: number
+  private state: number | undefined
 
-  constructor(seed: number) {
-    // Coerce to uint32 in case caller passed a negative number / float.
-    this.state = (seed | 0) >>> 0 || 1
-  }
+  /** A function seed is read at the first draw. */
+  constructor(private readonly seed: number | (() => number)) {}
 
   /** Next float in [0, 1). */
   next(): number {
+    // Coerce to uint32 in case caller passed a negative number / float.
+    this.state ??= ((typeof this.seed === 'function' ? this.seed() : this.seed) | 0) >>> 0 || 1
     this.state = (this.state + 0x6d2b79f5) | 0
     let t = this.state
     t = Math.imul(t ^ (t >>> 15), t | 1)

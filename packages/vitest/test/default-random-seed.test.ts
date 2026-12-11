@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { addScript, loadLinkset, loadScript } from '../src/index.js'
+import { addScript, InventoryType, loadLinkset, loadScript, makeInventoryItem, World } from '../src/index.js'
 
 const LSL = `float r; default { state_entry() { r = llFrand(1.0); } }`
 const SLUA = `ll.OwnerSay(tostring(ll.Frand(1)))`
@@ -10,6 +10,28 @@ async function seatPair(source: string, language: 'lsl' | 'slua' = 'lsl', random
   prims[0]!.scripts[0]!.start()
   await addScript(prims[1]!, script)
   return prims.map((p) => p.scripts[0]!)
+}
+
+async function rezTwice(randomSeed?: number) {
+  const world = new World()
+  world.addRegion('r', { x: 0, y: 0 })
+  const payload = { name: 'payload', source: { source: `float r; default { on_rez(integer p) { r = llFrand(1.0); } }` }, ...(randomSeed === undefined ? {} : { randomSeed }) }
+  const object = (await loadLinkset({ prims: [{ name: 'payload', scripts: [payload] }] })).linkset
+  const rezzer = await loadLinkset({
+    world, region: 'r', owner: '44444444-4444-4444-4444-444444444444', position: { x: 100, y: 100, z: 30 },
+    prims: [{
+      key: '55555555-5555-5555-5555-555555555555',
+      inventory: [makeInventoryItem({ name: 'payload', type: InventoryType.OBJECT, object })],
+      scripts: [{ name: 'rezzer', source: { source: `default { state_entry() {
+        llRezObject("payload", llGetPos() + <1, 0, 0>, ZERO_VECTOR, ZERO_ROTATION, 1);
+        llRezObject("payload", llGetPos() + <2, 0, 0>, ZERO_VECTOR, ZERO_ROTATION, 2); } }` } }],
+    }],
+  })
+  rezzer.scripts['rezzer']!.start()
+  rezzer.scripts['rezzer']!.advanceTime(1000)
+  const rezzed = world.linksets.filter((l) => l !== rezzer.linkset)
+  expect(rezzed).toHaveLength(2)
+  return rezzed.map((l) => l.prims[0]!.scripts[0]!.global('r'))
 }
 
 const draws = (scripts: Awaited<ReturnType<typeof seatPair>>) =>
@@ -25,7 +47,6 @@ describe('default random seed', () => {
     const [a, b] = draws(await seatPair(SLUA, 'slua'))
     expect(a).not.toBe(b)
   })
-
 
   it('draws the same values on every run of the same setup', async () => {
     expect(draws(await seatPair(LSL))).toEqual(draws(await seatPair(LSL)))
@@ -45,5 +66,16 @@ describe('default random seed', () => {
     const s = await loadScript({ source: LSL, randomSeed: 42 })
     s.start()
     expect(s.global('r')).toBe(a)
+  })
+
+  it('gives objects rezzed from one inventory item different llFrand values', async () => {
+    const [a, b] = await rezTwice()
+    expect(a).not.toBe(b)
+    expect(await rezTwice()).toEqual([a, b])
+  })
+
+  it('keeps an explicit randomSeed across rez: rezzed copies draw the same values', async () => {
+    const [a, b] = await rezTwice(42)
+    expect(a).toBe(b)
   })
 })

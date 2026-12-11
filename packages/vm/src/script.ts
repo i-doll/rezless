@@ -100,7 +100,9 @@ export interface ScriptOptions {
   /**
    * Seed for the script's PRNG (used by llFrand and friends). Defaults to a
    * seed derived from the prim's key and the script's name, so copies of a
-   * script in different prims draw different values and every run draws the same.
+   * script in different prims draw different values. A prim built without a
+   * key gets one in creation order; give it a key, or the script a seed, for
+   * values that don't depend on what else the run built.
    */
   readonly randomSeed?: number
   /** Owner key returned by llGetOwner. Defaults to NULL_KEY. */
@@ -348,7 +350,7 @@ export class Script {
       targetedEmails: [],
       listens: [],
       listenHandleCounter: 0,
-      random: new Mulberry32(options.randomSeed ?? seedFrom(`${host.key.toLowerCase()}/${this.scriptName}`)),
+      random: new Mulberry32(options.randomSeed ?? (() => seedFrom(`${prim.key.toLowerCase()}/${scriptName}`))),
       identity,
       linkedMessages: [],
       dataserverRequests: [],
@@ -1207,7 +1209,8 @@ export class Script {
     copy.stoppedCrashed = this.stoppedCrashed
     copy.rezzedCrashed = this.rezzedCrashed
     copy.stuck = this.stuck
-    Object.assign(copy.state.random, this.state.random)
+    // A default seed comes from the copy's own prim key, read once the copy is rezzed with it.
+    if (this.options.randomSeed !== undefined) Object.assign(copy.state.random, this.state.random)
     // Rezzing under a new non-null owner clears permissions and queues CHANGED_OWNER after on_rez.
     const from = this.linkset.owner.toLowerCase()
     const foreign = from !== NULL_KEY && host.linkset!.owner.toLowerCase() !== from
