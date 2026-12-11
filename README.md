@@ -183,6 +183,8 @@ s.global(name)                                  // read a script global
 s.setGlobal(name, value)                        // seed a script global
 s.chat                                          // [{ channel, text, type, to?, from? }, ...]
 s.calls                                         // [{ name, args, returned }, ...]
+                                                // args as the script passed them: an SLua ll index stays 1-based
+                                                // (a mock still gets LSL's 0-based index)
 s.callsOf(name)                                 // filter call log by ll* name
 s.httpRequests                                  // [{ key, url, method, body, headers, mimetype, ... }]
 s.urls                                          // URLs the script holds from llRequestURL / llRequestSecureURL
@@ -1069,6 +1071,9 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   `ll.FindNotecardTextSync` counts its start from 0, as in Second Life (the
   lines and columns it returns are 1-based). Boolean-like integers are booleans.
   Keys are `uuid`s and lists are tables. `llcompat` keeps LSL's values.
+  The call log (`s.calls`, `s.callsOf`) holds the arguments as the script
+  passed them, so `ll.GetNotecardLine("n", 1)` logs `["n", 1]`, while a mock
+  gets LSL's 0-based index, `0`, so one mock serves both languages.
   Too few arguments raise `Fewer arguments than expected, 1 < 2`, before
   any argument's type is looked at, and extra arguments are ignored. That
   held for every function measured. Wrong-typed arguments raise SLua's errors.
