@@ -984,6 +984,15 @@ export class World {
   }
 
   private readonly outfits = new WeakMap<WorldAvatar, Array<{ linkset: Linkset, point: number }>>()
+  private readonly onlineByKey = new Map<string, boolean>()
+
+  /**
+   * @internal Whether the avatar with `key` is logged on, once logOffAvatar or logOnAvatar has
+   * said so; undefined for an avatar that has never logged off.
+   */
+  avatarOnline(key: string): boolean | undefined {
+    return this.onlineByKey.get(key.toLowerCase())
+  }
   private readonly logons = new WeakMap<WorldAvatar, object>()
 
   /**
@@ -997,6 +1006,7 @@ export class World {
     if (index < 0) return false
     this.avatars.splice(index, 1)
     this.logons.delete(avatar)
+    this.onlineByKey.set(avatar.key.toLowerCase(), false)
     // Ending the session first keeps the stand below from queueing RLV returns to the seat or ground.
     avatar.viewer.session.reset()
     cancelPendingSit(avatar)
@@ -1023,6 +1033,7 @@ export class World {
     if (options.position && !Object.values(options.position).every(Number.isFinite)) throw new RangeError('logOnAvatar needs a finite position')
     if (options.region !== undefined) this.region(options.region)
     this.avatars.push(avatar)
+    this.onlineByKey.set(avatar.key.toLowerCase(), true)
     avatar.region = options.region ?? avatar.region
     avatar.position = { ...(options.position ?? avatar.position) }
     avatar.info &= ~CLEARED_ON_DEPARTURE

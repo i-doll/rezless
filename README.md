@@ -859,7 +859,10 @@ Its viewer session ends as on a relog, so RLV restrictions and pending replies
 go, and at logon the viewer starts up again as its `viewer` options say.
 Until it logs on, scripts read it as no avatar at all: empty names, a zero
 size, `llGetObjectDetails` `[]`, no `llGetAgentList` entry and nothing for a
-sensor. `world.logOnAvatar(avatar, { region?, position? })` brings it back
+sensor. `llRequestAgentData(key, DATA_ONLINE)` about it answers `"0"` by itself
+0.15 s after the call, and `"1"` once it has logged on again; for an avatar
+that has never logged off, the test still answers.
+`world.logOnAvatar(avatar, { region?, position? })` brings it back
 where it logged off, or where you say. It falls to the ground as after a
 teleport and does not sit again. Two seconds later its worn objects are worn
 again: each script gets `on_rez(0)` and then `attach`, with its variables and

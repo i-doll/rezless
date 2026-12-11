@@ -33,9 +33,24 @@ function record(
   return key
 }
 
-/** llRequestAgentData(key id, integer data) → request key */
-export const llRequestAgentData: BuiltinImpl = (ctx, args) =>
-  record(ctx, 'agent_data', [args[0], args[1]])
+const DATA_ONLINE = 1
+/** How long after the call an online-status reply comes: 0.13-0.18 s in SL. */
+const ONLINE_REPLY_MS = 150
+
+/**
+ * llRequestAgentData(key id, integer data) → request key. DATA_ONLINE about an avatar the
+ * world has logged off or back on is answered "0" or "1"; every other request waits for the test.
+ */
+export const llRequestAgentData: BuiltinImpl = (ctx, args) => {
+  const key = record(ctx, 'agent_data', [args[0], args[1]])
+  const online = args[1] === DATA_ONLINE ? ctx.linkset.world?.avatarOnline(args[0] as string) : undefined
+  if (online === undefined) return key
+  ctx.state.dataserverRequests.at(-1)!.fulfilled = true
+  const payload = { queryid: key, data: online ? '1' : '0' }
+  const at = ctx.state.clock.now + ONLINE_REPLY_MS
+  for (const s of ctx.prim.scripts) ctx.state.clock.scheduleOn(s, at, 'dataserver', payload)
+  return key
+}
 
 /** llRequestInventoryData(string name) → request key, or NULL_KEY unless a landmark in the prim has that name */
 export const llRequestInventoryData: BuiltinImpl = (ctx, args) =>

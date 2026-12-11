@@ -342,3 +342,58 @@ describe('logging off in the middle of other changes', () => {
     expect(f.worn.attachment).toBeNull()
   })
 })
+
+describe('asking whether a logged-off avatar is online', () => {
+  // https://wiki.secondlife.com/wiki/LlRequestAgentData
+  // In-world: llRequestAgentData(avatar, DATA_ONLINE) from the seat answered "0" while the avatar
+  // was logged off and "1" once it was back, 0.13 to 0.18 s after the call, in every read of the
+  // three runs.
+  const lsl = `list answers;
+    default {
+      link_message(integer s, integer n, string str, key id) { llRequestAgentData("${CAPTIVE}", DATA_ONLINE); }
+      dataserver(key q, string data) { answers += [data]; }
+    }`
+  const slua = `answers = {}
+    LLEvents:on("link_message", function() ll.RequestAgentData("${CAPTIVE}", DATA_ONLINE) end)
+    LLEvents:on("dataserver", function(id, data) table.insert(answers, data) end)`
+
+  for (const [language, source, filename] of [['LSL', lsl, 'ask.lsl'], ['SLua', slua, 'ask.luau']] as const) {
+    it(`answers "0" while it is offline and "1" once it is back, in ${language}`, async () => {
+      const f = await fixture()
+      const { scripts } = await loadLinkset({ world: f.world, region: 'home', owner: OWNER, position: { x: 116, y: 50, z: 1999 },
+        prims: [{ scripts: [{ name: 'ask', source: { filename, source } }] }] })
+      const ask = scripts['ask']!
+      ask.start()
+      f.advance(100)
+      let calledAt = 0
+      const request = () => { calledAt = f.world.clock.now; ask.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' }); f.advance(0) }
+      const until = (ms: number) => f.advance(calledAt + ms - f.world.clock.now)
+      const answers = () => [...(ask.global('answers') as string[])]
+      f.world.logOffAvatar(f.captive)
+      request()
+      until(130)
+      expect(answers()).toEqual([])
+      until(180)
+      expect(answers()).toEqual(['0'])
+      f.world.logOnAvatar(f.captive)
+      request()
+      f.advance(200)
+      expect(answers()).toEqual(['0', '1'])
+      expect(ask.dataserverRequests.every(r => r.fulfilled)).toBe(true)
+    })
+  }
+
+  it('leaves the answer to the test for an avatar that never logged off', async () => {
+    const f = await fixture()
+    const { scripts } = await loadLinkset({ world: f.world, region: 'home', owner: OWNER, position: { x: 116, y: 50, z: 1999 },
+      prims: [{ scripts: [{ name: 'ask', source: { source: lsl } }] }] })
+    const ask = scripts['ask']!
+    ask.start()
+    ask.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
+    f.advance(1000)
+    expect(ask.global('answers')).toEqual([])
+    expect(ask.dataserverRequests.at(-1)!.fulfilled).toBe(false)
+    ask.respondToLastDataserver('1')
+    expect(ask.global('answers')).toEqual(['1'])
+  })
+})
