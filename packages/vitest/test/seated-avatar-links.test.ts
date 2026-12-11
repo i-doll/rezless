@@ -24,8 +24,8 @@ const CHILD_POS = { x: 0.229813, y: 0.398047, z: -0.385672 }
 const CHILD_ROT = { x: -0.196628, y: 0.463827, z: -0.360042, s: 0.785221 }
 const TARGET = { x: 0.3, y: 0.2, z: 0.75 }
 const TARGET_ROT = { x: Math.sin(0.25), y: 0, z: 0, s: Math.cos(0.25) }
-// Where the avatar sits on that target: 0.4 m up, less 0.05 m along the target's
-// up axis with z negated (sit-target-placement.test.ts).
+// Where the avatar sits on that target: 0.4 m up, less llRot2Up of the target
+// rotation times 0.05 (sit-target-placement.test.ts).
 const SEATED = { x: 0.3, y: 0.2 + 0.05 * Math.sin(0.5), z: 0.75 + 0.4 - 0.05 * Math.cos(0.5) }
 
 const CHANGED_COLOR = 2

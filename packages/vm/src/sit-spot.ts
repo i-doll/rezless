@@ -14,11 +14,11 @@ const SIT_TARGET_DOWN = 0.05
 
 /**
  * Where a sit target seats an avatar, in the seat prim's frame: the target
- * offset, 0.4 m up, less 0.05 m along the up axis of the target rotation with
- * its z part negated. Two avatar heights, 1.654 m and 1.707 m, sat the same.
+ * offset, 0.4 m up, less 0.05 m along the target rotation's up axis
+ * (llRot2Up). Two avatar heights, 1.654 m and 1.707 m, sat the same.
  */
 export function sitTargetSpot(offset: Vector, rotation: Rotation): Vector {
-  const up = rotateVector({ x: 0, y: 0, z: 1 }, { ...rotation, z: -rotation.z })
+  const up = rotateVector({ x: 0, y: 0, z: 1 }, rotation)
   return { x: offset.x - SIT_TARGET_DOWN * up.x, y: offset.y - SIT_TARGET_DOWN * up.y, z: offset.z + SIT_TARGET_UP - SIT_TARGET_DOWN * up.z }
 }
 

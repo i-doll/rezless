@@ -21,8 +21,12 @@ default {
   touch_start(integer n) { read(); }
   touch_end(integer n) { llStopAnimation(llGetObjectDesc()); read(); }
   link_message(integer sender, integer n, string str, key id) {
-    llSetLinkPrimitiveParamsFast(llGetNumberOfPrims(), [PRIM_POS_LOCAL, (vector)str]);
-    read();
+    list p = llParseString2List(str, ["|"], []);
+    if (n) llLinkSitTarget(n, (vector)llList2String(p, 0), llEuler2Rot((vector)llList2String(p, 1) * DEG_TO_RAD));
+    else {
+      llSetLinkPrimitiveParamsFast(llGetNumberOfPrims(), [PRIM_POS_LOCAL, (vector)str]);
+      read();
+    }
   }
 }`
 
@@ -41,16 +45,15 @@ async function fixture(height = 1.653822) {
   root.params.size = { x: 0.5, y: 0.5, z: 0.5 }
   linkset.prims[1]!.params.position = { x: 0, y: 1, z: 0 }
   const read = () => { script.fire('touch_start', { num_detected: 1 }); return script }
-  return { world, avatar, script, linkset, root, read }
+  /** Set a sit target as a script does: llLinkSitTarget(link, offset, llEuler2Rot(degrees * DEG_TO_RAD)). */
+  const target = (offset: { x: number; y: number; z: number }, degrees: readonly number[] = [0, 0, 0], link = 1) =>
+    script.fire('link_message', { sender_num: 1, num: link, str: `<${offset.x}, ${offset.y}, ${offset.z}>|<${degrees.join(', ')}>`, id: '' })
+  return { world, avatar, script, linkset, root, read, target }
 }
 
-function euler(x: number, y: number, z: number) {
-  const [cx, sx, cy, sy, cz, sz] = [x, y, z].flatMap(d => [Math.cos(d * Math.PI / 360), Math.sin(d * Math.PI / 360)]) as number[]
-  return {
-    x: sx! * cy! * cz! - cx! * sy! * sz!, y: cx! * sy! * cz! + sx! * cy! * sz!,
-    z: cx! * cy! * sz! - sx! * sy! * cz!, s: cx! * cy! * cz! + sx! * sy! * sz!,
-  }
-}
+// llEuler2Rot of a quarter turn about one axis.
+const QUARTER_X = { x: Math.SQRT1_2, y: 0, z: 0, s: Math.SQRT1_2 }
+const QUARTER_Y = { x: 0, y: Math.SQRT1_2, z: 0, s: Math.SQRT1_2 }
 
 function near(actual: unknown, expected: { x: number; y: number; z: number }) {
   const v = actual as { x: number; y: number; z: number }
@@ -63,7 +66,7 @@ function near(actual: unknown, expected: { x: number; y: number; z: number }) {
 // In-world: a 0.5 m box at <118, 48, 1997.399> with llSitTarget(offset, rot); the
 // avatar (agent size <0.45, 0.6, 1.65382>) sat and the box read the avatar link's
 // PRIM_POS_LOCAL and OBJECT_POS. Each local position is the offset plus <0, 0, 0.4>,
-// less 0.05 m along <0, 0, 1> turned by the target rotation with its z part negated
+// less llRot2Up of the target rotation times 0.05, the LSL wiki's formula
 // (Aditi, SLua Tideland, 2026-12-11).
 describe('a sitter on a sit target', () => {
   it.each([
@@ -81,7 +84,7 @@ describe('a sitter on a sit target', () => {
     [{ x: 0, y: 0, z: 0.35 }, [0, 0, 90], { x: 0, y: 0, z: 0.69995 }],
   ] as const)('offset %o turned %o sits at %o', async (offset, turn, local) => {
     const f = await fixture()
-    f.root.params.sitTarget = { enabled: true, offset: { ...offset }, rotation: euler(...turn) }
+    f.target(offset, turn)
     expect(f.world.userSitAvatar(f.avatar, f.root)).toBe(true)
     f.read()
     near(f.script.global('local'), local)
@@ -113,7 +116,7 @@ describe('the reporter\'s seats', () => {
     [{ x: 0, y: 0, z: -0.35 }, [0, 0, 0], { x: 0, y: 0, z: 0 }],
   ] as const)('offset %o turned %o sits at %o', async (offset, turn, local) => {
     const f = await fixture(1.587574)
-    f.root.params.sitTarget = { enabled: true, offset: { ...offset }, rotation: euler(...turn) }
+    f.target(offset, turn)
     f.world.userSitAvatar(f.avatar, f.root)
     near(f.read().global('local'), local)
   })
@@ -130,7 +133,7 @@ describe('a seated avatar seen by other scripts', () => {
     [{ x: 0, y: 0, z: 0.35 }, [0, 30, 60], { x: -0.025, y: 0, z: 0.70667 }],
   ] as const)('senses and detects a sitter on %o turned %o at its seated position', async (offset, turn, local) => {
     const f = await fixture()
-    f.root.params.sitTarget = { enabled: true, offset: { ...offset }, rotation: euler(...turn) }
+    f.target(offset, turn)
     const { scripts, linkset } = await loadLinkset({ world: f.world, region: 'home', owner: AVATAR, position: { x: 118, y: 50, z: 1998 },
       prims: [{ scripts: [{ name: 'eye', source: { source: `list seen; list touched;
         default {
@@ -152,15 +155,15 @@ describe('a seated avatar seen by other scripts', () => {
 describe('a sitter on a sit target, other seats', () => {
   it('sits the same height above the target for a taller avatar', async () => {
     const f = await fixture(1.70672)
-    f.root.params.sitTarget = { enabled: true, offset: { x: 0, y: 0, z: 0.35 }, rotation: euler(0, 0, 0) }
+    f.target({ x: 0, y: 0, z: 0.35 })
     f.world.userSitAvatar(f.avatar, f.root)
     near(f.read().global('local'), { x: 0, y: 0, z: 0.69995 })
   })
 
   it('shifts the sitter in the frame of a turned root', async () => {
     const f = await fixture()
-    f.root.params.rotation = euler(90, 0, 0)
-    f.root.params.sitTarget = { enabled: true, offset: { x: 0, y: 0, z: 0.35 }, rotation: euler(0, 0, 0) }
+    f.root.params.rotation = QUARTER_X
+    f.target({ x: 0, y: 0, z: 0.35 })
     f.world.userSitAvatar(f.avatar, f.root)
     f.read()
     near(f.script.global('local'), { x: 0, y: 0, z: 0.7 })
@@ -174,8 +177,8 @@ describe('a sitter on a sit target, other seats', () => {
     const f = await fixture()
     const child = f.linkset.prims[1]!
     child.params.position = { x: 0, y: -1, z: -0.04761 }
-    child.params.rotation = euler(0, 90, 0)
-    child.params.sitTarget = { enabled: true, offset: { x: 0, y: 0, z: 0.35 }, rotation: euler(...turn) }
+    child.params.rotation = QUARTER_Y
+    f.target({ x: 0, y: 0, z: 0.35 }, turn, 2)
     f.world.userSitAvatar(f.avatar, child)
     near(f.read().global('local'), local)
   })
@@ -186,7 +189,7 @@ describe('a sitter on a sit target, other seats', () => {
   // and OBJECT_POS the box's position plus <0.2, 0.1, 1>: no shift is added.
   it('takes PRIM_POS_LOCAL on the avatar link as it is', async () => {
     const f = await fixture(1.70672)
-    f.root.params.sitTarget = { enabled: true, offset: { x: 0, y: 0, z: 0.35 }, rotation: euler(0, 0, 0) }
+    f.target({ x: 0, y: 0, z: 0.35 })
     f.world.userSitAvatar(f.avatar, f.root)
     f.script.fire('link_message', { sender_num: 1, num: 0, str: '<0.2, 0.1, 1>', id: AVATAR })
     near(f.script.global('local'), { x: 0.2, y: 0.1, z: 1 })
