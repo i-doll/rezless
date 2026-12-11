@@ -138,6 +138,13 @@ export class RlvSession {
 
   untrack(sourcePrim: string): void { this.issuers.delete(sourcePrim); this.arm() }
 
+  /** An object worn again keeps its issuer and availability under its prim's new key. */
+  rekey(previous: string, key: string): void {
+    for (const map of [this.issuers, this.availability] as Map<string, unknown>[]) {
+      if (map.has(previous)) map.set(key, map.get(previous)).delete(previous)
+    }
+  }
+
   /** A completed detach is separate from disappearance and orphan collection. */
   detached(linkset: Linkset): void {
     if (this.profile !== 'rlva') return

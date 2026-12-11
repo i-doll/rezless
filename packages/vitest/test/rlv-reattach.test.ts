@@ -335,7 +335,9 @@ it('preserves Kokua issuer identities when recovering after a region change', as
   expect(avatar.viewer.restrictions.snapshot().map(rule => rule.rule)).toEqual(profile === 'rlv' ? ['detach'] : [])
   if (profile === 'rlv') {
    expect(recovered).toBe(script.linkset)
-   expect(recovered.prims[0]!.key).toBe(key)
+   // A recovered object is worn again from inventory, so it has a new key; its rules follow it.
+   expect(recovered.prims[0]!.key).not.toBe(key)
+   expect(avatar.viewer.restrictions.snapshot().map(rule => rule.sourcePrim)).toEqual([recovered.prims[0]!.key])
   }
  }
 })

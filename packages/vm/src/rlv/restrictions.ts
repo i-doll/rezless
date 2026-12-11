@@ -65,6 +65,19 @@ export class RlvRestrictions {
   /** Session reset releases state without command notifications. */
   reset(): void { this.rules.clear(); this.avatar = undefined; this.revision++ }
 
+  /** An object worn again keeps its rules under its prim's new key. */
+  rekey(previous: string, key: string): void {
+    const rules = this.rules.get(previous)
+    if (!rules) return
+    this.rules.delete(previous)
+    this.rules.set(key, new Map([...rules].map(([name, entry]) => {
+      const moved = Object.freeze({ ...entry, sourcePrim: key })
+      this.parameters.set(moved, this.parameters.get(entry)!)
+      return [name, moved]
+    })))
+    this.revision++
+  }
+
   /** Frozen copies in emitter and rule insertion order, optionally for one prim. */
   snapshot(sourcePrim?: string): readonly RlvRestriction[] {
     const entries = sourcePrim === undefined ? [...this.rules.values()] : [this.rules.get(sourcePrim)]

@@ -139,6 +139,18 @@ export function getRlvAttachmentReply(linkset: Linkset, viewer: ViewerState,
   return '0' + RLV_ATTACHMENT_POINTS.map(point => occupied.has(point.id) ? '1' : '0').join('')
 }
 
+/** Move each viewer's state for a worn-again object from its old prim keys to its new ones. */
+export function rekeyRlvAttachment(linkset: Linkset, previous: readonly string[]): void {
+  for (const avatar of linkset.world?.avatars ?? []) {
+    const { inventory, restrictions, session } = avatar.viewer
+    inventory.rekeyAttachment(previous[0]!, linkset.prims[0]!.key)
+    linkset.prims.forEach((prim, i) => {
+      restrictions.rekey(previous[i]!, prim.key)
+      session.rekey(previous[i]!, prim.key)
+    })
+  }
+}
+
 /** Save mapped live state before an attachment leaves its World's active objects. */
 export function retainRlvAttachment(linkset: Linkset): void {
   const attachment = linkset.attachment

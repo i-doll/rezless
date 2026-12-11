@@ -1,5 +1,5 @@
 import { deliverObjectReceivedChat } from './rlv/received.js'
-import { retainRlvAttachment } from './rlv/attachments.js'
+import { rekeyRlvAttachment, retainRlvAttachment } from './rlv/attachments.js'
 import { pauseSensors, resumeSensors } from './builtins/sensor.js'
 import { pauseTargets, resumeTargets } from './builtins/targets.js'
 import { flushDamageEvents } from './builtins/damage.js'
@@ -7,6 +7,7 @@ import { playCollisionSounds, playLandSound } from './builtins/collision.js'
 import { copyMovingState, copyPhysicalMotion, duplicatedPhysical, queueMoving, SELECTION_MS, selectMotion, selectPhysical, setVelocity } from './builtins/motion.js'
 import { LATE_TOUCH_START, LinksetClock, SIM_FRAME_MS, cameUp, type QueuedEvent } from './clock.js'
 import { Prim } from './prim.js'
+import { deterministicKey } from './keys.js'
 import { restepRezzedShape } from './prim-params.js'
 import type { Script } from './script.js'
 import { mergeLinksetData, type LinksetDataEntry } from './builtins/linksetdata.js'
@@ -112,6 +113,8 @@ export interface HeldTouch {
 }
 
 /** The scripts on one clock that hold clicks, and the task that raises their next `touch`. */
+let wornAgain = 0
+
 const repeaters = new WeakMap<LinksetClock, { scripts: Set<Script>; cancel?: (() => void) | undefined; at?: number | undefined }>()
 
 function repeater(clock: LinksetClock) {
@@ -484,14 +487,19 @@ export class Linkset {
   /** Point used when the next attachment request specifies point zero. */
   get savedAttachmentPoint(): number { return this.lastAttachmentPoint }
 
-  /** Wear a fixture without a script permission request, as a viewer does. */
+  /**
+   * Wear a fixture without a script permission request, as a viewer does. An object worn again
+   * from inventory gets a new key for every prim. Throws for an avatar that is logged off.
+   */
   attachToAvatar(avatar: string, point: number, temporary = false): void {
+    if (this.world?.avatarOnline(avatar) === false) throw new Error(`attachToAvatar: avatar ${avatar} is logged off`)
     if (this.dead || this.attachment || !this.prims.length) return
     point &= 255
     point = point === 0 ? this.lastAttachmentPoint : point > 55 ? 1 : point
     const order = Math.max(0, ...this.peers.map(l => l.attachment?.order ?? 0)) + 1
     const fromInventory = !this.peers.includes(this)
     if (fromInventory) {
+      this.rekeyFromInventory()
       this.peers.push(this)
       this.recountScripts()
       for (const prim of this.prims) restepRezzedShape(prim.params)
@@ -512,6 +520,12 @@ export class Linkset {
       resumeHeldTouches(script)
     }
     this.applyStoppedPastWearChanges()
+  }
+
+  private rekeyFromInventory(): void {
+    const previous = this.prims.map(prim => prim.key)
+    for (const prim of this.prims) prim.key = deterministicKey(`worn-again/${++wornAgain}`)
+    rekeyRlvAttachment(this, previous)
   }
 
   /**
