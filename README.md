@@ -866,6 +866,24 @@ Map landmark asset UUIDs to `{ region, position }` in `world.landmarks`.
 five seconds. Supply `avatar.home` or the `addAvatar` option `home` to move to
 a virtual destination; without it an authorized home request is recorded only.
 
+`world.logOffAvatar(avatar)` logs an avatar off. A seat it sits on gets
+`changed(CHANGED_LINK)` and its sit target is free again; scripts that hold
+permissions for the avatar keep them. Its worn objects go back to its
+inventory without an `attach` event, and temporary attachments are deleted.
+Its viewer session ends as on a relog, so RLV restrictions and pending replies
+go, and at logon the viewer starts up again as its `viewer` options say.
+Until it logs on, scripts read it as no avatar at all: empty names, a zero
+size, `llGetObjectDetails` `[]`, no `llGetAgentList` entry and nothing for a
+sensor. `llRequestAgentData(key, DATA_ONLINE)` about it answers `"0"` by itself
+0.15 s after the call, and `"1"` once it has logged on again; for an avatar
+that has never logged off, the test still answers.
+`world.logOnAvatar(avatar, { region?, position? })` brings it back
+where it logged off, or where you say. It falls to the ground as after a
+teleport and does not sit again. Two seconds later its worn objects are worn
+again: each script gets `on_rez(0)` and then `attach`, with its variables and
+permissions kept. Each returns `false` when the avatar is already logged off
+or on.
+
 Sitting plays `sit`, or `sit_ground_constrained` on the ground. On a sit
 target the avatar's local position is the target offset plus `<0, 0, 0.4>`,
 less `llRot2Up(rotation) * 0.05` for the target rotation: 0.35 m above an

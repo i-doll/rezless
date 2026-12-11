@@ -378,6 +378,7 @@ export class World {
   readonly objects: WorldEntity[] = []
   readonly avatars: WorldAvatar[] = []
   private nextSittingOrder = 0
+  private entitiesMade = 0
   /** Landmark asset UUID to destination. Inventory landmark items resolve through this map. */
   readonly landmarks = new Map<string, AvatarDestination>()
   readonly parcels: Parcel[] = []
@@ -980,6 +981,11 @@ export class World {
     }
     avatar.region = region
     avatar.position = { ...position }
+    this.arriveInAir(avatar)
+  }
+
+  /** A teleport or logon puts the avatar in the air: it hovers if it flies and falls if not. */
+  private arriveInAir(avatar: WorldAvatar): void {
     if (avatar.info & AGENT_FLYING) {
       // Flying teleports (including ground sits or sit-event llTeleportAgent) keep AGENT_FLYING "Hovering".
       avatar.info = (avatar.info & ~AGENT_WALKING) | AGENT_IN_AIR
@@ -989,6 +995,73 @@ export class World {
     }
     // Non-flying teleports read AGENT_IN_AIR "Falling Down" until landing.
     this.landAvatar(avatar, 'Falling Down')
+  }
+
+  private readonly outfits = new WeakMap<WorldAvatar, Array<{ linkset: Linkset, point: number }>>()
+  private readonly onlineByKey = new Map<string, boolean>()
+
+  /**
+   * @internal Whether the avatar with `key` is logged on, once logOffAvatar or logOnAvatar has
+   * said so; undefined for an avatar that has never logged off.
+   */
+  avatarOnline(key: string): boolean | undefined {
+    return this.onlineByKey.get(key.toLowerCase())
+  }
+  private readonly logons = new WeakMap<WorldAvatar, object>()
+
+  /**
+   * Log `avatar` off. A seat it sits on gets changed(CHANGED_LINK); its worn objects go to
+   * inventory with no attach event, and temporary ones are deleted. Its viewer session ends,
+   * taking its RLV restrictions and pending replies with it. Until it logs on again,
+   * scripts read it as no avatar at all. False if it is logged off already.
+   */
+  logOffAvatar(avatar: WorldAvatar): boolean {
+    const index = this.avatars.indexOf(avatar)
+    if (index < 0) return false
+    this.avatars.splice(index, 1)
+    this.logons.delete(avatar)
+    this.onlineByKey.set(avatar.key.toLowerCase(), false)
+    // Ending the session first keeps the stand below from queueing RLV returns to the seat or ground.
+    avatar.viewer.session.reset()
+    cancelPendingSit(avatar)
+    cancelPendingGroundSit(avatar)
+    this.unseat(avatar, null)
+    regionAnimations(this.clock, avatar.region).delete(avatar.key.toLowerCase())
+    const arrival = this.arrivals.get(avatar)
+    if (arrival) avatar.info |= arrival.bits
+    for (const state of [this.arrivals, this.landings, this.flyingSits, this.departures, this.lingering, this.avatarCameras]) state.delete(avatar)
+    const worn = this.linksets.filter(l => !l.dead && l.attachment?.avatar.toLowerCase() === avatar.key.toLowerCase())
+    for (const linkset of worn) linkset.detachFromAvatar(true)
+    const outfit = (this.outfits.get(avatar) ?? []).concat(worn.filter(l => !l.dead).map(linkset => ({ linkset, point: linkset.savedAttachmentPoint })))
+    this.outfits.set(avatar, outfit)
+    return true
+  }
+
+  /**
+   * Log a logged-off `avatar` on, where it logged off unless `region` and `position` say otherwise.
+   * It falls to the ground, and 2 s later (1.89-2.16 s in SL) its worn objects come back from
+   * inventory with on_rez and then attach. False if it is logged on already.
+   */
+  logOnAvatar(avatar: WorldAvatar, options: { region?: string, position?: Vector } = {}): boolean {
+    if (this.avatars.includes(avatar) || !this.outfits.has(avatar)) return false
+    if (options.position && !Object.values(options.position).every(Number.isFinite)) throw new RangeError('logOnAvatar needs a finite position')
+    if (options.region !== undefined) this.region(options.region)
+    this.avatars.push(avatar)
+    this.onlineByKey.set(avatar.key.toLowerCase(), true)
+    avatar.region = options.region ?? avatar.region
+    avatar.position = { ...(options.position ?? avatar.position) }
+    avatar.info &= ~CLEARED_ON_DEPARTURE
+    this.arriveInAir(avatar)
+    avatar.viewer.session.login()
+    const world = this
+    const logon = {}
+    this.logons.set(avatar, logon)
+    this.clock.scheduleTask({ get dead() { return world.logons.get(avatar) !== logon } }, this.clock.now + 2000, () => {
+      const outfit = this.outfits.get(avatar) ?? []
+      this.outfits.set(avatar, [])
+      for (const { linkset, point } of outfit) if (!linkset.dead) linkset.attachToAvatar(avatar.key, point)
+    })
+    return true
   }
 
   /** Mask AGENT_ATTACHMENTS and AGENT_SCRIPTED for 0.35 s (0.34-0.38 s in SL) after a cross-region teleport arrival. */
@@ -1025,8 +1098,9 @@ export class World {
 
   private entity(opts: WorldObjectOptions): WorldEntity {
     this.region(opts.region)
+    const index = this.entitiesMade++
     return {
-      key: opts.key ?? deterministicKey(`world/entity/${this.objects.length + this.avatars.length}`),
+      key: opts.key ?? deterministicKey(`world/entity/${index}`),
       name: opts.name ?? 'Object', region: opts.region,
       position: { ...(opts.position ?? ZERO_VECTOR) },
       rotation: { ...(opts.rotation ?? ZERO_ROTATION) },
