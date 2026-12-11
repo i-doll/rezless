@@ -110,6 +110,36 @@ describe('wearing an object again', () => {
   })
 })
 
+describe('scripts in an object worn again', () => {
+  // https://wiki.secondlife.com/wiki/LlMoveToTarget
+  // https://wiki.secondlife.com/wiki/LlStopMoveToTarget
+  it('can still stop a move target they set before the detach', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    world.addAvatar({ region: 'home', key: OWNER, username: 'owner.resident', position: { x: 128, y: 128, z: 25 } })
+    const { linkset, scripts } = await loadLinkset({ world, region: 'home', owner: OWNER, prims: [{ scripts: [{ name: 'mover',
+      source: { source: `default { link_message(integer s, integer n, string m, key k) {
+        if (m == "go") llMoveToTarget(<130.0, 128.0, 25.0>, 1.0); else llStopMoveToTarget(); } }` } }] }] })
+    const script = scripts['mover']!
+    script.start()
+    linkset.attachToAvatar(OWNER, 6)
+    const send = (str: string) => {
+      script.fire('link_message', { sender_num: 1, num: 0, str, id: '' })
+      linkset.advanceTime(100)
+    }
+    send('go')
+    expect(linkset.prims[0]!.targetMotion.move).not.toBeNull()
+    const key = linkset.prims[0]!.key
+    linkset.detachFromAvatar()
+    linkset.attachToAvatar(OWNER, 6)
+    linkset.advanceTime(100)
+    expect(linkset.prims[0]!.key).not.toBe(key)
+    expect(linkset.prims[0]!.targetMotion.move?.owner.prim).toBe(linkset.prims[0]!.key)
+    send('stop')
+    expect(linkset.prims[0]!.targetMotion.move).toBeNull()
+  })
+})
+
 describe('attachToAvatar', () => {
   it('throws for an avatar that is logged off', async () => {
     const f = await fixture()
