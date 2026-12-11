@@ -20,8 +20,6 @@ const decode = s => s
 if (!request.subjectExists(DOC)) result({entities: {}, missingInputs: [DOC]})
 else {
   const entities = {}
-  const relationships = []
-  const contains = (from, to) => relationships.push({id: `contains:${from}->${to}`, kind: 'contains', from, to})
 
   for (const line of readFileSync(join(request.root, DOC), 'utf8').split('\n')) {
     const cells = line.split(' | ')
@@ -31,21 +29,19 @@ else {
     const profile = PROFILES.find(p => profileText.startsWith(p.prefix))
     if (!profile) throw new Error(`Unknown profile in ${DOC}: ${profileText}`)
     const form = decode(cells[2])
-    const support = cells[3].trim()
     const comparison = cells[4].trim()
 
-    const profileId = `profile:${profile.id}`
-    entities[profileId] ??= {kind: 'profile', label: profileText, data: {}, evidence: [{kind: 'file', source: DOC}]}
-    const contractId = `${profile.id}/contract:${contract}`
-    if (!entities[contractId]) {
-      entities[contractId] = {kind: 'contract', label: contract, data: {comparison}, evidence: [{kind: 'file', source: DOC}]}
-      contains(profileId, contractId)
+    const id = `form:${contract}:${form}`
+    const entity = entities[id] ??= {
+      kind: 'form',
+      label: form,
+      data: {contract, kokua: null, rlva: null, comparison},
+      evidence: [{kind: 'file', source: DOC}],
     }
-    const formId = `${profile.id}/form:${contract}:${form}`
-    if (entities[formId]) throw new Error(`Duplicate RLV form row: ${formId}`)
-    entities[formId] = {kind: support, label: form, data: {value: 1, contract, profile: profile.id}, evidence: [{kind: 'file', source: DOC}]}
-    contains(contractId, formId)
+    if (entity.data[profile.id] !== null) throw new Error(`Duplicate RLV form row: ${profile.id} ${id}`)
+    entity.data[profile.id] = cells[3].trim()
+    if (entity.data.comparison !== comparison) entity.data.comparison = `${entity.data.comparison}; ${comparison}`
   }
 
-  result({schema: 'treemap/v0', entities, relationships})
+  result({schema: 'graph/v0', entities, relationships: []})
 }

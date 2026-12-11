@@ -1,0 +1,737 @@
+{
+  "format": "projections.scenarios",
+  "version": 0,
+  "title": "RLV/RLVa coverage",
+  "renderer": "rlv-coverage",
+  "scenarios": [
+    {
+      "id": "pay-enforced",
+      "title": "Kokua RLV starts enforcing @pay",
+      "description": "The pay form moves from unsupported to enforced in the Kokua profile.",
+      "before": {
+        "protocolVersion": 0,
+        "schema": "graph/v0",
+        "entities": [
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "buy",
+              "kokua": "unsupported",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:buy:@buy=n|add|y|rem",
+            "kind": "form",
+            "label": "@buy=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "pay",
+              "kokua": "unsupported",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:pay:@pay=n|add|y|rem",
+            "kind": "form",
+            "label": "@pay=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "setgroup",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:setgroup:@setgroup=n|add|y|rem",
+            "kind": "form",
+            "label": "@setgroup=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "setgroup",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:setgroup:@setgroup[:<option>]=force",
+            "kind": "form",
+            "label": "@setgroup[:<option>]=force"
+          }
+        ],
+        "relationships": []
+      },
+      "after": {
+        "protocolVersion": 0,
+        "schema": "graph/v0",
+        "entities": [
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "buy",
+              "kokua": "unsupported",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:buy:@buy=n|add|y|rem",
+            "kind": "form",
+            "label": "@buy=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "pay",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:pay:@pay=n|add|y|rem",
+            "kind": "form",
+            "label": "@pay=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "setgroup",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:setgroup:@setgroup=n|add|y|rem",
+            "kind": "form",
+            "label": "@setgroup=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "setgroup",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:setgroup:@setgroup[:<option>]=force",
+            "kind": "form",
+            "label": "@setgroup[:<option>]=force"
+          }
+        ],
+        "relationships": []
+      }
+    },
+    {
+      "id": "sitground-added",
+      "title": "A new seating form",
+      "description": "From #465: @sitground=force is added for both profiles.",
+      "before": {
+        "protocolVersion": 0,
+        "schema": "graph/v0",
+        "entities": [
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@getsitid[:<option>]=<channel>",
+            "kind": "form",
+            "label": "@getsitid[:<option>]=<channel>"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@sit=n|add|y|rem",
+            "kind": "form",
+            "label": "@sit=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@sit[:<option>]=force",
+            "kind": "form",
+            "label": "@sit[:<option>]=force"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@sittp[:<option>]=n|add|y|rem",
+            "kind": "form",
+            "label": "@sittp[:<option>]=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@unsit=force",
+            "kind": "form",
+            "label": "@unsit=force"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@unsit=n|add|y|rem",
+            "kind": "form",
+            "label": "@unsit=n|add|y|rem"
+          }
+        ],
+        "relationships": []
+      },
+      "after": {
+        "protocolVersion": 0,
+        "schema": "graph/v0",
+        "entities": [
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@getsitid[:<option>]=<channel>",
+            "kind": "form",
+            "label": "@getsitid[:<option>]=<channel>"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@sit=n|add|y|rem",
+            "kind": "form",
+            "label": "@sit=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@sit[:<option>]=force",
+            "kind": "form",
+            "label": "@sit[:<option>]=force"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@sitground[:<option>]=force",
+            "kind": "form",
+            "label": "@sitground[:<option>]=force"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@sittp[:<option>]=n|add|y|rem",
+            "kind": "form",
+            "label": "@sittp[:<option>]=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@unsit=force",
+            "kind": "form",
+            "label": "@unsit=force"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@unsit=n|add|y|rem",
+            "kind": "form",
+            "label": "@unsit=n|add|y|rem"
+          }
+        ],
+        "relationships": []
+      }
+    },
+    {
+      "id": "snapshot",
+      "title": "Forms one profile lacks",
+      "extraction": {
+        "protocolVersion": 0,
+        "schema": "graph/v0",
+        "entities": [
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "pay",
+              "kokua": "unsupported",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:pay:@pay=n|add|y|rem",
+            "kind": "form",
+            "label": "@pay=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@getsitid[:<option>]=<channel>",
+            "kind": "form",
+            "label": "@getsitid[:<option>]=<channel>"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@sit=n|add|y|rem",
+            "kind": "form",
+            "label": "@sit=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@sit[:<option>]=force",
+            "kind": "form",
+            "label": "@sit[:<option>]=force"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@sitground[:<option>]=force",
+            "kind": "form",
+            "label": "@sitground[:<option>]=force"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@sittp[:<option>]=n|add|y|rem",
+            "kind": "form",
+            "label": "@sittp[:<option>]=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@unsit=force",
+            "kind": "form",
+            "label": "@unsit=force"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "seating",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:seating:@unsit=n|add|y|rem",
+            "kind": "form",
+            "label": "@unsit=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "touch",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:touch:@fartouch[:<option>]=n|add|y|rem",
+            "kind": "form",
+            "label": "@fartouch[:<option>]=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "touch",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:touch:@touchall=n|add|y|rem",
+            "kind": "form",
+            "label": "@touchall=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "touch",
+              "kokua": "enforced",
+              "rlva": null
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:touch:@touchattach=n|add|y|rem",
+            "kind": "form",
+            "label": "@touchattach=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "touch",
+              "kokua": null,
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:touch:@touchattach[:<option>]=n|add|y|rem",
+            "kind": "form",
+            "label": "@touchattach[:<option>]=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "touch",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:touch:@touchattachother[:<option>]=n|add|y|rem",
+            "kind": "form",
+            "label": "@touchattachother[:<option>]=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "touch",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:touch:@touchattachself=n|add|y|rem",
+            "kind": "form",
+            "label": "@touchattachself=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "touch",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:touch:@touchfar[:<option>]=n|add|y|rem",
+            "kind": "form",
+            "label": "@touchfar[:<option>]=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "touch",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:touch:@touchhud[:<option>]=n|add|y|rem",
+            "kind": "form",
+            "label": "@touchhud[:<option>]=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "touch",
+              "kokua": "enforced",
+              "rlva": null
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:touch:@touchhud_sec[:<option>]=n|add|y|rem",
+            "kind": "form",
+            "label": "@touchhud_sec[:<option>]=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "touch",
+              "kokua": "enforced",
+              "rlva": "enforced"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:touch:@touchworld[:<option>]=n|add|y|rem",
+            "kind": "form",
+            "label": "@touchworld[:<option>]=n|add|y|rem"
+          },
+          {
+            "data": {
+              "comparison": "confirmed difference",
+              "contract": "touch",
+              "kokua": "enforced",
+              "rlva": null
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "docs/rlv-coverage.md"
+              }
+            ],
+            "id": "form:touch:@touchworld_sec[:<option>]=n|add|y|rem",
+            "kind": "form",
+            "label": "@touchworld_sec[:<option>]=n|add|y|rem"
+          }
+        ],
+        "relationships": []
+      }
+    }
+  ]
+}
