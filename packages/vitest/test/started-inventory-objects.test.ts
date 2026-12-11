@@ -193,6 +193,9 @@ describe('the first run of a started object', () => {
   }
 
   // https://wiki.secondlife.com/wiki/LlGetRegionName
+  // In-world (Aditi, SLua Tideland, 2026-12-11): a box saved llGetRegionName() in state_entry
+  // ("SLua Tideland"), was taken and rezzed nearby, and on_rez reported saved=SLua Tideland
+  // now=SLua Tideland, with state_entry not run again.
   it("reads the rezzer's region in state_entry", async () => {
     const { child } = await rezzed(lsl(`string region;
       default { state_entry() { region = llGetRegionName(); } on_rez(integer p) { llOwnerSay(region + " " + llGetRegionName()); } }`))
