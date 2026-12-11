@@ -433,6 +433,22 @@ savedLinkset })` supplies an existing linkset instead of an inline definition.
 Either way, `llGetInventoryCreator` on the item reads the creator of the
 object's root prim.
 
+An object definition's scripts haven't run yet, so a rez runs each one's
+`state_entry` (or SLua top level) and then `on_rez`. Add `started: true` to save
+it as an object taken from the world instead: its scripts run once with real
+builtins when the definition loads, owned by the rezzer's owner but outside any
+region, keeping the globals, state, listens and timers that leaves, and a rez
+then runs only `on_rez`. What they logged in that
+first run doesn't appear in the rezzed copy.
+
+```ts
+payload: { started: true, prims: [/* … */] }
+```
+
+A linkset you load and start yourself works the same way: save
+`loaded.linkset.copy()` in an item made with `makeInventoryItem`, after mocking
+or driving its scripts as the test needs.
+
 Give an object definition an `experience` to compile its scripts with one, so
 the rezzed copy can use experience functions such as
 `llRequestExperiencePermissions` and `llAttachToAvatarTemp`:
