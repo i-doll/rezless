@@ -319,6 +319,13 @@ same way with `copy.startAll`. An object
 rezzed from inventory runs all its scripts' `on_rez` handlers together, so
 each script gets the link messages the others send from `on_rez`.
 
+To test a rezzed object that turns up late, as on a lagging region, set
+`linkset.rezLag` to a number of milliseconds on the rezzing object. The
+object and its `on_rez` then come that much later than without the lag, and
+the rezzer's `object_rez` comes with them, in the same order. Each rez call
+still returns the new object's key at once, and a no-copy item still leaves
+inventory at the call.
+
 `scripts` is a flat name → `Script` lookup keyed by inventory name; duplicate
 names across prims throw to prevent silent overwrites. Each `Script` is the
 same handle described above, so all matchers, mocks, and inspectors keep

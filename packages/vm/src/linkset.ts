@@ -424,6 +424,12 @@ export class Linkset {
   /** Temporary objects expire after 60 seconds of virtual time. */
   expiresAt: number | undefined
   rezCounter = 0
+  /**
+   * How many milliseconds later than without lag the objects this one rezzes turn up, as on a
+   * lagging region: object_rez and on_rez come then, in their usual order. A rez call still
+   * returns the key at once, and a no-copy item still leaves inventory at the call. 0 by default.
+   */
+  rezLag = 0
   readonly world?: World
   private rezRegion: string | undefined
   readonly startParameter: number
