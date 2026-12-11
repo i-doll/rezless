@@ -848,9 +848,13 @@ Map landmark asset UUIDs to `{ region, position }` in `world.landmarks`.
 five seconds. Supply `avatar.home` or the `addAvatar` option `home` to move to
 a virtual destination; without it an authorized home request is recorded only.
 
-The model does not simulate avatar skeleton offsets, occupied avatar links in
+Sitting plays `sit`, or `sit_ground_constrained` on the ground. On a sit
+target the avatar sits 0.4 m above the target offset, less 0.05 m along the
+target rotation's up axis: 0.35 m above an unturned target.
+
+The model does not simulate other avatar skeleton offsets, occupied avatar links in
 prim counts, parcel access/routing, group land powers, teleport throttles,
-viewer smoothing, or network failures. Sitting does not choose animations.
+viewer smoothing, or network failures.
 Successful forced seating needs an experience-enabled parcel for in-world
 validation. Cross-region and real
 home success were not probed because i Doll must stay in SLua Tideland.

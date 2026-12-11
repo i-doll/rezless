@@ -9,6 +9,18 @@ const BEHIND_AVATAR = 3
 const ABOVE_AVATAR = 1.94
 const SIDES = 9
 const ROUND = 0.01 + 1e-6
+const SIT_TARGET_UP = 0.4
+const SIT_TARGET_DOWN = 0.05
+
+/**
+ * Where a sit target seats an avatar, in the seat prim's frame: the target
+ * offset, 0.4 m up, less 0.05 m along the up axis of the target rotation with
+ * its z part negated. Two avatar heights, 1.654 m and 1.707 m, sat the same.
+ */
+export function sitTargetSpot(offset: Vector, rotation: Rotation): Vector {
+  const up = rotateVector({ x: 0, y: 0, z: 1 }, { ...rotation, z: -rotation.z })
+  return { x: offset.x - SIT_TARGET_DOWN * up.x, y: offset.y - SIT_TARGET_DOWN * up.y, z: offset.z + SIT_TARGET_UP - SIT_TARGET_DOWN * up.z }
+}
 
 /** Where a viewer's camera rests by default, in region coordinates. */
 export function defaultCamera(avatar: { position: Vector; rotation: Rotation }): Vector {

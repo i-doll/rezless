@@ -24,6 +24,9 @@ const CHILD_POS = { x: 0.229813, y: 0.398047, z: -0.385672 }
 const CHILD_ROT = { x: -0.196628, y: 0.463827, z: -0.360042, s: 0.785221 }
 const TARGET = { x: 0.3, y: 0.2, z: 0.75 }
 const TARGET_ROT = { x: Math.sin(0.25), y: 0, z: 0, s: Math.cos(0.25) }
+// Where the avatar sits on that target: 0.4 m up, less 0.05 m along the target's
+// up axis with z negated (sit-target-placement.test.ts).
+const SEATED = { x: 0.3, y: 0.2 + 0.05 * Math.sin(0.5), z: 0.75 + 0.4 - 0.05 * Math.cos(0.5) }
 
 const CHANGED_COLOR = 2
 const CHANGED_LINK = 32
@@ -309,16 +312,15 @@ describe('reading an avatar link with llGetLinkPrimitiveParams', () => {
   // to the root, and PRIM_POSITION and PRIM_ROTATION the same as OBJECT_POS and
   // OBJECT_ROT: root position + local position turned by the root, and local
   // rotation times the root's (measured with the rolled root of this fixture).
-  // Second Life also seats an avatar above its sit target by an amount that
-  // depends on the avatar (0.35 m here); the fixture seats it on the target.
-  // So the position literals below are derived from the measured formulas with
-  // that offset left out, not read in-world. The rotations are measured.
+  // The avatar sits at SEATED, above its sit target (sit-target-placement.test.ts),
+  // so the position literals below are derived from the measured formulas, not
+  // read in-world. The rotations are measured.
   it('reads name, size and placement', async () => {
     const f = await fixture('out = llGetLinkPrimitiveParams(a, [PRIM_NAME, PRIM_DESC, PRIM_SIZE, PRIM_POS_LOCAL, PRIM_ROT_LOCAL, PRIM_POSITION, PRIM_ROTATION]) + llGetObjectDetails(A, [OBJECT_POS, OBJECT_ROT]);')
     f.sit()
-    const position = near({ x: 116.159808, y: 49.765499, z: 20.782285 })
+    const position = near({ x: 116.147822, y: 49.552492, z: 21.068433 })
     const rotation = near({ x: 0.544658, y: -0.025598, z: 0.25755, s: 0.797722 })
-    expect(f.touch()).toEqual(['Test Resident', '', SIZE, TARGET, near(TARGET_ROT), position, rotation, position, rotation])
+    expect(f.touch()).toEqual(['Test Resident', '', SIZE, near(SEATED), near(TARGET_ROT), position, rotation, position, rotation])
   })
 
   // In-world: with the root, child link 2 and sit target of this fixture, the
@@ -326,17 +328,16 @@ describe('reading an avatar link with llGetLinkPrimitiveParams', () => {
   // -0.463602, 0.809457> (sit target rotation times the child's local rotation)
   // and PRIM_ROTATION <0.224224, 0.409480, -0.104557, 0.878133> (that times the
   // root's). Its PRIM_POS_LOCAL was relative to the root: the child's position
-  // plus the target offset turned by the child, plus the avatar's own offset.
-  // The position literals here are derived and leave that offset out; the
-  // rotation literals are the measured ones.
+  // plus SEATED turned by the child. The position literals here are derived;
+  // the rotation literals are the measured ones.
   // Without a sit target Second Life stands the avatar upright on the prim's
   // surface instead (measured on a rolled child: region rotation a plain yaw,
   // position above the prim). The fixture does not model that placement.
   it('reads placement relative to the root when seated on a child', async () => {
     const f = await fixture('out = llGetLinkPrimitiveParams(a, [PRIM_POS_LOCAL, PRIM_ROT_LOCAL, PRIM_POSITION, PRIM_ROTATION]) + [llAvatarOnLinkSitTarget(2)];', { prims: 3, target: 'child' })
     f.sit()
-    expect(f.touch()).toEqual([near({ x: 1.05206, y: 0.28748, z: -0.320974 }), near({ x: 0.003751, y: 0.360332, z: -0.463602, s: 0.809457 }),
-      near({ x: 116.76737, y: 50.799998, z: 20.252276 }), near({ x: 0.224224, y: 0.40948, z: -0.104557, s: 0.878133 }), AVATAR])
+    expect(f.touch()).toEqual([near({ x: 1.371067, y: 0.294409, z: -0.161027 }), near({ x: 0.003751, y: 0.360332, z: -0.463602, s: 0.809457 }),
+      near({ x: 117.040174, y: 50.823969, z: 20.481186 }), near({ x: 0.224224, y: 0.40948, z: -0.104557, s: 0.878133 }), AVATAR])
   })
 
   // In-world: these rules read the same on every seated avatar link.
@@ -425,7 +426,7 @@ describe('reading an avatar link with llGetLinkPrimitiveParams', () => {
   it('reaches the avatar through PRIM_LINK_TARGET and nothing past it', async () => {
     const f = await fixture('out = llGetLinkPrimitiveParams(LINK_THIS, [PRIM_LINK_TARGET, a, PRIM_POS_LOCAL, PRIM_NAME]) + ["|"] + llGetLinkPrimitiveParams(a + 1, [PRIM_NAME]) + llGetPrimitiveParams([PRIM_LINK_TARGET, a, PRIM_NAME]);')
     f.sit()
-    expect(f.touch()).toEqual([TARGET, 'Test Resident', '|', 'Test Resident'])
+    expect(f.touch()).toEqual([near(SEATED), 'Test Resident', '|', 'Test Resident'])
   })
 })
 
@@ -455,8 +456,8 @@ describe('moving a sitter with llSetLinkPrimitiveParamsFast', () => {
     const f = await fixture(`llSetLinkPrimitiveParamsFast(a, [PRIM_ROT_LOCAL, llEuler2Rot(<0.3, 0.6, 0.9>)]); llSleep(0.5); ${READ}`)
     f.sit()
     const turned = near({ x: 0.417917, y: 0.022162, z: 0.700254, s: 0.578359 })
-    const position = near({ x: 116.159808, y: 49.765499, z: 20.782285 })
-    expect(f.touch()).toEqual([TARGET, near({ x: 0.255649, y: 0.201015, z: 0.450638, s: 0.831362 }), position, turned, position, turned])
+    const position = near({ x: 116.147822, y: 49.552492, z: 21.068433 })
+    expect(f.touch()).toEqual([near(SEATED), near({ x: 0.255649, y: 0.201015, z: 0.450638, s: 0.831362 }), position, turned, position, turned])
   })
 
   // In-world: PRIM_POSITION <0.5, 0.25, 2> on the avatar link read back as
@@ -559,7 +560,7 @@ describe('moving a sitter with llSetLinkPrimitiveParamsFast', () => {
       out = llGetLinkPrimitiveParams(a, [PRIM_NAME, PRIM_DESC, PRIM_SIZE, PRIM_POS_LOCAL])
         + llGetLinkPrimitiveParams(1, [PRIM_NAME, PRIM_DESC, PRIM_SIZE, PRIM_COLOR, 0, PRIM_TEXT, PRIM_PHANTOM]);`)
     f.sit()
-    expect(f.touch()).toEqual(['Test Resident', '', SIZE, TARGET,
+    expect(f.touch()).toEqual(['Test Resident', '', SIZE, near(SEATED),
       'Root', '', { x: 0.5, y: 0.5, z: 0.5 }, { x: 1, y: 1, z: 1 }, 1, '', ZERO, 1, 0])
     f.linkset.advanceTime(100)
     expect(f.script.global('log')).toEqual([CHANGED_LINK, 1, 2])
@@ -618,7 +619,7 @@ describe('moving a sitter with llSetLinkPrimitiveParamsFast', () => {
       out = llGetLinkPrimitiveParams(a, [PRIM_POS_LOCAL, PRIM_ROT_LOCAL]) + [llAvatarOnLinkSitTarget(2)];`, { prims: 3, target: 'child' })
     f.sit()
     const before = { ...f.avatar.position }
-    expect(f.touch()).toEqual([near({ x: 1.05206, y: 0.28748, z: -0.320974 }), near({ x: 0.003751, y: 0.360332, z: -0.463602, s: 0.809457 }), AVATAR])
+    expect(f.touch()).toEqual([near({ x: 1.371067, y: 0.294409, z: -0.161027 }), near({ x: 0.003751, y: 0.360332, z: -0.463602, s: 0.809457 }), AVATAR])
     expect(f.avatar.position).toEqual(before)
   })
 
@@ -639,14 +640,14 @@ describe('moving a sitter with llSetLinkPrimitiveParamsFast', () => {
   // A DEBUG_CHANNEL listener heard no message for any of these lists, on the
   // avatar link or on a prim, so what is said for them is not pinned here.
   it.each([
-    ['PRIM_POS_LOCAL', TARGET, near(TARGET_ROT)],
-    ['PRIM_POS_LOCAL, "bad"', TARGET, near(TARGET_ROT)],
-    ['PRIM_ROT_LOCAL, llEuler2Rot(<0, 0, PI_BY_TWO>), PRIM_ROTATION', TARGET, near(yaw(90))],
+    ['PRIM_POS_LOCAL', near(SEATED), near(TARGET_ROT)],
+    ['PRIM_POS_LOCAL, "bad"', near(SEATED), near(TARGET_ROT)],
+    ['PRIM_ROT_LOCAL, llEuler2Rot(<0, 0, PI_BY_TWO>), PRIM_ROTATION', near(SEATED), near(yaw(90))],
     ['PRIM_POS_LOCAL, <0, 0, 1.25>, 9999, PRIM_ROT_LOCAL, ZERO_ROTATION', { x: 0, y: 0, z: 1.25 }, near(TARGET_ROT)],
     ['PRIM_POS_LOCAL, <0, 0, 1.25>, PRIM_ROT_LOCAL', { x: 0, y: 0, z: 1.25 }, near(TARGET_ROT)],
     ['PRIM_POS_LOCAL, <0, 0, 1.25>, PRIM_ROT_LOCAL, "bad"', { x: 0, y: 0, z: 1.25 }, near(TARGET_ROT)],
-    ['9999, PRIM_POS_LOCAL, <0, 0, 1.25>', TARGET, near(TARGET_ROT)],
-    ['PRIM_ROT_LOCAL, <0, 0, 0, 0>', TARGET, IDENTITY],
+    ['9999, PRIM_POS_LOCAL, <0, 0, 1.25>', near(SEATED), near(TARGET_ROT)],
+    ['PRIM_ROT_LOCAL, <0, 0, 0, 0>', near(SEATED), IDENTITY],
   ])('applies what it can of the cut-short or malformed list [%s]', async (rules, position, rotation) => {
     const f = await fixture(`llSetLinkPrimitiveParamsFast(a, [${rules}]); out = llGetLinkPrimitiveParams(a, [PRIM_POS_LOCAL, PRIM_ROT_LOCAL]);`)
     f.sit()
@@ -666,7 +667,7 @@ describe('moving a sitter with llSetLinkPrimitiveParamsFast', () => {
       llSetLinkPrimitiveParamsFast(a + 1, [PRIM_POS_LOCAL, <0, 0, 3>]);
       out += llGetLinkPrimitiveParams(3, [PRIM_POS_LOCAL]) + llGetLinkPrimitiveParams(a, [PRIM_POS_LOCAL]);`, { prims: 3 })
     f.sit()
-    expect(f.touch()).toEqual([{ x: 0, y: 0.5, z: 2 }, TARGET, { x: 0, y: -0.5, z: 2.5 }, TARGET])
+    expect(f.touch()).toEqual([{ x: 0, y: 0.5, z: 2 }, near(SEATED), { x: 0, y: -0.5, z: 2.5 }, near(SEATED)])
   })
 
   // In-world: on a seated lone box [PRIM_DESC, d] set the box's description
@@ -736,7 +737,7 @@ describe('other link functions on an avatar link', () => {
       out = llGetLinkPrimitiveParams(1, [PRIM_TEXTURE, 0, PRIM_SIT_TARGET]) + [llGetLinkSitFlags(a)] + llGetLinkPrimitiveParams(a, [PRIM_POS_LOCAL, PRIM_SIT_TARGET, PRIM_SIT_FLAGS]);`)
     f.sit()
     const before = f.root.params.faces[0]!.texture
-    expect(f.touch()).toEqual([before, { x: 1, y: 1, z: 0 }, ZERO, 0, 1, near(TARGET), near(TARGET_ROT), 0, TARGET, 0, ZERO, IDENTITY, 2])
+    expect(f.touch()).toEqual([before, { x: 1, y: 1, z: 0 }, ZERO, 0, 1, near(TARGET), near(TARGET_ROT), 0, near(SEATED), 0, ZERO, IDENTITY, 2])
     f.linkset.advanceTime(100)
     expect(f.script.global('log')).toEqual([CHANGED_LINK, 1, 2])
   })
@@ -884,8 +885,8 @@ describe('removing an avatar link', () => {
     f.touch()
     f.script.grantPermissions()
     f.linkset.advanceTime(100)
-    expect(f.touch()).toEqual([5, 'Extra', f.linkset.prims[3]!.key, AVATAR, near(TARGET), near(TARGET_ROT),
-      near({ x: 116.159808, y: 49.765499, z: 20.782285 }), near({ x: 0.544658, y: -0.025598, z: 0.25755, s: 0.797722 })])
+    expect(f.touch()).toEqual([5, 'Extra', f.linkset.prims[3]!.key, AVATAR, near(SEATED), near(TARGET_ROT),
+      near({ x: 116.147822, y: 49.552492, z: 21.068433 }), near({ x: 0.544658, y: -0.025598, z: 0.25755, s: 0.797722 })])
     expect(f.avatar.sittingOn).toBe(f.root)
   })
 
