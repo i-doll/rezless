@@ -155,6 +155,24 @@ describe('URLs of a worn object', () => {
     expect(f.status()).toBe(404)
   })
 
+  // In-world (Aditi, SLua Tideland, two avatars, 2026-12-11): fivebot wore a URL holder and logged
+  // off while i doll's object and an outside client requested the URL every second. It answered 200
+  // until the logout and 404 within about a second of it. Logged on again, the holder got on_rez
+  // and attach with the URL gone, and the old URL still answered 404.
+  it('releases the URL at once when the wearer logs off, and it stays gone after the log on', async () => {
+    const f = await fixture()
+    f.linkset.attachToAvatar(OWNER, 5)
+    f.advance(100)
+    expect(f.world.logOffAvatar(f.avatar)).toBe(true)
+    expect(f.script.urls).toEqual([])
+    expect(f.status()).toBe(404)
+    expect(f.world.logOnAvatar(f.avatar)).toBe(true)
+    f.advance(2500)
+    expect(f.log()).toEqual(['granted', 'attach 1', 'on_rez 20000', 'attach 1'])
+    expect(f.script.urls).toEqual([])
+    expect(f.status()).toBe(404)
+  })
+
   it('keeps the URL over a teleport within the region', async () => {
     const f = await fixture()
     f.linkset.attachToAvatar(OWNER, 5)
