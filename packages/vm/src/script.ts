@@ -2084,7 +2084,7 @@ export class Script {
       if (state === 'refused') continue
       const text = state === 'shuts' ? FLOOD : line
       const shown = state === 'shuts' ? FLOOD : lineShown
-      this.state.chat.push({ channel: DEBUG_CHANNEL, text: ownerErrorText(this.host, shown), type: 'say' })
+      this.state.chat.push({ channel: DEBUG_CHANNEL, text: ownerErrorText(this.host, shown), type: 'say', time: this.now })
       this.linkset.routeChat(this.host, 'say', DEBUG_CHANNEL, text)
     }
   }

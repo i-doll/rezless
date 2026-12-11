@@ -992,7 +992,7 @@ export class Linkset {
     str: string,
     id: string,
   ): void {
-    this.linkedMessages.push({ target, num, str, id })
+    this.linkedMessages.push({ target, num, str, id, time: this.clock.now })
     const targets = this.resolveTargets(senderLink, target)
     const at = this.clock.now
     for (const p of targets) {

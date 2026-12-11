@@ -181,7 +181,7 @@ s.running                                       // false while paused via llSetS
 s.crashed                                       // true after a run-time error, until a reset, a save of the script or a rez brings it back
 s.global(name)                                  // read a script global
 s.setGlobal(name, value)                        // seed a script global
-s.chat                                          // [{ channel, text, type, to?, from? }, ...]
+s.chat                                          // [{ channel, text, type, to?, from?, time }, ...]; time is virtual ms
 s.calls                                         // [{ name, args, returned }, ...]
                                                 // args as the script passed them: an SLua ll index stays 1-based
                                                 // (a mock still gets LSL's 0-based index)
@@ -197,12 +197,12 @@ s.autoGrantPermissions = 'none'                 // 'sl' (default), 'none', or (r
 s.experience                                    // the Experience the script was given, or null
 s.experienceRequests                            // [{ agent, answered }] from llRequestExperiencePermissions
 s.teleportRequests                              // teleport attempts, including denials, with time and destination
-s.dialogs                                       // [{ kind, agent, message, buttons, channel, objectKey, answered }]
+s.dialogs                                       // [{ kind, agent, message, buttons, channel, objectKey, time, answered }]; time is virtual ms
 s.controls                                      // llTakeControls arguments: { controls, accept, passOn } or null
 s.cameraParams                                  // ReadonlyMap of llSetCameraParams rule -> value
 s.getPlayingAnimations(avatar)                   // snapshot of playing animation UUIDs, sorted by UUID
 s.listens                                       // [{ handle, channel, name, key, message, active }]
-s.linkedMessages                                // [{ target, num, str, id }] sent by THIS script
+s.linkedMessages                                // [{ target, num, str, id, time }] sent by THIS script; time is virtual ms
 s.clearLinkedMessages()                         // drop captured llMessageLinked entries
 s.linksetData                                   // ReadonlyMap<string, { value, password }> (shared LSD store)
 s.seedLinksetData(entries)                      // pre-populate LSD without firing events
@@ -294,7 +294,7 @@ linkset.touch(2, { face: 0, st: { x: 0.5, y: 0.5, z: 0 }, hold: 1_500, avatar: {
 linkset.press(2, { avatar: { key: 'k', name: 'Alice' } })
 linkset.release({ key: 'k' })           // hold a click until its release, to overlap avatars'
                                         //   clicks in any order; advance time to run the events
-linkset.linkedMessages                  // every llMessageLinked across the linkset
+linkset.linkedMessages                  // [{ target, num, str, id, time }]: every llMessageLinked across the linkset; time is virtual ms
 linkset.clearLinkedMessages()
 linkset.clock.now                       // current virtual time in ms
 linkset.clock.pendingEvents()           // snapshot of queued one-shot events:

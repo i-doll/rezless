@@ -256,7 +256,7 @@ describe('script memory: Stack-Heap Collision', () => {
   it('reports the error on DEBUG_CHANNEL and stops the script', async () => {
     const s = await loadScript({ source: GROW, scriptName: 'grower', memoryLimit: true })
     expect(() => s.start()).toThrow('Stack-Heap Collision')
-    expect(s.chat).toEqual([
+    expect(s.chat).toMatchObject([
       { channel: 2147483647, text: 'Object [script:grower] Script run-time error', type: 'say' },
       { channel: 2147483647, text: 'Stack-Heap Collision', type: 'say' },
     ])

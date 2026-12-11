@@ -115,7 +115,7 @@ describe('parcel effect requests', () => {
     s.advanceTime(0)
     expect(s.global('out')).toEqual([0,1,0,'MISSING_PERMISSION_DEBIT'])
     expect(s.global('tx')).not.toBe(NULL_KEY)
-    expect(s.chat).toEqual([{ channel: 2147483647, type: 'say', text: 'Script trying to debit L$ from owner but PERMISSION_DEBIT permission not set!' }])
+    expect(s.chat).toMatchObject([{ channel: 2147483647, type: 'say', text: 'Script trying to debit L$ from owner but PERMISSION_DEBIT permission not set!' }])
     expect(parcel.effects).toHaveLength(2)
     expect(parcel.effects.every(e => !e.accepted)).toBe(true)
   })
@@ -148,7 +148,7 @@ describe('parcel effect requests', () => {
       s.linkset.touch(0)
       expect(s.global('out')).toEqual([2, 2, OWNER])
       expect(s.permissionRequests).toHaveLength(1)
-      expect(s.chat).toEqual([{ channel: 2147483647, type: 'say', text: 'Script asking non-owner for run time permissions only owner can grant' }])
+      expect(s.chat).toMatchObject([{ channel: 2147483647, type: 'say', text: 'Script asking non-owner for run time permissions only owner can grant' }])
     })
 
   // Not measured: the probe avatars cannot deed an object to a group. A deeded
@@ -244,7 +244,7 @@ describe('parcel effect requests', () => {
       const { s } = await pay(world, `out=[llGiveMoney(${args})];`)
       s.grantPermissions()
       expect(s.global('out')).toEqual([0])
-      expect(s.chat).toEqual([{ channel: 2147483647, type: 'say', text: error }])
+      expect(s.chat).toMatchObject([{ channel: 2147483647, type: 'say', text: error }])
     })
     // In-world: to i doll herself, to the object, to fivebot's object and 100000000
     // to fivebot -> 0, no error and no L$ moved.
