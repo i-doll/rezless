@@ -1,0 +1,15 @@
+{
+  "id": "rlv-coverage",
+  "title": "RLV/RLVa coverage",
+  "description": "Every RLV command form the fixture knows, per viewer profile (Kokua RLV and Firestorm RLVa) and contract, coloured by support depth: enforced, state-only or unsupported.",
+  "extractor": {
+    "sources": [".github/projections/rlv-coverage/extract.mjs"],
+    "access": "files",
+    "command": ["node", ".github/projections/rlv-coverage/extract.mjs"]
+  },
+  "execution": {
+    "scope": ["docs/rlv-coverage.md"],
+    "determinism": "pure"
+  },
+  "renderer": "treemap"
+}
