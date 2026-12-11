@@ -42,7 +42,13 @@ export interface PrimInput extends PrimOptions {
   readonly objects?: Readonly<Record<string, ObjectInput>>
 }
 
-export type ObjectInput = Omit<LinksetInput, 'world' | 'region' | 'owner' | 'startParameter' | 'startString'>
+export interface ObjectInput extends Omit<LinksetInput, 'world' | 'region' | 'owner' | 'startParameter' | 'startString'> {
+  /**
+   * Save the object as one taken from the world: its scripts have already run once, so a rez
+   * runs only `on_rez`. What they logged in that first run is left out of the rezzed copy.
+   */
+  readonly started?: boolean
+}
 
 export interface LinksetInput extends LinksetOptions {
   readonly prims: ReadonlyArray<PrimInput>
@@ -137,6 +143,17 @@ export async function loadLinkset(input: LinksetInput): Promise<LoadedLinkset> {
   return build(input)
 }
 
+async function savedObject(definition: ObjectInput, maker?: string, autoGrant?: AutoGrantPermissions, memoryLimit?: boolean) {
+  const { started, ...input } = definition
+  // A started object ran in the world under the owner who took it.
+  const owned = started && maker !== undefined ? { ...input, owner: maker } : input
+  const object = (await build(owned, maker, autoGrant, memoryLimit)).linkset
+  if (maker !== undefined) for (const prim of object.prims) prim.madeBy ??= maker
+  if (!started) return object
+  object.startAll()
+  return object.copy()
+}
+
 async function build(
   input: LinksetInput,
   inheritedMaker?: string,
@@ -166,9 +183,8 @@ async function build(
     for (const item of inventory ?? []) prim.placeInventory(item)
 
     for (const [name, definition] of Object.entries(objects ?? {})) {
-      const object = (await build(definition, maker, linksetAutoGrant, linksetMemoryLimit)).linkset
+      const object = await savedObject(definition, maker, linksetAutoGrant, linksetMemoryLimit)
       if (!object.prims.length) throw new Error(`loadLinkset: inventory object '${name}' has no prims`)
-      if (maker !== undefined) for (const objectPrim of object.prims) objectPrim.madeBy ??= maker
       prim.placeInventory(makeInventoryItem({ name, type: InventoryType.OBJECT, key: object.prims[0]!.key, object }))
     }
 

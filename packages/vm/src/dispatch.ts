@@ -8,6 +8,7 @@ import { REAL_BUILTINS } from './builtins/index.js'
 import type { Script } from './script.js'
 import { own } from './own.js'
 import { HaltSignal } from './builtins/object.js'
+import { ScriptError } from './script-error.js'
 
 /** Look up the generated spec for a function name, if any. */
 export function specFor(name: string): BuiltinSpec | undefined {
@@ -95,7 +96,17 @@ export function invokeBuiltin(
   const dying = dctx.state.lifecycle.dying
   const removed = dctx.state.lifecycle.removed
   if (removed && name !== 'llOwnerSay') throw new HaltSignal()
-  const result = impl(ctx, args)
+  let result: LslValue | undefined
+  try {
+    result = impl(ctx, args)
+  } catch (e) {
+    if (!(e instanceof ScriptError)) throw e
+    // A script that died or reset in its last call stops there all the same.
+    if (dying || dctx.state.lifecycle.reset) throw new HaltSignal()
+    // Each throw is a new error, even of an instance a test throws again.
+    e.reported = false
+    throw e
+  }
   dctx.state.calls.push({ name, args, returned: result })
   if (dying || dctx.state.lifecycle.reset) throw new HaltSignal()
   // A call that moved the calling script away (a no-copy gift or load) leaves it nothing to sleep in.
