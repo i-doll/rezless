@@ -564,8 +564,8 @@ export class SluaEngine {
     const args: LslValue[] = []
     for (const [i, p] of spec.params.entries()) {
       const slot = i + 1
-      // An integer parameter takes a boolean, except a 1-based index.
-      const value = this.readArg(L, slot, p.type, compat || !indexParams.has(i))
+      // An integer parameter takes a boolean, except a 1-based index or an index SLua's own function reads.
+      const value = this.readArg(L, slot, p.type, (compat && !WRAPPED.has(spec.name)) || !indexParams.has(i))
       if (value === undefined) {
         if (p.type === 'list') return `invalid argument #${slot} to '${name}' (expected a table)`
         this.x.rz_typename(this.s, L, slot)

@@ -197,6 +197,15 @@ describe('SLua scripts', () => {
     expect(s.chat).toEqual([])
   })
 
+  it('raises SLua’s own error for a boolean llcompat index even when the list function is mocked', async () => {
+    const unmocked = await slua(`ll.OwnerSay(llcompat.List2String({"a", "b"}, true))`)
+    expect(() => unmocked.start()).toThrow(/invalid argument #2 to 'List2String' \(number expected, got boolean\)/)
+    const s = await slua(`ll.OwnerSay(llcompat.List2String({"a", "b"}, true))`)
+    s.mock('llList2String', () => 'mocked')
+    expect(() => s.start()).toThrow(/invalid argument #2 to 'List2String' \(number expected, got boolean\)/)
+    expect(s.calls).toEqual([])
+  })
+
   it('refuses a mocked list function a list LSL lists cannot hold, as for other ll functions', async () => {
     const s = await slua(`ll.OwnerSay(tostring(ll.GetListLength({1, {3}})))`)
     s.mock('llGetListLength', () => 7)
