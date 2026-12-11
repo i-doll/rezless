@@ -15,8 +15,11 @@ import { loadLinkset, World } from '../src/index.js'
 // - Teleported to SLua Tombolo while worn: changed(CHANGED_TELEPORT | CHANGED_REGION), the old URL
 //   answered 404 at once on arrival, llGetFreeURLs went up by one, and no http_request came.
 //   The same held for a URL taken in SLua Tombolo after teleporting back to SLua Tideland.
-// - Detached to inventory: the URL answered 404 four seconds later (attach(NULL_KEY) still counted
-//   it as held). Worn again: on_rez, then attach, with the URL gone and no http_request.
+// - Detached to inventory: the URL answered 404 four seconds later. Worn again: on_rez, then
+//   attach, with the URL gone and no http_request. A quick attach(NULL_KEY) ran before the object
+//   left and still counted the URL in llGetFreeURLs. One that ran a 6 s busy loop let the object
+//   go to inventory at once: the URL answered 404 one second after the detach, and the handler only
+//   ran after the next wear, following on_rez, with the URL already free.
 // - Dropped to the ground while worn: the URL still answered 200.
 
 const OWNER = '00000000-0000-0000-0000-00000000a001'
