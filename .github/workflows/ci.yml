@@ -149,6 +149,15 @@ jobs:
       - name: Lint
         run: pnpm exec oxlint --format github
 
+      # trust runs the custom extractors in .github/projections. This job
+      # already runs pull request code (pnpm install runs `prepare`), with
+      # read-only permissions, no secrets and no persisted credentials.
+      - name: Projections
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'push') }}
+        uses: githubnext/projections@v0
+        with:
+          trust: true
+
   coverage:
     needs: changes
     # Skipped only for a successful docs-only classification. A failed or
