@@ -25,6 +25,7 @@ import type { EvalResult } from '../values/types.js'
 import type { Suspension } from '../runtime.js'
 import { own } from '../own.js'
 import { RuntimeError } from '../memory.js'
+import { ScriptError } from '../script-error.js'
 import { isKey } from '../builtins/viewer.js'
 
 /** What the engine needs from the script hosting it. */
@@ -142,6 +143,8 @@ interface Exports {
   rz_main_thread(s: number): number
   rz_instance_thread(s: number): number
   rz_resume(s: number, t: number, nargs: number): number
+  rz_mark_raise(s: number, id: number): void
+  rz_raised(s: number): number
   rz_string(s: number): number
   rz_string_len(s: number): number
   rz_trace(s: number): number
@@ -225,6 +228,8 @@ export class SluaEngine {
   private busyMs: number | null = null
   /** Why an ll call stopped the script, rethrown once the VM has unwound. */
   private pendingThrow: unknown = null
+  /** The ScriptErrors mocks raised as Lua errors in this VM, by the id the VM knows each by; the script can keep one and raise it again later. */
+  private raised: ScriptError[] = []
   /** Whether the script's top level has run. */
   started = false
   /** Threads being run (more than one when an ll call fires an event into the script). */
@@ -361,6 +366,7 @@ export class SluaEngine {
     if (missing > 0) memory.grow(missing / 65536)
     new Uint8Array(memory.buffer).set(new Uint8Array(from.x.memory.buffer))
     this.started = from.started
+    this.raised = [...from.raised]
     this.handlerCounts.clear()
     for (const [event, count] of from.handlerCounts) this.handlerCounts.set(event, count)
     for (const kind of [0, 1, 2] as const) this.hitView(kind).fill(0)
@@ -456,7 +462,13 @@ export class SluaEngine {
         }
         break
       }
-      if (status !== Status.Ok) throw new SluaRuntimeError(this.scratch(), this.trace(), status === Status.OutOfMemory)
+      if (status !== Status.Ok) {
+        const error = new SluaRuntimeError(this.scratch(), this.trace(), status === Status.OutOfMemory)
+        // The uncaught error is one a mock raised, or the script raised it again.
+        const raised = this.raised[this.x.rz_raised(this.s)]
+        if (raised) error.cause = raised
+        throw error
+      }
       // A sleep the script never reached a yieldable point for.
       yield* this.sleep()
     } finally {
@@ -487,6 +499,11 @@ export class SluaEngine {
     try {
       result = this.host.call(spec.name, args, passed)
     } catch (e) {
+      if (e instanceof ScriptError) {
+        this.x.rz_mark_raise(this.s, this.raised.push(e) - 1)
+        this.pushString(L, e.message)
+        return RZ_ERROR
+      }
       // Script control flow (llDie, llResetScript, crashes) and harness errors.
       this.pendingThrow = e
       return RZ_KILL
