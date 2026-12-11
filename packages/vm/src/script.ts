@@ -1982,12 +1982,12 @@ export class Script {
     }
   }
 
-  /** A copy of this SLua script in `host` that has not run yet. */
   /** A copy keeps the setting it was loaded with; one made outside a world takes its new world's. */
   private copiedMemoryLimit() {
     return this.memoryLimitSetting === undefined ? {} : { memoryLimit: this.memoryLimitSetting }
   }
 
+  /** A copy of this SLua script in `host` that has not run yet. */
   private freshSluaCopy(host: Prim): Script {
     const coverage = this.state.coverage instanceof SluaCoverage ? this.state.coverage : null
     // An instrumented VM when the original is covered, counting into the original's collector.
