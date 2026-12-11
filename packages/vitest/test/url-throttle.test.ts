@@ -23,6 +23,12 @@ import { loadLinkset, World } from '../src/index.js'
 // - Two prims that had made 2 and 3 requests, linked at once: the root's script got 2 of 4 more.
 //   The object keeps the root's requests and drops the child's. A linked object whose root had
 //   just used its 4, unlinked at once: the old child got 4 of 4.
+// - A three-prim object whose root had just used its 4: with the root prim unlinked, the root
+//   alone got 0 of 4 at once and the two prims still linked got 4 of 4. The root prim keeps the
+//   count.
+// - A worn probe that used its 4, then detached itself and was worn again as fast as the viewer
+//   could, got 4 of 4 on wearing, but each time 3.4 to 3.5 s after the burst: past the window.
+//   Whether a re-worn object keeps its count is not settled; rezless keeps it.
 
 const OWNER = '00000000-0000-0000-0000-00000000a001'
 
@@ -226,5 +232,16 @@ describe('URL request throttle', () => {
     child.request(4)
     root.settle(100)
     expect([root.log(), child.log()]).toEqual([[G, G, G, G], [G, G, G, G]])
+  })
+
+  it('keeps the count on the root prim when the root is unlinked, and the rest start fresh', async () => {
+    const o = await (await fixture([['root'], ['child'], []])).load()
+    o.request(4, 'plain', 'root')
+    o.settle(100)
+    o.linkset.breakOff(o.linkset.prims[0]!)
+    o.request(4, 'plain', 'root')
+    o.request(4, 'plain', 'child')
+    o.settle(100)
+    expect([o.log('root'), o.log('child')]).toEqual([[G, G, G, G, D, D, D, D], [G, G, G, G]])
   })
 })
