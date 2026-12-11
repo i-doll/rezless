@@ -1,0 +1,90 @@
+{
+  "format": "projections.bookmarks",
+  "version": 0,
+  "bookmarks": [
+    {
+      "id": "github-actions-jobs-ci-pr-817",
+      "title": "#817 ci: skip the full suite on docs-only changes (#817)",
+      "projectionId": "github-actions-jobs-ci",
+      "before": "65bf28496b52a1e899d13d0eadfddd442bf7b276",
+      "after": "4a90ab8b496bdc248a5ce5174a5c8bc92eeaaa85"
+    },
+    {
+      "id": "github-actions-jobs-ci-pr-792",
+      "title": "#792 fix(vm): keep the NaN sign when V8 optimises the code that makes it (#792)",
+      "projectionId": "github-actions-jobs-ci",
+      "before": "4030e1ee3e55713e6a2dd119b165f74d796db7ef",
+      "after": "759e273c3ece59f25979d9e83624faed9348d3d7"
+    },
+    {
+      "id": "github-actions-jobs-ci-pr-818",
+      "title": "#818 chore: lint the workspace with oxlint (#818)",
+      "projectionId": "github-actions-jobs-ci",
+      "before": "4a90ab8b496bdc248a5ce5174a5c8bc92eeaaa85",
+      "after": "f7175292bc061a3f5b1d793378d04684e9791941"
+    },
+    {
+      "id": "github-actions-jobs-release-pr-692",
+      "title": "#692 ci: allow running release-please by hand (#692)",
+      "projectionId": "github-actions-jobs-release",
+      "before": "374fa6b92a90cb29c933168535e8646845ab7cf5",
+      "after": "67c59fa30ef715c0c028dd202327e8450399a0c9"
+    },
+    {
+      "id": "workspace-dependencies-pr-818",
+      "title": "#818 chore: lint the workspace with oxlint (#818)",
+      "projectionId": "workspace-dependencies",
+      "before": "4a90ab8b496bdc248a5ce5174a5c8bc92eeaaa85",
+      "after": "f7175292bc061a3f5b1d793378d04684e9791941"
+    },
+    {
+      "id": "workspace-dependencies-pr-390",
+      "title": "#390 feat: run SLua scripts in SLua's own VM, compiled to WebAssembly (#390)",
+      "projectionId": "workspace-dependencies",
+      "before": "297352edd646155f2e71ca041a426335b6d3dd3f",
+      "after": "316e94f77998d5530f5b854741fb2ee24cadf96f"
+    },
+    {
+      "id": "lsl-builtins-pr-381",
+      "title": "#381 feat: implement environment setters and land changes",
+      "projectionId": "lsl-builtins",
+      "before": "e92ce87c25587d449dfdb86623915b4a088f5245",
+      "after": "33d62dacc593c8a7e71e43a6790473b0a48decc8"
+    },
+    {
+      "id": "rlv-coverage-pr-330",
+      "title": "#330 feat: support RLV force forms targeting worn folders",
+      "projectionId": "rlv-coverage",
+      "before": "0d029a1fc18fa70e3baf0b3bf33dd9dad775e549",
+      "after": "6fd0bb0d9515b805a541939be9e9ce45b2ef054f"
+    },
+    {
+      "id": "rlv-coverage-pr-333",
+      "title": "#333 feat: enforce profile-specific folder wear locks",
+      "projectionId": "rlv-coverage",
+      "before": "7dc3ad31d6d94eb97648b9777d8b6f5121dbf4a6",
+      "after": "0ec464de9a0f7ba96b70f4b374964cddb25f2021"
+    },
+    {
+      "id": "typescript-public-api-pr-819",
+      "title": "#819 refactor: simplify parser, vm, vitest, and codegen internals (#819)",
+      "projectionId": "typescript-public-api",
+      "before": "f7175292bc061a3f5b1d793378d04684e9791941",
+      "after": "23cb8fade42d6ca806f113a0fc006ddd8cabda14"
+    },
+    {
+      "id": "typescript-public-api-pr-509",
+      "title": "#509 fix(vm)!: repeat touch while a click is held, as measured in-world (#509)",
+      "projectionId": "typescript-public-api",
+      "before": "55d0b99a2cde6fda9e38865209bce9b5148aca70",
+      "after": "85a490b36bdfb6620658bbac8565c0ca9608ff2d"
+    },
+    {
+      "id": "typescript-public-api-pr-417",
+      "title": "#417 fix(vm): resolve link numbers below LINK_THIS as Second Life does (#417)",
+      "projectionId": "typescript-public-api",
+      "before": "c7174acf2b559d4ab66ee1045476a83c07a89c2b",
+      "after": "f90573c208c5873d1d869744e9904a0045a90e14"
+    }
+  ]
+}

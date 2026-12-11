@@ -1,0 +1,16 @@
+{
+  "format": "projections.environment",
+  "version": 0,
+  "prepare": [
+    {
+      "id": "install",
+      "run": ["pnpm", "install", "--frozen-lockfile", "--ignore-scripts"],
+      "key": ["pnpm-lock.yaml", "package.json", "pnpm-workspace.yaml"]
+    },
+    {
+      "id": "typescript6",
+      "run": ["pnpm", "add", "--save-dev", "--workspace-root", "--ignore-scripts", "@typescript/typescript6@6.0.2"],
+      "key": ["pnpm-lock.yaml", "package.json"]
+    }
+  ]
+}

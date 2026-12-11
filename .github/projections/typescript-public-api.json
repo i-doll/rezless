@@ -1,0 +1,49 @@
+{
+  "id": "typescript-public-api",
+  "title": "TypeScript public API: 3 packages",
+  "extractor": "typescript-public-api",
+  "renderer": "api",
+  "inputs": {
+    "entrypoints": [
+      {
+        ".": "packages/parser/src/index.ts"
+      },
+      {
+        ".": "packages/vitest/src/index.ts",
+        "./coverage-setup": "packages/vitest/src/coverage-setup.ts",
+        "./reporter": "packages/vitest/src/reporter.ts"
+      },
+      {
+        ".": "packages/vm/src/index.ts"
+      }
+    ],
+    "tsconfigs": [
+      "packages/parser/tsconfig.json",
+      "packages/vitest/tsconfig.json",
+      "packages/vm/tsconfig.json"
+    ]
+  },
+  "relevance": [
+    "packages/parser/tsconfig.json",
+    "packages/parser/**/*.ts",
+    "packages/parser/**/*.tsx",
+    "packages/parser/**/*.mts",
+    "packages/parser/**/*.cts",
+    "packages/parser/**/package.json",
+    "packages/parser/**/tsconfig*.json",
+    "packages/vitest/tsconfig.json",
+    "packages/vitest/**/*.ts",
+    "packages/vitest/**/*.tsx",
+    "packages/vitest/**/*.mts",
+    "packages/vitest/**/*.cts",
+    "packages/vitest/**/package.json",
+    "packages/vitest/**/tsconfig*.json",
+    "packages/vm/tsconfig.json",
+    "packages/vm/**/*.ts",
+    "packages/vm/**/*.tsx",
+    "packages/vm/**/*.mts",
+    "packages/vm/**/*.cts",
+    "packages/vm/**/package.json",
+    "packages/vm/**/tsconfig*.json"
+  ]
+}
