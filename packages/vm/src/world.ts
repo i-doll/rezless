@@ -245,8 +245,6 @@ export type SkyRotation = Rotation | ((dayFraction: number) => Rotation)
 
 export interface Region extends RegionSettings {
   readonly name: string
-  /** Set by World.setRegionTimeDilation after the region is created. */
-  timeDilation?: number
   readonly corner: RegionCorner
   /** llSetEnvironment overrides and llReplaceEnvironment settings for the whole region. */
   readonly environmentChanges: EnvironmentChanges
@@ -1045,7 +1043,7 @@ export class World {
 
   /** Change what llGetRegionTimeDilation reports in region `name` from now on. */
   setRegionTimeDilation(name: string, timeDilation: number): void {
-    const region = this.region(name)
+    const region: { timeDilation?: number } = this.region(name)
     checkTimeDilation(name, timeDilation)
     region.timeDilation = timeDilation
   }

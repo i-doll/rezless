@@ -149,6 +149,7 @@ describe('llGetRegionTimeDilation', () => {
     for (const timeDilation of [-0.1, 1.5, Number.NaN]) {
       expect(() => world.setRegionTimeDilation('Laggy', timeDilation)).toThrow(/timeDilation/)
     }
+    expect(await inRegion(world, 'Laggy', 'out = [llGetRegionTimeDilation()];')).toEqual([0.5])
     expect(() => world.setRegionTimeDilation('Nowhere', 0.5)).toThrow(/no region named 'Nowhere'/)
     world.setRegionTimeDilation('Laggy', 0)
     expect(await inRegion(world, 'Laggy', 'out = [llGetRegionTimeDilation()];')).toEqual([0])
