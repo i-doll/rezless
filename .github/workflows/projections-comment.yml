@@ -1,0 +1,54 @@
+name: Projections comment
+
+# After CI projects a pull request, draw what each projection shows changing
+# and keep one comment on the PR with the pictures. This runs the default
+# branch's code with a write token, so it only reads the PR's artifact as data
+# (no --trust) and never checks out or runs the PR's code. Fork PRs are
+# skipped: GitHub doesn't link their runs to the PR.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: projections-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
+
+jobs:
+  comment:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.pull_requests[0] != null
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install the projections CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/projections"
+          mkdir -p "$dir" && cd "$dir"
+          gh release download --repo githubnext/projections --pattern 'gh-projections-linux-amd64*'
+          gh attestation verify gh-projections-linux-amd64 --repo githubnext/projections
+          sha256sum --check gh-projections-linux-amd64.sha256
+          install -m 755 gh-projections-linux-amd64 "$dir/projections"
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+        run: bash scripts/projections-comment.sh "$RUN_ID" "$PR"
