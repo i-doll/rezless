@@ -96,6 +96,17 @@ describe('rezless-coverage CLI', () => {
     expect(fs.existsSync(path.join(slua, 'lcov.info'))).toBe(true)
   })
 
+  it('heads the summary "SLua coverage" when only SLua ran with --slua-output', async () => {
+    const dumps = tmpdir('rezless-cli-dumps-')
+    const slua = path.join(dir, 'heading-slua')
+    fs.writeFileSync(path.join(dumps, 'w.json'), JSON.stringify([sluaReport()]))
+    const out = await runCli(['--dump-dir', dumps, '-o', path.join(dir, 'heading-lsl'), '--slua-output', slua])
+    expect(out).toContain('\nSLua coverage\n')
+    expect(out).not.toContain('LSL coverage')
+    expect(out).toContain('b.luau')
+    expect(fs.readFileSync(path.join(slua, 'html', 'index.html'), 'utf8')).toContain('<title>SLua coverage</title>')
+  })
+
   it('preserves dumps with --keep-dumps, includes inline scripts with --include-fixtures, and warns on malformed dumps', async () => {
     const dumps = tmpdir('rezless-cli-keep-')
     const lsl = path.join(dir, 'keep-lsl')
