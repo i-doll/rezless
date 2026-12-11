@@ -9,12 +9,19 @@ import { sayError } from './debug.js'
 import { sameKey } from './helpers.js'
 import { isAgentInRegion } from './viewer.js'
 import { effectiveCamera } from './camera.js'
+import { urlsFitWearer } from './http.js'
 
 const isHUD = (point: number) => point >= 31 && point <= 38
 
 function localAgent(ctx: CallContext, key: string): boolean {
   return isAgentInRegion(ctx, key) && (!ctx.linkset.world ||
     ctx.linkset.world.avatars.some(a => sameKey(a.key, key) && a.region === ctx.linkset.region))
+}
+
+function urlsFit(ctx: CallContext, agent: string): boolean {
+  if (urlsFitWearer(ctx.linkset, agent)) return true
+  sayError(ctx, 'Not enough script resources available for object to attach itself!')
+  return false
 }
 
 function attach(ctx: CallContext, point: number, temporary: boolean): void {
@@ -26,7 +33,7 @@ function attach(ctx: CallContext, point: number, temporary: boolean): void {
   }
   if (!(granted & PERMISSION_ATTACH) || ctx.linkset.attachment) return
   if (sameKey(agent, ctx.linkset.owner)) {
-    ctx.linkset.attachToAvatar(agent, point, temporary)
+    if (urlsFit(ctx, agent)) ctx.linkset.attachToAvatar(agent, point, temporary)
     return
   }
   if (!temporary) {
@@ -37,6 +44,7 @@ function attach(ctx: CallContext, point: number, temporary: boolean): void {
     sayError(ctx, 'No permission to transfer')
     return
   }
+  if (!urlsFit(ctx, agent)) return
   for (const prim of ctx.linkset.prims) {
     prim.permMask = nextOwnerMask(prim.permMask)
     for (const item of prim.inventory) Object.assign(item, forNextOwner(item))
