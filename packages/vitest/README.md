@@ -182,6 +182,7 @@ s.setGlobal(name, value)                        // seed a script global
 s.chat                                          // [{ channel, text, type, to?, from? }, ...]
 s.calls                                         // [{ name, args, returned }, ...]
                                                 // args as the script passed them: an SLua ll index stays 1-based
+                                                // (a mock still gets LSL's 0-based index)
 s.callsOf(name)                                 // filter call log by ll* name
 s.httpRequests                                  // [{ key, url, method, body, headers, mimetype, ... }]
 s.urls                                          // URLs the script holds from llRequestURL / llRequestSecureURL
