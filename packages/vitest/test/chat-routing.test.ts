@@ -157,6 +157,6 @@ describe('chat sent by a script reaches listens in other prims', () => {
   it('still records the chat on the sender', async () => {
     const { scripts, touch } = await setup('llSay(5, "hi");')
     touch('rootSender')
-    expect(scripts['rootSender']!.chat).toEqual([{ channel: 5, text: 'hi', type: 'say' }])
+    expect(scripts['rootSender']!.chat).toMatchObject([{ channel: 5, text: 'hi', type: 'say' }])
   })
 })

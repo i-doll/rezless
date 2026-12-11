@@ -200,14 +200,14 @@ describe('listen limits and llRegionSay', () => {
   it('llRegionSay on a non-zero channel is captured as regionSay chat', async () => {
     const s = await load(`default { state_entry() { llRegionSay(5, "hi"); } }`)
     s.start()
-    expect(s.chat).toEqual([{ channel: 5, text: 'hi', type: 'regionSay' }])
+    expect(s.chat).toMatchObject([{ channel: 5, text: 'hi', type: 'regionSay' }])
   })
 
   // In-world: llRegionSay(0, ...) says nothing and says an error on DEBUG_CHANNEL.
   it('llRegionSay on channel 0 says an error instead of chatting', async () => {
     const s = await load(`default { state_entry() { llRegionSay(0, "hi"); } }`)
     s.start()
-    expect(s.chat).toEqual([
+    expect(s.chat).toMatchObject([
       { channel: 2147483647, text: 'Cannot use llRegionSay() on channel 0.', type: 'say' },
     ])
   })

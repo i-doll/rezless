@@ -490,7 +490,7 @@ describe('SL parity — chat', () => {
         }
       }
     `)
-    expect(s.chat).toEqual([
+    expect(s.chat).toMatchObject([
       { channel: 0, text: 'psst', type: 'regionSayTo', to: TARGET },
       { channel: -42, text: 'cmd', type: 'regionSayTo', to: TARGET },
     ])
@@ -506,7 +506,7 @@ describe('SL parity — chat', () => {
         }
       }
     `)
-    expect(s.chat).toEqual([{ channel: 0, text: 'hello', type: 'im', to: TARGET }])
+    expect(s.chat).toMatchObject([{ channel: 0, text: 'hello', type: 'im', to: TARGET }])
     expect(s.global('took')).toBeCloseTo(2)
   })
 })

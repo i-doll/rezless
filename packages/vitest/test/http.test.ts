@@ -135,7 +135,7 @@ describe('llHTTPRequest errors, throttle and truncation', () => {
     s.start()
     expect(s.global('req')).toBe(NULL_KEY)
     expect(s.httpRequests).toHaveLength(0)
-    expect(s.chat).toEqual([
+    expect(s.chat).toMatchObject([
       { channel: DEBUG_CHANNEL, text: 'URL passed to llHTTPRequest is not valid', type: 'say' },
     ])
   })
@@ -152,7 +152,7 @@ describe('llHTTPRequest errors, throttle and truncation', () => {
     s.start()
     expect(s.global('req')).toBe(NULL_KEY)
     expect(s.httpRequests).toHaveLength(0)
-    expect(s.chat).toEqual([
+    expect(s.chat).toMatchObject([
       { channel: DEBUG_CHANNEL, text: 'HTTP_BODY_MAXLENGTH value is invalid', type: 'say' },
     ])
   })
@@ -175,7 +175,7 @@ describe('llHTTPRequest errors, throttle and truncation', () => {
     s.fire('touch_start', { num_detected: 1 })
     expect(s.global('ok')).toBe(25)
     expect(s.global('last')).toBe(NULL_KEY)
-    expect(s.chat).toEqual([
+    expect(s.chat).toMatchObject([
       { channel: DEBUG_CHANNEL, text: 'Too many HTTP requests too fast.', type: 'say' },
     ])
     s.advanceTime(20_000)

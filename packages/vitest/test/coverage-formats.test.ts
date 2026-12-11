@@ -141,6 +141,48 @@ describe('Console summary writer', () => {
   })
 })
 
+describe('Console summary by language', () => {
+  const SLUA = 'local function f() return 1 end\nif ll.GetLinkNumber() > 0 then f() end'
+
+  function sluaReport(filename = '/tmp/y.luau') {
+    const s = Script.fromSlua(SLUA, { filename, source: SLUA, coverage: true })
+    s.start()
+    return s.coverage!
+  }
+
+  it('prints an LSL-only summary exactly as before', () => {
+    expect(renderConsoleSummary([fixtureReport()])).toMatchInlineSnapshot(`
+      "LSL coverage
+      --------------------------------------------------
+      File       | Stmts   | Branch  | Fns     | States 
+      --------------------------------------------------
+      /tmp/x.lsl |   60.0% |   50.0% |   50.0% |   50.0%
+      --------------------------------------------------
+      all files  |   60.0% |   50.0% |   50.0% |   50.0%
+      --------------------------------------------------
+      "
+    `)
+  })
+
+  it('heads an SLua-only summary "SLua coverage", without the States column', () => {
+    const text = renderConsoleSummary([sluaReport()])
+    expect(text.split('\n')[0]).toBe('SLua coverage')
+    expect(text).not.toContain('LSL coverage')
+    expect(text).not.toContain('States')
+    expect(text).toContain('/tmp/y.luau')
+    const widths = new Set(text.split('\n').filter((l) => l.length > 0 && l !== 'SLua coverage').map((l) => l.length))
+    expect(widths.size).toBe(1)
+  })
+
+  it('prints a mixed run as an LSL section then an SLua section, each with only its own files', () => {
+    const lsl = fixtureReport()
+    const text = renderConsoleSummary([sluaReport(), lsl])
+    const [lslPart, sluaPart] = text.split('SLua coverage')
+    expect(lslPart).toBe(renderConsoleSummary([lsl]) + '\n')
+    expect('SLua coverage' + sluaPart).toBe(renderConsoleSummary([sluaReport()]))
+  })
+})
+
 describe('HTML writer', () => {
   it('emits index.html, style.css, and one page per file', () => {
     const r = fixtureReport()
@@ -220,6 +262,28 @@ describe('HTML writer', () => {
     expect(index).toContain('/a/b/x.lsl')
     expect(index).toContain('/a_b/x.lsl')
     for (const k of detailKeys) expect(index).toContain(`href="${k}"`)
+  })
+
+  it('titles SLua reports "SLua coverage" and leaves out the States column', async () => {
+    const s = Script.fromSlua('ll.Say(0, "<hi>")', { filename: '/tmp/y.luau', source: 'll.Say(0, "<hi>")', coverage: true })
+    s.start()
+    const out = renderHtml([s.coverage!])
+    const index = out.get('index.html')!
+    const detail = [...out.entries()].find(([k]) => k.endsWith('.luau.html'))![1]
+    expect(index).toContain('<title>SLua coverage</title>')
+    expect(index).toContain('<h1>SLua coverage</h1>')
+    expect(index).not.toContain('States')
+    expect(detail).toContain('<title>/tmp/y.luau — SLua coverage</title>')
+    expect(detail).toContain('<a href="index.html">SLua coverage</a>')
+    expect(detail).not.toContain('States')
+    expect(detail).not.toContain('LSL coverage')
+  })
+
+  it('keeps the LSL title and States column for LSL reports', () => {
+    const out = renderHtml([fixtureReport()])
+    const index = out.get('index.html')!
+    expect(index).toContain('<title>LSL coverage</title>')
+    expect(index).toContain('<th>States</th>')
   })
 })
 

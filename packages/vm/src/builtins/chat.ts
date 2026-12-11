@@ -11,7 +11,7 @@ const MAX_CHAT_BYTES = 1024
 
 /** An owner-say from `prim`: in the script's chat, to the owner's viewer and RLV, cut to 1024 bytes. */
 export function sayToOwner(chat: ScriptState['chat'], linkset: Linkset, prim: Prim, text: string): void {
-  const entry = { channel: PUBLIC_CHANNEL, text: truncateUtf8(text, MAX_CHAT_BYTES), type: 'ownerSay' as const }
+  const entry = { channel: PUBLIC_CHANNEL, text: truncateUtf8(text, MAX_CHAT_BYTES), type: 'ownerSay' as const, time: linkset.clock.now }
   chat.push(entry)
   dispatchViewerCommand(linkset, prim, entry.text)
   deliverObjectReceivedChat(linkset, prim, entry.type, entry.channel, entry.text)
@@ -22,7 +22,7 @@ function emit(ctx: CallContext, channel: number, text: string, type: ChatType, t
     sayToOwner(ctx.state.chat, ctx.linkset, ctx.prim, text)
     return undefined
   }
-  const entry = { channel, text: truncateUtf8(text, MAX_CHAT_BYTES), type }
+  const entry = { channel, text: truncateUtf8(text, MAX_CHAT_BYTES), type, time: ctx.state.clock.now }
   ctx.state.chat.push(to === undefined ? entry : { ...entry, to })
   if (type === 'im') deliverObjectReceivedIM(ctx.linkset, ctx.prim, to ?? '', entry.text)
   if (type !== 'im') ctx.linkset.routeChat(ctx.prim, type, channel, entry.text, to)

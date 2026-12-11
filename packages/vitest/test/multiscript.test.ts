@@ -340,7 +340,7 @@ describe('multi-script linkset', () => {
       const p = scripts['p']!
       p.start()
       expect(p.global('got')).toBe('\n\x15\n')
-      expect(p.chat).toEqual([
+      expect(p.chat).toMatchObject([
         { channel: 2147483647, text: "Could not find notecard 'nope5'.", type: 'say' },
       ])
     })
@@ -365,7 +365,7 @@ describe('multi-script linkset', () => {
       p.start()
       expect(p.global('m')).toBe(0)
       expect(p.global('t')).toBe('')
-      expect(p.chat).toEqual([
+      expect(p.chat).toMatchObject([
         { channel: 2147483647, text: "No item named 'nope3'.", type: 'say' },
         { channel: 2147483647, text: "No item named 'nope4'.", type: 'say' },
       ])
@@ -387,7 +387,7 @@ describe('multi-script linkset', () => {
       })
       const p = scripts['p']!
       p.start()
-      expect(p.chat).toEqual([
+      expect(p.chat).toMatchObject([
         { channel: 2147483647, text: "Could not find script 'nope6'.", type: 'say' },
         { channel: 2147483647, text: "Could not find script 'nope7'", type: 'say' },
       ])
@@ -415,7 +415,7 @@ describe('multi-script linkset', () => {
       expect(p.global('k')).toBe('00000000-0000-0000-0000-000000000000')
       expect(p.global('c')).toBe('00000000-0000-0000-0000-000000000000')
       expect(p.global('t')).toBe(-1)
-      expect(p.chat).toEqual([{ channel: 2147483647, text: "No item named 'nope'.", type: 'say' }])
+      expect(p.chat).toMatchObject([{ channel: 2147483647, text: "No item named 'nope'.", type: 'say' }])
     })
 
     // https://wiki.secondlife.com/wiki/LlGetInventoryCreator
@@ -500,7 +500,7 @@ describe('multi-script linkset', () => {
       const p = scripts['p']!
       p.start()
       expect(p.global('st')).toBe(0)
-      expect(p.chat).toEqual([{ channel: 2147483647, text: "Could not find script 'nope'.", type: 'say' }])
+      expect(p.chat).toMatchObject([{ channel: 2147483647, text: "Could not find script 'nope'.", type: 'say' }])
     })
 
     // In-world: a missing notecard says an error and fires no dataserver event; the key is still returned.
@@ -525,7 +525,7 @@ describe('multi-script linkset', () => {
       expect(p.global('events')).toBe(0)
       expect(p.global('k')).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
       expect(p.global('k')).not.toBe('00000000-0000-0000-0000-000000000000')
-      expect(p.chat).toEqual([
+      expect(p.chat).toMatchObject([
         { channel: 2147483647, text: "Could not find notecard 'nope'.", type: 'say' },
       ])
     })

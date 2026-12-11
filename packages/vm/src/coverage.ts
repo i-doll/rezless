@@ -201,6 +201,8 @@ export class CoverageCollector {
   private readonly branchHits = new Map<number, [number, number]>()
   private readonly functionHits = new Map<number, number>()
   private readonly stateHits = new Map<string, number>()
+  /** An empty report on the original file when this script is an edited copy of it (`coverageAs`). */
+  reportAs: CoverageReport | null = null
 
   constructor(plan: CoveragePlan) {
     this.plan = plan
@@ -311,5 +313,77 @@ export function mergeReports(reports: ReadonlyArray<CoverageReport>): CoverageRe
     branches,
     functions: sumHits((r) => r.functions),
     states: sumHits((r) => r.states),
+  }
+}
+
+/** Where an edited copy of a script reports its coverage: the file it was copied from. */
+export interface CoverageAs {
+  readonly filename: string
+  readonly source: string
+}
+
+function lines(source: string): string[] {
+  return source.split(/\r\n|\r|\n/)
+}
+
+function lineCount(source: string): number {
+  const all = lines(source)
+  return all.at(-1) === '' ? all.length - 1 : all.length
+}
+
+const warnedCoverageAs = new Set<string>()
+
+/**
+ * Whether a copy named `filename` with `source` can report as `target`: only
+ * when both have the same number of lines, so lines match one for one.
+ * Otherwise it warns once per pair of files and the copy keeps its own report.
+ */
+export function coverageAsFits(filename: string, source: string, target: CoverageAs): boolean {
+  const have = lineCount(source)
+  const want = lineCount(target.source)
+  if (have === want) return true
+  const pair = `${filename}\0${target.filename}`
+  if (!warnedCoverageAs.has(pair)) {
+    warnedCoverageAs.add(pair)
+    console.warn(`coverageAs: ${filename} has ${have} lines but ${target.filename} has ${want}, so ${filename} keeps its own coverage report`)
+  }
+  return false
+}
+
+/**
+ * Moves the hits in `from`, a report on an edited copy, onto `onto`, an empty
+ * report on the original. Items pair up by line and kind, in column order
+ * among the items of that kind on that line, ignoring columns and text; an
+ * item the copy has no counterpart for counts nothing.
+ */
+export function mapCoverage(from: CoverageReport, onto: CoverageReport): CoverageReport {
+  const carry = <T extends { readonly line: number; readonly col: number }, H>(
+    source: ReadonlyArray<T & { readonly hits: H }>,
+    target: ReadonlyArray<T & { readonly hits: H }>,
+    key: (e: T) => string,
+  ) => {
+    const ranked = (items: ReadonlyArray<T & { readonly hits: H }>) => {
+      const seen = new Map<string, number>()
+      return new Map(
+        [...items].sort((a, b) => a.col - b.col).map((e) => {
+          const group = `${e.line}:${key(e)}`
+          const n = seen.get(group) ?? 0
+          seen.set(group, n + 1)
+          return [e, `${group}:${n}`] as const
+        }),
+      )
+    }
+    const targetKeys = ranked(target)
+    const hits = new Map([...ranked(source)].map(([e, k]) => [k, e.hits]))
+    return target.map((e) => ({ ...e, hits: hits.get(targetKeys.get(e)!) ?? e.hits }))
+  }
+  return {
+    ...(onto.language ? { language: onto.language } : {}),
+    filename: onto.filename,
+    source: onto.source,
+    statements: carry(from.statements, onto.statements, (s) => s.kind),
+    branches: carry(from.branches, onto.branches, (b) => b.kind),
+    functions: carry(from.functions, onto.functions, (f) => `${f.kind}:${f.name}`),
+    states: carry(from.states, onto.states, (s) => s.name),
   }
 }

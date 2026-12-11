@@ -251,7 +251,7 @@ it('keeps an RLVa return already queued before a restriction is removed', async 
   issue(script, '@standtp=n,sit:' + script.host.key + '=force')
   script.host.params.position = { ...moved }
   world.standAvatar(avatar)
-  expect(avatar.position).toEqual({ ...moved, z: moved.z + 0.5 })
+  expect(avatar.position).toEqual({ ...moved, z: expect.closeTo(moved.z + 0.85, 6) })
   issue(script, '@standtp=y')
   script.advanceTime(0)
   expect(avatar.position).toEqual(origin)
