@@ -43,15 +43,15 @@ import { changeRlvFov, setRlvCameraPosition } from './rlv/camera.js'
 import type { AnimationState } from './builtins/animation.js'
 import { animationAvatars, playingAnimations, setAnimationState } from './builtins/animation.js'
 import { HaltSignal, ResetScriptSignal } from './builtins/object.js'
-import { Mulberry32 } from './random.js'
+import { Mulberry32, seedFrom } from './random.js'
 import { inventoryItemName } from './inventory.js'
 import { faceTextureIsItem } from './builtins/slua-result-kinds.js'
 import { typedList, listElementTypes } from './values/list-types.js'
 import { boxedMap } from './values/nan.js'
 import { NULL_KEY } from './values/types.js'
 import { execHandler, StateChangeSignal } from './interpreter.js'
-import { buildCoveragePlan, CoverageCollector } from './coverage.js'
-import type { CoverageReport } from './coverage.js'
+import { buildCoveragePlan, CoverageCollector, coverageAsFits, mapCoverage } from './coverage.js'
+import type { CoverageAs, CoverageReport } from './coverage.js'
 import type { EvalResult, LslType, LslValue } from './values/types.js'
 import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
@@ -78,12 +78,12 @@ import type { Experience } from './experience.js'
 import type { ExperienceRequestEntry } from './builtins/experience.js'
 import { grantExperience } from './builtins/experience.js'
 import { SluaEngine } from './slua/engine.js'
-import { SluaCoverage } from './slua/coverage.js'
+import { SluaCoverage, sluaCoverageAs } from './slua/coverage.js'
 import { invokeBuiltin } from './dispatch.js'
 import type { Journal } from './dispatch.js'
 import { BUILTIN_SPECS } from './generated/functions.js'
 import type { BuiltinSpec } from './generated/functions.js'
-import { parse } from '@rezless/parser'
+import { LslParseError, parse } from '@rezless/parser'
 import { flood, FLOOD, ownerErrorText } from './builtins/debug.js'
 import { sayToOwner } from './builtins/chat.js'
 
@@ -99,8 +99,11 @@ export interface ScriptOptions {
   /** Filename used in diagnostics; defaults to "<inline>". */
   readonly filename?: string
   /**
-   * Seed for the script's PRNG (used by llFrand and friends). Default 1.
-   * Pin a seed per test if you need deterministic random output.
+   * Seed for the script's PRNG (used by llFrand and friends). Defaults to a
+   * seed derived from the prim's key and the script's name, so copies of a
+   * script in different prims draw different values. A prim built without a
+   * key gets one in creation order; give it a key, or the script a seed, for
+   * values that don't depend on what else the run built.
    */
   readonly randomSeed?: number
   /** Owner key returned by llGetOwner. Defaults to NULL_KEY. */
@@ -142,6 +145,14 @@ export interface ScriptOptions {
    */
   readonly coverage?: boolean
   /**
+   * Report coverage under another file: the original this source is an edited
+   * copy of, for example with a setting at the top changed. Each item counts
+   * toward the original's item of the same kind on the same line, the first
+   * with the first and so on. A source whose line count differs keeps its own
+   * report, with a warning.
+   */
+  readonly coverageAs?: CoverageAs
+  /**
    * Functions outside the LSL definitions the script may call, keyed by name. Second Life
    * rejects calls to undeclared names, so the type checker only accepts these
    * ones; give each an implementation with `script.mock`.
@@ -161,7 +172,7 @@ export interface ScriptOptions {
   /**
    * Set true to crash the script with a Stack-Heap Collision when it outgrows
    * its memory limit, as Second Life does. Default false: memory is still
-   * measured, but the script keeps running.
+   * measured, but the script keeps running. Defaults to the world's setting.
    */
   readonly memoryLimit?: boolean
   /**
@@ -228,6 +239,8 @@ export class Script {
   readonly parkedEvents: Array<{ at: number; event: string; payload: Record<string, unknown> }> = []
   /** llGetStartParameter: the linkset's start parameter until the script resets, then 0. */
   startParameter: number
+  /** The script's own memoryLimit, or its world's when it has none; unset outside a world. */
+  private readonly memoryLimitSetting: boolean | undefined
   /** The handler chain suspended in llSleep or a builtin delay, if any. */
   private task: Task | null = null
   /** Virtual time this script last started a handler or woke from a sleep. */
@@ -301,6 +314,7 @@ export class Script {
       throw new Error('Script host prim must belong to a Linkset')
     }
     this.startParameter = this.linkset.startParameter
+    this.memoryLimitSetting = options.memoryLimit ?? this.linkset.world?.memoryLimit
     this.scriptName = inventoryItemName(options.scriptName ?? deriveScriptName(options.filename))
 
     this.clockView = new ScriptClockView(this.linkset.clock, () => this)
@@ -328,9 +342,11 @@ export class Script {
 
     const filename = options.filename ?? '<inline>'
     const source = options.source ?? ''
+    const coverageAs = options.coverage && options.coverageAs && coverageAsFits(filename, source, options.coverageAs) ? options.coverageAs : null
     const coverage = options.coverage && sluaSource === undefined
       ? new CoverageCollector(buildCoveragePlan(ast, filename, source))
       : null
+    if (coverage && coverageAs) coverage.reportAs = lslCoverageAs(coverageAs)
 
     this.state = {
       currentState: 'default',
@@ -348,7 +364,7 @@ export class Script {
       targetedEmails: [],
       listens: [],
       listenHandleCounter: 0,
-      random: new Mulberry32(options.randomSeed ?? 1),
+      random: new Mulberry32(options.randomSeed ?? (() => seedFrom(`${prim.key.toLowerCase()}/${prim.inventory.find((item) => item.script === this)?.name ?? scriptName}`))),
       identity,
       linkedMessages: [],
       dataserverRequests: [],
@@ -382,7 +398,7 @@ export class Script {
       source,
       coverage,
       // An SLua script's memory is its VM's to count and enforce.
-      memory: new Memory(codeBytes(ast), sluaSource === undefined && (options.memoryLimit ?? false)),
+      memory: new Memory(codeBytes(ast), sluaSource === undefined && (this.memoryLimitSetting ?? false)),
     }
     if (coverage) coverage.hitState('default')
 
@@ -407,6 +423,7 @@ export class Script {
       if (options.coverage) {
         const collector = new SluaCoverage(engine.plan, filename, source)
         collector.attach(engine)
+        if (coverageAs) collector.reportAs = sluaCoverageAs(coverageAs)
         this.state.coverage = collector
       }
     }
@@ -465,7 +482,10 @@ export class Script {
    * without seeing later mutations.
    */
   get coverage(): CoverageReport | null {
-    return this.state.coverage?.snapshot() ?? null
+    const collector = this.state.coverage
+    if (!collector) return null
+    const report = collector.snapshot()
+    return collector.reportAs ? mapCoverage(report, collector.reportAs) : report
   }
 
   /** Captured chat output (llSay/llShout/llWhisper/llOwnerSay/...). */
@@ -1152,7 +1172,7 @@ export class Script {
    * `unseated` marks a copy of an object taken from under a sitter.
    */
   copyTo(host: Prim, opts: { fresh?: boolean; unseated?: boolean; waiting?: readonly QueuedEvent[] } = {}): Script {
-    const copy = this.sluaSource === undefined ? new Script(this.ast, { ...this.options, host, coverage: false }) : this.freshSluaCopy(host)
+    const copy = this.sluaSource === undefined ? new Script(this.ast, { ...this.options, host, coverage: false, ...this.copiedMemoryLimit() }) : this.freshSluaCopy(host)
     Object.assign(copy.mocks, this.mocks)
     copy.state.permissions.autoGrant = this.state.permissions.autoGrant
     // Stopped scripts come out of inventory reset (without on_rez), clearing globals, memory limit, and sleep.
@@ -1199,6 +1219,8 @@ export class Script {
       copy.state.currentState = this.state.currentState
     }
     copy.state.memory.limit = this.state.memory.limit
+    // The adopted VM holds the original's limit; the copy enforces its own setting.
+    if (this.slua) copy.slua!.setMemoryLimit(copy.state.memory.limit)
     copy.started = this.started
     // A saved object keeps the mark for every rez. A rezzed one has used it up.
     copy.unseated = !!opts.unseated || (this.unseated && !this.linkset.world)
@@ -1207,7 +1229,8 @@ export class Script {
     copy.stoppedCrashed = this.stoppedCrashed
     copy.rezzedCrashed = this.rezzedCrashed
     copy.stuck = this.stuck
-    Object.assign(copy.state.random, this.state.random)
+    // A default seed comes from the copy's own prim key, read once the copy is rezzed with it.
+    if (this.options.randomSeed !== undefined) Object.assign(copy.state.random, this.state.random)
     // Rezzing under a new non-null owner clears permissions and queues CHANGED_OWNER after on_rez.
     const from = this.linkset.owner.toLowerCase()
     const foreign = from !== NULL_KEY && host.linkset!.owner.toLowerCase() !== from
@@ -1885,7 +1908,7 @@ export class Script {
   private newSluaEngine(): SluaEngine {
     const engine = new SluaEngine(
       {
-        call: (name, args) => this.sluaCall(name, args),
+        call: (name, args, passed) => this.sluaCall(name, args, passed),
         now: () => this.now,
         clock: () => toMicroseconds(this.clockView.elapsedSeconds()),
         unixTime: () => this.clockView.unixMicros() / 1e6,
@@ -1905,7 +1928,7 @@ export class Script {
       this.state.filename,
       this.sluaSource!,
       this.options.coverage ?? false,
-      this.options.memoryLimit ? this.state.memory.limit : 0,
+      this.memoryLimitSetting ? this.state.memory.limit : 0,
     )
     this.slua = engine
     return engine
@@ -1937,7 +1960,7 @@ export class Script {
   }
 
   /** An `ll.*` call from SLua: the same builtin, mock or stub an LSL script would reach. */
-  private sluaCall(name: string, args: LslValue[]): { value: LslValue | undefined; delayMs: number | null; busyMs: number | null } {
+  private sluaCall(name: string, args: LslValue[], passed: LslValue[]): { value: LslValue | undefined; delayMs: number | null; busyMs: number | null } {
     const spec = BUILTIN_SPECS[name as keyof typeof BUILTIN_SPECS] as BuiltinSpec
     // SLua's own ll.GetTime reads the script clock to the microsecond, without an LSL call; only a test's mock replaces it.
     if (name === 'llGetTime' && !this.mocks[name]) return { value: toMicroseconds(this.clockView.elapsedSeconds()), delayMs: null, busyMs: null }
@@ -1947,7 +1970,19 @@ export class Script {
     // Memory is the VM's own count, answered through the usual dispatch (logging, llDie, removal).
     const vmMemory = this.sluaMemoryBuiltin(name, lslArgs)
     if (!mocks[name] && vmMemory) mocks = { ...mocks, [name]: vmMemory }
-    const { result, delayMs, busyMs } = invokeBuiltin({ state: this.state, mocks, script: this }, name, lslArgs)
+    const logged = this.state.calls.length
+    let invoked: ReturnType<typeof invokeBuiltin>
+    try {
+      invoked = invokeBuiltin({ state: this.state, mocks, script: this }, name, lslArgs)
+    } finally {
+      // The log keeps the script's own 1-based indexes; the builtin or mock got LSL's.
+      const calls = this.state.calls
+      if (passed !== args && calls.length > logged) {
+        const entry = calls[calls.length - 1]!
+        calls[calls.length - 1] = { ...entry, args: passed.map((a, i) => (a === args[i] ? lslArgs[i]! : a)) }
+      }
+    }
+    const { result, delayMs, busyMs } = invoked
     if (name === 'llGetTime') return { value: result ?? 0, delayMs, busyMs }
     const value = spec.returnType === 'void' ? undefined : toFloat32Value(result ?? defaultEvalFor(spec.returnType as LslType).value, spec.returnType as LslType)
     return { value, delayMs, busyMs }
@@ -1981,11 +2016,17 @@ export class Script {
     }
   }
 
+  /** A copy keeps the setting it was loaded with; one made outside a world takes its new world's. */
+  private copiedMemoryLimit() {
+    return this.memoryLimitSetting === undefined ? {} : { memoryLimit: this.memoryLimitSetting }
+  }
+
   /** A copy of this SLua script in `host` that has not run yet. */
   private freshSluaCopy(host: Prim): Script {
     const coverage = this.state.coverage instanceof SluaCoverage ? this.state.coverage : null
     // An instrumented VM when the original is covered, counting into the original's collector.
-    const copy = Script.fromSlua(this.sluaSource!, { ...this.options, host, coverage: coverage !== null })
+    const { coverageAs: _, ...options } = this.options
+    const copy = Script.fromSlua(this.sluaSource!, { ...options, host, coverage: coverage !== null, ...this.copiedMemoryLimit() })
     if (coverage) {
       copy.state.coverage = coverage
       coverage.attach(copy.slua!)
@@ -2057,7 +2098,7 @@ export class Script {
       if (state === 'refused') continue
       const text = state === 'shuts' ? FLOOD : line
       const shown = state === 'shuts' ? FLOOD : lineShown
-      this.state.chat.push({ channel: DEBUG_CHANNEL, text: ownerErrorText(this.host, shown), type: 'say' })
+      this.state.chat.push({ channel: DEBUG_CHANNEL, text: ownerErrorText(this.host, shown), type: 'say', time: this.now })
       this.linkset.routeChat(this.host, 'say', DEBUG_CHANNEL, text)
     }
   }
@@ -2166,6 +2207,14 @@ function bindPayload(
     }
   }
   return args
+}
+
+/** An empty report on `target`'s LSL source, to map an edited copy's hits onto. */
+function lslCoverageAs(target: CoverageAs): CoverageReport {
+  const { script, diagnostics } = parse(target.source, target.filename)
+  const errors = diagnostics.filter((d) => d.severity === 'error')
+  if (errors.length > 0) throw new LslParseError(errors)
+  return new CoverageCollector(buildCoveragePlan(script, target.filename, target.source)).snapshot()
 }
 
 function indexHandlers(ast: Ast): Map<string, Map<string, EventHandler>> {

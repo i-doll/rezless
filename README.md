@@ -88,7 +88,7 @@ await loadScript('./script.lsl')
 await loadScript({
   source: `default { state_entry() { llSay(0, "hi"); } }`,
   filename: 'inline.lsl',         // optional, used in diagnostics
-  randomSeed: 42,                 // optional, default 1
+  randomSeed: 42,                 // optional; default derives from prim key + script name
   owner: 'aaaa-bbbb-...',         // optional, NULL_KEY default
   startUnixTime: 1700000000,      // optional, Unix time when the virtual clock starts, default 0
   startParameter: 42,             // optional, the start parameter the object was rezzed with, default 0
@@ -102,7 +102,7 @@ await loadScript({
     llNewThing: { returns: 'integer', params: ['string'] },
   },
   stubs: 'warn',                  // optional: 'allow' (default), 'warn' or 'throw' when the script calls a stubbed function
-  memoryLimit: true,              // optional, default false: true crashes the script with a Stack-Heap Collision when rezless's rough memory estimate passes the limit
+  memoryLimit: true,              // optional: true crashes the script with a Stack-Heap Collision when rezless's rough memory estimate passes the limit. Default: the world's setting, false unless the world sets it. Also a loadLinkset option, per linkset, per inventory object and per script
   experience: new Experience({ name: 'Quest' }), // optional: compile the script with an experience; scripts given the same one share its key-value store. Also a loadLinkset option, per linkset, per inventory object and per script
 })
 ```
@@ -181,8 +181,10 @@ s.running                                       // false while paused via llSetS
 s.crashed                                       // true after a run-time error, until a reset, a save of the script or a rez brings it back
 s.global(name)                                  // read a script global
 s.setGlobal(name, value)                        // seed a script global
-s.chat                                          // [{ channel, text, type, to?, from? }, ...]
+s.chat                                          // [{ channel, text, type, to?, from?, time }, ...]; time is virtual ms
 s.calls                                         // [{ name, args, returned }, ...]
+                                                // args as the script passed them: an SLua ll index stays 1-based
+                                                // (a mock still gets LSL's 0-based index)
 s.callsOf(name)                                 // filter call log by ll* name
 s.httpRequests                                  // [{ key, url, method, body, headers, mimetype, ... }]
 s.urls                                          // URLs the script holds from llRequestURL / llRequestSecureURL
@@ -195,12 +197,12 @@ s.autoGrantPermissions = 'none'                 // 'sl' (default), 'none', or (r
 s.experience                                    // the Experience the script was given, or null
 s.experienceRequests                            // [{ agent, answered }] from llRequestExperiencePermissions
 s.teleportRequests                              // teleport attempts, including denials, with time and destination
-s.dialogs                                       // [{ kind, agent, message, buttons, channel, objectKey, answered }]
+s.dialogs                                       // [{ kind, agent, message, buttons, channel, objectKey, time, answered }]; time is virtual ms
 s.controls                                      // llTakeControls arguments: { controls, accept, passOn } or null
 s.cameraParams                                  // ReadonlyMap of llSetCameraParams rule -> value
 s.getPlayingAnimations(avatar)                   // snapshot of playing animation UUIDs, sorted by UUID
 s.listens                                       // [{ handle, channel, name, key, message, active }]
-s.linkedMessages                                // [{ target, num, str, id }] sent by THIS script
+s.linkedMessages                                // [{ target, num, str, id, time }] sent by THIS script; time is virtual ms
 s.clearLinkedMessages()                         // drop captured llMessageLinked entries
 s.linksetData                                   // ReadonlyMap<string, { value, password }> (shared LSD store)
 s.seedLinksetData(entries)                      // pre-populate LSD without firing events
@@ -303,7 +305,7 @@ linkset.touch(2, { face: 0, st: { x: 0.5, y: 0.5, z: 0 }, hold: 1_500, avatar: {
 linkset.press(2, { avatar: { key: 'k', name: 'Alice' } })
 linkset.release({ key: 'k' })           // hold a click until its release, to overlap avatars'
                                         //   clicks in any order; advance time to run the events
-linkset.linkedMessages                  // every llMessageLinked across the linkset
+linkset.linkedMessages                  // [{ target, num, str, id, time }]: every llMessageLinked across the linkset; time is virtual ms
 linkset.clearLinkedMessages()
 linkset.clock.now                       // current virtual time in ms
 linkset.clock.pendingEvents()           // snapshot of queued one-shot events:
@@ -493,6 +495,19 @@ Temporary objects expire after exactly 60 seconds of virtual time, without
 simulator cleanup jitter. Clearing temporary status cancels expiry; re-enabling
 it starts a new countdown. Setting it true again keeps the current deadline.
 Derez and `llDie` remove objects from `world.linksets`.
+`world.removedLinksets` lists every object deleted from the world, in the order
+they went, so a test can read what a short-lived object did after it died:
+
+```ts
+const [died] = world.removedLinksets
+expect(died.allScripts()[0].chat.map(c => c.text)).toContain('last words')
+```
+
+A derez, `llDie`, a take, temporary expiry, a collision death and the detach of
+a temporary attachment all add to it. Each listed object is `dead` and keeps
+its scripts' logs. An object linked into another leaves `world.linksets`
+without being listed, because its prims and scripts carry on in the object it
+joined.
 
 #### Several objects in a world
 
@@ -862,9 +877,33 @@ Map landmark asset UUIDs to `{ region, position }` in `world.landmarks`.
 five seconds. Supply `avatar.home` or the `addAvatar` option `home` to move to
 a virtual destination; without it an authorized home request is recorded only.
 
-The model does not simulate avatar skeleton offsets, occupied avatar links in
+`world.logOffAvatar(avatar)` logs an avatar off. A seat it sits on gets
+`changed(CHANGED_LINK)` and its sit target is free again; scripts that hold
+permissions for the avatar keep them. Its worn objects go back to its
+inventory without an `attach` event, and temporary attachments are deleted.
+Its viewer session ends as on a relog, so RLV restrictions and pending replies
+go, and at logon the viewer starts up again as its `viewer` options say.
+Until it logs on, scripts read it as no avatar at all: empty names, a zero
+size, `llGetObjectDetails` `[]`, no `llGetAgentList` entry and nothing for a
+sensor. `llRequestAgentData(key, DATA_ONLINE)` about it answers `"0"` by itself
+0.15 s after the call, and `"1"` once it has logged on again; for an avatar
+that has never logged off, the test still answers.
+`world.logOnAvatar(avatar, { region?, position? })` brings it back
+where it logged off, or where you say. It falls to the ground as after a
+teleport and does not sit again. Two seconds later its worn objects are worn
+again: each script gets `on_rez(0)` and then `attach`, with its variables and
+permissions kept. Each returns `false` when the avatar is already logged off
+or on.
+
+Sitting plays `sit`, or `sit_ground_constrained` on the ground. On a sit
+target the avatar's local position is the target offset plus `<0, 0, 0.4>`,
+less `llRot2Up(rotation) * 0.05` for the target rotation: 0.35 m above an
+unturned target. Sensors, touches, `OBJECT_POS` and the avatar's link read that
+position.
+
+The model does not simulate other avatar skeleton offsets, occupied avatar links in
 prim counts, parcel access/routing, group land powers, teleport throttles,
-viewer smoothing, or network failures. Sitting does not choose animations.
+viewer smoothing, or network failures.
 Successful forced seating needs an experience-enabled parcel for in-world
 validation. Cross-region and real
 home success were not probed because i Doll must stay in SLua Tideland.
@@ -993,7 +1032,7 @@ the rez calls and `llSetScriptState`, `llResetOtherScript` and
 * **sitting and teleporting**: `llSitOnLink`, `llUnSit`, `llSetAgentRot`, `llTeleportAgent`, `llTeleportAgentGlobalCoords`, `llTeleportAgentHome`, plus the sit-target readers. Configure World avatar fixtures and inspect `s.teleportRequests` as described above.
 
 * **avatar animations**: `llStartAnimation`, `llStopAnimation`, `llGetAnimation`, `llGetAnimationList`, `llGetAnimationOverride`, `llSetAnimationOverride`, `llResetAnimationOverride`. Start/stop require `PERMISSION_TRIGGER_ANIMATION`; set/reset overrides require `PERMISSION_OVERRIDE_ANIMATIONS`; reading overrides accepts either. A call without its permission tells the owner. Inventory animation names take priority over built-ins. Raw UUIDs work for stop only.
-* **script memory**: `llGetUsedMemory`, `llGetFreeMemory`, `llGetMemoryLimit`, `llSetMemoryLimit`, `llScriptProfiler`, `llGetSPMaxMemory` — rough numbers, not Second Life's. rezless guesses at code, globals, locals and the call stack, and the guess can be far off: in one comparison, real scripts used 1.7 to 2.8 times more memory in-world than rezless reported. The `memoryLimit` crash uses the same guess. Don't rely on either to tell you whether a script fits in its memory limit; check that in-world.
+* **script memory**: `llGetUsedMemory`, `llGetFreeMemory`, `llGetMemoryLimit`, `llSetMemoryLimit`, `llScriptProfiler`, `llGetSPMaxMemory` — rough numbers, not Second Life's. rezless guesses at code, globals, locals and the call stack, and the guess can be far off: in one comparison, real scripts used 1.7 to 2.8 times more memory in-world than rezless reported. The `memoryLimit` crash uses the same guess. `new World({ memoryLimit: true })` turns the crash on for every script loaded into that world, and `loadLinkset({ memoryLimit: true, ... })` for every script in the linkset, objects in its prims' contents included. A script's own setting comes first, then the linkset's, then the world's, and `false` at one level turns off a `true` above it. Copies of the script keep the setting, except that a script loaded outside a world with no setting takes the setting of the world it is rezzed or worn into. Don't rely on either to tell you whether a script fits in its memory limit; check that in-world.
 * **script control**: `llGetStartParameter` (0 after a reset), `llGetStartString`, `llResetOtherScript`, `llSetScriptState`, `llGetScriptState` — a stopped script loses every event raised while it is stopped (link messages, chat, touches, linkset data, `changed`, dataserver replies, HTTP responses) and gets the ones that were already queued when it starts again, unless it went into inventory in between. A script that stops itself stops at once and carries on from that statement when started. Timer ticks missed while stopped collapse into one, after the events that were waiting (none if one of them turns the timer off); the next tick keeps the old schedule if that is still ahead and otherwise comes an interval after the start. When that next tick falls due before the caught-up one runs, for example while a waiting handler sleeps, it runs right after it, unless a handler that runs between them sets the timer. An `llSetTimerEvent` call in a waiting handler, before the caught-up tick runs, leaves that tick in place and starts the schedule of the ticks after it from the call, earlier by the start's lag when the call comes before the next tick on the old schedule; a tick on it that falls due before the caught-up tick runs also follows it at once. Otherwise a script stopped in a handler, asleep or not, gets only the caught-up tick, and its next tick comes an interval after that one. In an LSL or SLua script, an `llSetTimerEvent` call counts its interval from as late as the last tick ran after it was due, even after the timer was turned off, when the tick after it was still ahead; a tick that a sleep or `llMinEventDelay` held back past more than one interval leaves no lag, also when an `llSetTimerEvent` call let it run. After a start that caught up on one missed tick, that is how late the start came, also when the caught-up tick runs after the next one was due and its handler sets the timer; with more missed it is nothing. A tick an `llSetTimerEvent` call made due at once leaves how late it was, unless that is a full interval or more. A sensor scan missed while stopped follows the tick, and a repeating sensor then starts its interval again. `llResetOtherScript` on a running script drops the link messages its caller sends in the same handler. A run-time error crashes the script, for example `Math Error` (a division or modulo by zero, or a float division that gives NaN), `Too Many Listens` or `Stack-Heap Collision`: the prim says `<prim name> [script:<script name>] Script run-time error` and then the error on `DEBUG_CHANNEL`, the call that ran the handler throws (unless a mock raised the error with `ScriptError`), and `llGetScriptState` reads 0. A handler or function that uses the value of a key print or of `integer *= float` crashes the script as it is entered, with Mono's `System.InvalidProgramException` text naming that method and the methods that called it. Setting a crashed script running, with `llSetScriptState` or the owner's Running checkbox (`s.running = true`), leaves it down, though it keeps the setting. `llResetOtherScript` restarts a crashed script that is set running and does nothing to one that is stopped. The owner's Reset (`s.reset()`) and a save of the script (`prim.replaceInventory`) restart it too, or, when it is stopped, reset it to wait for its start. A crashed LSL script in an object rezzed from inventory runs `state_entry` of the state it was in, then `on_rez`, then its overdue timer tick and sensor scan. If it was stopped and started again since the crash, it runs nothing there, rezzed or worn again, and `llGetScriptState` reads 0; after a reset it reads the Running setting but the script still runs nothing, until it is saved again. A crashed SLua script stays crashed there, and the rezzed prim says both error lines again. An object rezzed from a Take Copy of a crashed script that is set running brings it back as one from a take does. A crashed script that is stopped comes back from inventory, by a take or a detach, as a stopped script does. A stopped LSL or SLua script comes back from inventory reset, whether by a take, a Take Copy, `llDerezObject` or a detach (for a detach, what counts is whether it is stopped once the other scripts' `attach(NULL_KEY)` handlers have run; a sibling handler that was busy at the detach stops, starts or resets it only after the wear): started, it runs `state_entry` of the default state with fresh globals and the default memory limit, and gets no `on_rez`. A sleep it was stopped in never ends, and a move or look target it set is gone. The original left by a Take Copy keeps its place and its targets.
 * **linkset data**: `llLinksetDataWrite`/`Read`/`Delete`/`WriteProtected`/`ReadProtected`/`DeleteProtected`/`DeleteFound`, `llLinksetDataReset`, `llLinksetDataAvailable`, `llLinksetDataCountKeys`/`CountFound`, `llLinksetDataListKeys`/`FindKeys` — fires the `linkset_data` event on every script in the linkset with `LINKSETDATA_UPDATE` / `DELETE` / `RESET` / `MULTIDELETE`. The store survives `llResetScript`. Inspect via `s.linksetData` (a `ReadonlyMap<string, { value, password }>`); pre-populate via `s.seedLinksetData([['k', { value: 'v' }]])`.
 * **primitive params**: `llSetPrimitiveParams`, `llSetLinkPrimitiveParams`, `llSetLinkPrimitiveParamsFast`, `llGetPrimitiveParams`, `llGetLinkPrimitiveParams` — full `PRIM_*` rule surface (position / rotation / size / colour / alpha / texture / glow / fullbright / material / physics / flexible / point light / projector / sculpt / GLTF PBR / sit target / click action / text / name / desc / omega / damage / temp-on-rez / cast shadows / …). Honors `PRIM_LINK_TARGET` mid-rule redirects, `ALL_SIDES` expansion, unknown-rule termination on get, and the 0.2 s delay on the slow link variant. A rule that is unknown or given a value of the wrong type says its error on `DEBUG_CHANNEL` and ends the call, and so does a glow outside 0 to 1, as measured on the main grid; on the Aditi beta grid these end the call silently and an out-of-range glow skips just that rule. A list cut short ends the call silently, and an out-of-range material, text colour or full-bright value skips just that rule (Aditi). As in Second Life, `PRIM_PROJECTOR` and `PRIM_CAST_SHADOWS` can be set but not read: on get they end the read, and like any rule a prim can't read they say an `unknown parameter` error on `DEBUG_CHANNEL` (Aditi). A face rule without an integer face and a `PRIM_LINK_TARGET` without a link that names a prim end a read with their own errors. Get and set errors reach only the owner, and one said by a child prim or a seated avatar ends with the root's name and position. A seated avatar's link says its own get errors, with separate ones for face rules. A `PRIM_CLICK_ACTION` value stays in the result only when no later rule gives one (Aditi). `PRIM_COLLISION_SOUND` reads the prim's collision sound and volume. Flexible settings, normal and specular map repeats, offsets and rotation, and light colour and intensity read back rounded as the region stores them (Aditi). A glTF override that equals the glTF default is stored 2^-23 away from it, so it still reads as an override: metallic and roughness stop at 1 − 2^-23, an alpha cutoff of 0.5 and the alpha of an opaque white base colour read 2^-23 lower, and a black emissive tint reads 2^-23 in red (Aditi). On get a negative link other than `LINK_THIS` reads one prim (link 2 from the root, the root from a child, none in a lone prim). The three multi-prim selectors still give `[]` as the link argument of `llGetLinkPrimitiveParams`.
@@ -1061,6 +1100,9 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   `ll.FindNotecardTextSync` counts its start from 0, as in Second Life (the
   lines and columns it returns are 1-based). Boolean-like integers are booleans.
   Keys are `uuid`s and lists are tables. `llcompat` keeps LSL's values.
+  The call log (`s.calls`, `s.callsOf`) holds the arguments as the script
+  passed them, so `ll.GetNotecardLine("n", 1)` logs `["n", 1]`, while a mock
+  gets LSL's 0-based index, `0`, so one mock serves both languages.
   Too few arguments raise `Fewer arguments than expected, 1 < 2`, before
   any argument's type is looked at, and extra arguments are ignored. That
   held for every function measured. Wrong-typed arguments raise SLua's errors.
@@ -1248,7 +1290,8 @@ The reporter is dormant during plain `vitest run`. When you invoke
   - `lcov.info` — opens in VS Code Coverage Gutters / Codecov / Coveralls
   - `coverage-final.json` — Istanbul-shaped, mergeable with JS coverage
   - `html/index.html` — browseable per-file source view with line annotations
-- A per-file pass/total table on stdout, for both languages.
+- A per-file pass/total table on stdout, one per language: "LSL coverage" and
+  "SLua coverage". SLua has no states, so its table has no States column.
 - `LslCoverageReporter`'s `outputDir` and `sluaOutputDir` options, and
   `rezless-coverage`'s `-o` and `--slua-output` flags, move them.
 
@@ -1287,6 +1330,20 @@ By default, reports for synthetic filenames (`<inline>`, names without a
 path separator, paths that don't exist on disk) are omitted — they're
 almost always throwaway test fixtures. Pass `--include-fixtures` to the
 CLI, or `{ includeFixtures: true }` to the reporter, to keep them.
+
+To test a setting at the top of a script, load a copy with that line
+changed and pass `coverageAs` with the original file's path. The copy's
+coverage then counts toward the original file, line by line: the first branch
+on a line counts toward the original's first branch on that line, and so on.
+A copy with a different number of lines keeps its own report, and rezless
+warns once, naming both files:
+
+```ts
+const source = (await readFile('scripts/lamp.lsl', 'utf8')).replace('integer USES_PROPS = FALSE;', 'integer USES_PROPS = TRUE;')
+const s = await loadScript({ source, coverageAs: 'scripts/lamp.lsl' })
+```
+
+`loadLinkset` and `addScript` take `coverageAs` on each script too.
 
 `examples/coverage/` has a runnable demo.
 

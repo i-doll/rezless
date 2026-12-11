@@ -26,7 +26,7 @@ describe('llDialog', () => {
   it('records the menu shown to the avatar', async () => {
     const s = await load('llDialog(llGetOwner(), "Pick one", ["Red", "Blue"], -5);')
     s.linkset.touch(0)
-    expect(s.dialogs).toEqual([
+    expect(s.dialogs).toMatchObject([
       {
         kind: 'dialog',
         agent: OWNER,
@@ -150,7 +150,7 @@ describe('llDialog', () => {
     ])('%s', async (_name, message, buttons, error) => {
       const s = await load(`llDialog(llGetOwner(), ${message}, ${buttons}, -5);`)
       s.linkset.touch(0)
-      expect(s.chat).toEqual([{ channel: DEBUG_CHANNEL, text: error, type: 'say' }])
+      expect(s.chat).toMatchObject([{ channel: DEBUG_CHANNEL, text: error, type: 'say' }])
       expect(s.dialogs).toEqual([])
     })
 
@@ -175,7 +175,7 @@ describe('llTextBox', () => {
   it('records the text box and takes any typed answer', async () => {
     const s = await load('llTextBox(llGetOwner(), "Your name?", -5);')
     s.linkset.touch(0)
-    expect(s.dialogs).toEqual([
+    expect(s.dialogs).toMatchObject([
       {
         kind: 'textBox',
         agent: OWNER,
@@ -240,7 +240,7 @@ describe('llTextBox', () => {
     const s = await load(`llTextBox(llGetOwner(), ${message}, -5);`)
     s.linkset.touch(0)
     // In-world: each printed this error and no text box appeared; 511 bytes showed one.
-    expect(s.chat).toEqual([{ channel: DEBUG_CHANNEL, text: error, type: 'say' }])
+    expect(s.chat).toMatchObject([{ channel: DEBUG_CHANNEL, text: error, type: 'say' }])
     expect(s.dialogs).toEqual([])
   })
 })

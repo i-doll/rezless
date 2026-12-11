@@ -39,8 +39,9 @@ export function sayError(ctx: CallContext, text: string, speaker: Link = ctx.pri
   if (state === 'refused') return
   if (state === 'shuts' && heard) text = FLOOD
   const shown = ownerErrorText(speaker, text)
-  ctx.state.chat.push({ channel: DEBUG_CHANNEL, text: shown, type: 'say', ...(speaker === ctx.prim ? {} : { from: speaker.key }) })
-  if (to) ctx.state.chat.push({ channel: DEBUG_CHANNEL, text: shown, type: 'say', to, ...(speaker === ctx.prim ? {} : { from: speaker.key }) })
+  const entry = { channel: DEBUG_CHANNEL, text: shown, type: 'say' as const, time: ctx.state.clock.now, ...(speaker === ctx.prim ? {} : { from: speaker.key }) }
+  ctx.state.chat.push(entry)
+  if (to) ctx.state.chat.push({ ...entry, to })
   if (!heard) return
   if (isPrim(speaker)) ctx.linkset.routeChat(speaker, 'say', DEBUG_CHANNEL, text)
   else ctx.linkset.routeAvatarSay(speaker, DEBUG_CHANNEL, text)

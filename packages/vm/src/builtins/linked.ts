@@ -11,6 +11,8 @@ export interface LinkedMessageEntry {
   readonly num: number
   readonly str: string
   readonly id: string
+  /** Virtual time it was sent, in milliseconds: the clock `script.now` reads. */
+  readonly time: number
 }
 
 /**
@@ -27,7 +29,7 @@ export const llMessageLinked: BuiltinImpl = (ctx, args) => {
   const num = (args[1] as number | undefined) ?? 0
   const str = (args[2] as string | undefined) ?? ''
   const id = (args[3] as string | undefined) ?? ''
-  ctx.state.linkedMessages.push({ target, num, str, id })
+  ctx.state.linkedMessages.push({ target, num, str, id, time: ctx.state.clock.now })
   ctx.linkset.deliverLinkMessage(ctx.prim.linkNumber, target, num, str, id)
   return undefined
 }

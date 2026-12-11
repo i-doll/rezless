@@ -105,6 +105,9 @@ export class RlvSession {
 
   setReady(ready: boolean): void { this.setStartupPhase(ready ? 'ready' : 'starting') }
 
+  /** A new login starts up as the viewer's configuration says, after a reset ended the last one. */
+  login(): void { this.setStartupPhase(this.config?.ready === false ? 'starting' : 'ready') }
+
   /** RLVa can answer version requests from misc startup, before full readiness. */
   setStartupPhase(phase: RlvStartupPhase): void {
     const wasReady = this.ready

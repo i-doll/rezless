@@ -70,7 +70,7 @@ describe('llRequestUserKey throttle', () => {
     o!.s.advanceTime(1000)
     expect(o!.accepted()).toEqual([...Array(20).fill(true), ...Array(5).fill(false)])
     expect((o!.s.global('answered') as string[]).length).toBe(20)
-    expect(o!.s.chat.filter(c => c.channel === DEBUG_CHANNEL)).toEqual(Array(5).fill({ channel: DEBUG_CHANNEL, text: ERROR, type: 'say' }))
+    expect(o!.s.chat.filter(c => c.channel === DEBUG_CHANNEL)).toMatchObject(Array(5).fill({ channel: DEBUG_CHANNEL, text: ERROR, type: 'say' }))
   })
 
   it('stops saying the error at the error flood cap', async () => {

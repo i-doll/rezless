@@ -33,9 +33,10 @@ export interface SluaHost {
   /**
    * Run builtin `name` with LSL arguments now: its result, how long the script
    * must then stay busy and then sleep (null for not at all). Throws to stop the
-   * script (llDie, llResetScript, a crash).
+   * script (llDie, llResetScript, a crash). `passed` is the arguments as the
+   * script wrote them, its 1-based indexes unconverted, for the call log.
    */
-  call(name: string, args: LslValue[]): { value: LslValue | undefined; delayMs: number | null; busyMs: number | null }
+  call(name: string, args: LslValue[], passed: LslValue[]): { value: LslValue | undefined; delayMs: number | null; busyMs: number | null }
   /** Virtual time in milliseconds. */
   now(): number
   /** The script's clock in seconds (since it started or reset): ll.GetTime, os.clock, LLTimers. */
@@ -480,14 +481,15 @@ export class SluaEngine {
   /** An `ll.*` / `llcompat.*` call from the VM. */
   private call(L: number, fn: number, compat: boolean, nargs: number): number {
     const spec = LL_FUNCTIONS[fn]!
-    const args = this.readArgs(L, spec, compat, nargs)
-    if (typeof args === 'string') {
-      this.pushString(L, args)
+    const read = this.readArgs(L, spec, compat, nargs)
+    if (typeof read === 'string') {
+      this.pushString(L, read)
       return RZ_ERROR
     }
+    const { args, passed } = read
     let result: { value: LslValue | undefined; delayMs: number | null; busyMs: number | null }
     try {
-      result = this.host.call(spec.name, args)
+      result = this.host.call(spec.name, args, passed)
     } catch (e) {
       if (e instanceof ScriptError) {
         this.raised.add(e)
@@ -505,11 +507,12 @@ export class SluaEngine {
   }
 
   /**
-   * The call's arguments as the LSL function takes them, or the error SLua
-   * raises: the count is checked first (extra arguments are ignored), then
-   * each argument's type from the left, then for a 0 index.
+   * The call's arguments as the LSL function takes them and as the script
+   * passed them, or the error SLua raises: the count is checked first (extra
+   * arguments are ignored), then each argument's type from the left, then for
+   * a 0 index.
    */
-  private readArgs(L: number, spec: BuiltinSpec, compat: boolean, nargs: number): LslValue[] | string {
+  private readArgs(L: number, spec: BuiltinSpec, compat: boolean, nargs: number): { args: LslValue[]; passed: LslValue[] } | string {
     const indexParams = new Set(spec.slua?.indexParams ?? [])
     const name = spec.name.slice(2)
     const wanted = spec.params.length
@@ -532,13 +535,14 @@ export class SluaEngine {
       if (typeof value === 'object' && 'error' in value) return `invalid argument #-1 to '${name}' (${value.error})`
       args.push(value)
     }
-    if (compat) return args
+    if (compat) return { args, passed: args }
+    const passed = indexParams.size ? [...args] : args
     for (const i of indexParams) {
       const n = args[i] as number
       if (n === 0) return 'passed 0 when a 1-based index was expected'
       if (n >= 1) args[i] = n - 1
     }
-    return args
+    return { args, passed }
   }
 
   /**
