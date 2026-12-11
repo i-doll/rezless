@@ -319,6 +319,26 @@ same way with `copy.startAll`. An object
 rezzed from inventory runs all its scripts' `on_rez` handlers together, so
 each script gets the link messages the others send from `on_rez`.
 
+To test a rezzed object that turns up late, as on a lagging region, hold the
+rezzes of the rezzing object with `linkset.holdRezzes()`, or only those of one
+item with `linkset.holdRezzes('prop')` (or a test on the item name). A held rez
+call returns as usual, and a no-copy item leaves inventory, but the object, its
+`state_entry` and `on_rez` and the rezzer's `object_rez` wait until you call
+`release()` on the hold. Then they come as time moves on, in the order a rez
+that wasn't held gives. The rez call's 0.1 s delay is long over by then, so the
+script that called it gets `object_rez` as the rezzer's other scripts do: after
+the object's `state_entry` and before its `on_rez`. A rez that is never released
+never turns up.
+
+```ts
+const hold = linkset.holdRezzes('prop')
+// The menu picks pose A, and the seat rezzes its prop.
+scripts['seat'].fire('link_message', { sender_num: 1, num: 1, str: 'A', id: NULL_KEY })
+world.standAvatar(avatar)       // the sitter stands before the prop turns up
+hold.release()
+linkset.advanceTime(1000)       // object_rez finds no sitter, and the seat derezzes the prop
+```
+
 `scripts` is a flat name → `Script` lookup keyed by inventory name; duplicate
 names across prims throw to prevent silent overwrites. Each `Script` is the
 same handle described above, so all matchers, mocks, and inspectors keep

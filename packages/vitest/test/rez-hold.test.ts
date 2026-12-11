@@ -1,0 +1,246 @@
+import { expect, it } from 'vitest'
+import { loadLinkset, World, makeInventoryItem, InventoryType, PERM_ALL, PERM_COPY, NULL_KEY } from '../src/index.js'
+
+// A rez hold is a test setting with no Second Life behaviour of its own: it stands in for a
+// lagging region, where a rezzed object turns up, and its rezzer hears object_rez, some time
+// after the rez call. Everything else about the rez is what a rez that wasn't held gives.
+// https://wiki.secondlife.com/wiki/Object_rez
+// https://wiki.secondlife.com/wiki/On_rez
+// https://wiki.secondlife.com/wiki/LlRezObjectWithParams
+
+const PROP = `integer rezzes; integer starts;
+  default {
+    state_entry() { ++starts; llSay(6, "prop state_entry"); llSay(5, "ready"); }
+    on_rez(integer p) { ++rezzes; llSay(6, "prop on_rez"); }
+  }`
+
+const WITH_PARAMS = (item: string) => `returned = llRezObjectWithParams("${item}", [REZ_POS, <1,0,0>, TRUE, FALSE]);`
+
+async function prop(name: string, perms = PERM_ALL) {
+  const object = (await loadLinkset({ prims: [{ name, scripts: [{ name, source: { source: PROP } }] }] })).linkset
+  const item = makeInventoryItem({ name, type: InventoryType.OBJECT })
+  return Object.assign(item, { object, permMask: { ...item.permMask, owner: perms } })
+}
+
+async function fixture({ call = WITH_PARAMS('prop'), perms = PERM_ALL } = {}) {
+  const world = new World()
+  world.addRegion('rez region', { x: 0, y: 0 })
+  const loaded = await loadLinkset({ world, region: 'rez region', position: { x: 100, y: 100, z: 30 }, prims: [{
+    name: 'rezzer', inventory: [await prop('prop', perms), await prop('other')], scripts: [{ name: 'rezzer', source: { source: `
+      key returned; integer rezzes; integer changes;
+      default {
+        state_entry() { llListen(5, "", NULL_KEY, ""); }
+        touch_start(integer n) { ${call} }
+        listen(integer c, string n, key id, string m) { llSay(6, "rezzer heard " + m); }
+        link_message(integer s, integer n, string m, key id) { ${WITH_PARAMS('other')} }
+        object_rez(key id) { ++rezzes; llSay(6, "object_rez"); }
+        changed(integer c) { if (c & CHANGED_INVENTORY) ++changes; }
+      }` } }, { name: 'watcher', source: { source: `
+      default { object_rez(key id) { llSay(6, "watcher object_rez"); } }` } }],
+  }] })
+  loaded.scripts['watcher']!.start()
+  const listener = (await loadLinkset({ world, region: 'rez region', position: { x: 100, y: 102, z: 30 }, prims: [{
+    name: 'listener', scripts: [{ name: 'listener', source: { source: `list heard;
+      default { state_entry() { llListen(6, "", NULL_KEY, ""); } listen(integer c, string n, key id, string m) { heard += m; } }` } }],
+  }] })).scripts['listener']!
+  listener.start()
+  const rezzer = loaded.scripts['rezzer']!
+  rezzer.start()
+  const touch = () => rezzer.fire('touch_start', { num_detected: 1 })
+  const names = () => world.linksets.map(l => l.prims[0]!.name)
+  return { world, rezzer, listener, touch, names, linkset: loaded.linkset }
+}
+
+it('rezzes at once without a hold', async () => {
+  const f = await fixture()
+  f.touch()
+  expect(f.names()).toEqual(['rezzer', 'listener', 'prop'])
+  f.linkset.advanceTime(1000)
+  expect(f.rezzer.global('rezzes')).toBe(1)
+})
+
+it('holds the object, object_rez, state_entry and on_rez until release', async () => {
+  const f = await fixture()
+  const hold = f.linkset.holdRezzes()
+  f.touch()
+  expect(f.rezzer.global('returned')).toMatch(/^[0-9a-f-]{36}$/)
+  f.linkset.advanceTime(10_000)
+  expect(hold.held).toBe(1)
+  expect(f.names()).toEqual(['rezzer', 'listener'])
+  expect(f.rezzer.global('rezzes')).toBe(0)
+  expect(f.listener.global('heard')).toEqual([])
+  hold.release()
+  expect(hold.held).toBe(0)
+  f.linkset.advanceTime(1000)
+  const prop = f.world.linksets[2]!
+  expect(prop.prims[0]!.key).toBe(f.rezzer.global('returned'))
+  expect(prop.allScripts()[0]!.global('starts')).toBe(1)
+  expect(prop.allScripts()[0]!.global('rezzes')).toBe(1)
+  expect(f.rezzer.global('rezzes')).toBe(1)
+})
+
+// Without a hold, the calling script sleeps through the rez call's forced delay, so it takes
+// object_rez after the object's on_rez. At a release that delay is long over: every script in
+// the rezzer takes object_rez where a script that isn't asleep, like the watcher, takes it
+// without a hold.
+it('runs a released rez in the order a rezzer that is not asleep sees without a hold', async () => {
+  const order = async (held: boolean) => {
+    const f = await fixture()
+    const hold = held ? f.linkset.holdRezzes() : undefined
+    f.touch()
+    f.linkset.advanceTime(1000)
+    hold?.release()
+    f.linkset.advanceTime(1000)
+    return f.listener.global('heard')
+  }
+  const unheld = await order(false)
+  expect(unheld).toEqual(['prop state_entry', 'watcher object_rez', 'prop on_rez', 'object_rez', 'rezzer heard ready'])
+  const held = await order(true)
+  expect(held).toEqual(['prop state_entry', 'object_rez', 'watcher object_rez', 'prop on_rez', 'rezzer heard ready'])
+  const without = (list: unknown, drop: string) => (list as string[]).filter(m => m !== drop)
+  expect(without(held, 'object_rez')).toEqual(without(unheld, 'object_rez'))
+})
+
+it.each(['llRezObject', 'llRezAtRoot'])('holds %s too', async fn => {
+  const f = await fixture({ call: `${fn}("prop", llGetPos() + <1,0,0>, ZERO_VECTOR, ZERO_ROTATION, 0);` })
+  const hold = f.linkset.holdRezzes()
+  f.touch()
+  f.linkset.advanceTime(1000)
+  expect(f.names()).toEqual(['rezzer', 'listener'])
+  hold.release()
+  f.linkset.advanceTime(1000)
+  expect(f.names()).toEqual(['rezzer', 'listener', 'prop'])
+  expect(f.rezzer.global('rezzes')).toBe(1)
+})
+
+it('fires nothing for a rez that is never released', async () => {
+  const f = await fixture()
+  f.linkset.holdRezzes()
+  f.touch()
+  f.linkset.advanceTime(120_000)
+  expect(f.names()).toEqual(['rezzer', 'listener'])
+  expect(f.listener.global('heard')).toEqual([])
+})
+
+it.each([
+  ['an item name', 'prop'],
+  ['a test on the item name', (item: string) => item.startsWith('pr')],
+])('holds only the rezzes its filter takes, given %s', async (_, filter) => {
+  const f = await fixture()
+  const hold = f.linkset.holdRezzes(filter)
+  f.touch()
+  f.rezzer.fire('link_message', { sender_num: 1, num: 0, str: '', id: NULL_KEY })
+  f.linkset.advanceTime(1000)
+  expect(f.names()).toEqual(['rezzer', 'listener', 'other'])
+  expect(hold.held).toBe(1)
+  hold.release()
+  expect(f.names()).toEqual(['rezzer', 'listener', 'other', 'prop'])
+})
+
+it('releases every held rez in call order and then holds no more', async () => {
+  const f = await fixture()
+  const hold = f.linkset.holdRezzes()
+  f.touch()
+  f.rezzer.fire('link_message', { sender_num: 1, num: 0, str: '', id: NULL_KEY })
+  expect(hold.held).toBe(2)
+  hold.release()
+  expect(f.names()).toEqual(['rezzer', 'listener', 'prop', 'other'])
+  f.touch()
+  expect(f.names()).toEqual(['rezzer', 'listener', 'prop', 'other', 'prop'])
+  f.linkset.advanceTime(1000)
+  expect(f.rezzer.global('rezzes')).toBe(3)
+})
+
+it('takes a no-copy item out of inventory at the rez call, not at release', async () => {
+  const f = await fixture({ perms: PERM_ALL & ~PERM_COPY })
+  const hold = f.linkset.holdRezzes()
+  f.touch()
+  f.linkset.advanceTime(100)
+  expect(f.linkset.prims[0]!.inventory.some(i => i.name === 'prop')).toBe(false)
+  expect(f.rezzer.global('changes')).toBe(1)
+  // A second rez while the first is held finds nothing to rez.
+  f.touch()
+  hold.release()
+  f.linkset.advanceTime(1000)
+  expect(f.names()).toEqual(['rezzer', 'listener', 'prop'])
+  expect(f.rezzer.global('rezzes')).toBe(1)
+})
+
+it('rezzes a held object whose rezzer is gone by the release, as a rez that was not held does', async () => {
+  const f = await fixture()
+  const hold = f.linkset.holdRezzes()
+  f.touch()
+  f.linkset.remove()
+  hold.release()
+  f.listener.linkset.advanceTime(1000)
+  expect(f.names()).toEqual(['listener', 'prop'])
+  expect(f.world.linksets[1]!.allScripts()[0]!.global('rezzes')).toBe(1)
+})
+
+// The "late prop" case: a seat rezzes a prop for the current pose and sends it the pose from
+// object_rez. While the rez is held, the pose changes by link message and the sitter stands.
+const SEAT = `key sitter; string pose = "A";
+  default {
+    state_entry() { llSitTarget(<0,0,0.5>, ZERO_ROTATION); }
+    changed(integer c) { if (c & CHANGED_LINK) { sitter = llAvatarOnSitTarget(); llSay(6, "sitter " + (string)(sitter != NULL_KEY)); } }
+    link_message(integer s, integer n, string m, key id) {
+      pose = m; llSay(6, "pose " + m);
+      if (n) llRezObjectWithParams("prop", [REZ_POS, <1,0,0>, TRUE, FALSE]);
+    }
+    object_rez(key id) {
+      llSay(6, "object_rez");
+      if (sitter == NULL_KEY) llDerezObject(id, DEREZ_DIE);
+      else llRegionSayTo(id, 7, pose);
+    }
+  }`
+
+const LATE_PROP = `string pose;
+  default {
+    on_rez(integer p) { llListen(7, "", NULL_KEY, ""); llSay(6, "prop on_rez"); }
+    listen(integer c, string n, key id, string m) { pose = m; llSay(6, "prop pose " + m); }
+  }`
+
+async function seat() {
+  const world = new World()
+  world.addRegion('rez region', { x: 0, y: 0 })
+  const stored = (await loadLinkset({ prims: [{ name: 'prop', scripts: [{ name: 'prop', source: { source: LATE_PROP } }] }] })).linkset
+  const item = Object.assign(makeInventoryItem({ name: 'prop', type: InventoryType.OBJECT }), { object: stored })
+  const { linkset, scripts } = await loadLinkset({ world, region: 'rez region', position: { x: 100, y: 100, z: 30 }, prims: [{
+    name: 'seat', inventory: [item], scripts: [{ name: 'seat', source: { source: SEAT } }],
+  }] })
+  const listener = (await loadLinkset({ world, region: 'rez region', position: { x: 100, y: 102, z: 30 }, prims: [{
+    name: 'listener', scripts: [{ name: 'listener', source: { source: `list heard;
+      default { state_entry() { llListen(6, "", NULL_KEY, ""); } listen(integer c, string n, key id, string m) { heard += m; } }` } }],
+  }] })).scripts['listener']!
+  listener.start()
+  const script = scripts['seat']!
+  script.start()
+  const avatar = world.addAvatar({ username: 'sitter', region: 'rez region', position: { x: 100, y: 101, z: 30 } })
+  expect(world.sitAvatar(avatar, linkset.prims[0]!)).toBe(true)
+  linkset.advanceTime(100)
+  const pose = (name: string, rez = 0) => script.fire('link_message', { sender_num: 1, num: rez, str: name, id: NULL_KEY })
+  return { world, linkset, listener, avatar, pose }
+}
+
+it('lets a late prop see a pose change made while its rez was held', async () => {
+  const f = await seat()
+  const hold = f.linkset.holdRezzes('prop')
+  f.pose('A', 1)
+  f.pose('B')
+  hold.release()
+  f.linkset.advanceTime(1000)
+  expect(f.listener.global('heard')).toEqual(['sitter 1', 'pose A', 'pose B', 'prop on_rez', 'object_rez', 'prop pose B'])
+  expect(f.world.linksets.find(l => l.prims[0]!.name === 'prop')!.allScripts()[0]!.global('pose')).toBe('B')
+})
+
+it('lets a late prop find its sitter gone when the stand came while its rez was held', async () => {
+  const f = await seat()
+  const hold = f.linkset.holdRezzes('prop')
+  f.pose('A', 1)
+  f.world.standAvatar(f.avatar)
+  f.linkset.advanceTime(100)
+  hold.release()
+  f.linkset.advanceTime(1000)
+  expect(f.listener.global('heard')).toEqual(['sitter 1', 'pose A', 'sitter 0', 'prop on_rez', 'object_rez'])
+  expect(f.world.linksets.some(l => l.prims[0]!.name === 'prop')).toBe(false)
+})
