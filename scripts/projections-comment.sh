@@ -80,8 +80,8 @@ case $(gh api "repos/$repo/compare/$base...$default" --jq .status 2>/dev/null ||
   *) echo "::error::The artifact's base ${base:0:12} isn't a commit on $default."; exit 1 ;;
 esac
 git fetch --quiet --no-tags --depth=2 origin "$base" "$revision"
-if [[ $(git rev-parse "$revision^1") != "$base" ]]; then
-  echo "::error::${revision:0:12} isn't a merge onto ${base:0:12}."
+if [[ $(git rev-parse "$revision^1") != "$base" || $(git rev-parse "$revision^2" 2>/dev/null) != "$run_head" ]]; then
+  echo "::error::${revision:0:12} isn't the merge of #$pr's head ${run_head:0:12} onto ${base:0:12}."
   exit 1
 fi
 
