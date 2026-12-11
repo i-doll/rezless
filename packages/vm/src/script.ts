@@ -171,7 +171,7 @@ export interface ScriptOptions {
   /**
    * Set true to crash the script with a Stack-Heap Collision when it outgrows
    * its memory limit, as Second Life does. Default false: memory is still
-   * measured, but the script keeps running.
+   * measured, but the script keeps running. Defaults to the world's setting.
    */
   readonly memoryLimit?: boolean
   /**
@@ -238,6 +238,8 @@ export class Script {
   readonly parkedEvents: Array<{ at: number; event: string; payload: Record<string, unknown> }> = []
   /** llGetStartParameter: the linkset's start parameter until the script resets, then 0. */
   startParameter: number
+  /** The script's own memoryLimit, or its world's when it has none; unset outside a world. */
+  private readonly memoryLimitSetting: boolean | undefined
   /** The handler chain suspended in llSleep or a builtin delay, if any. */
   private task: Task | null = null
   /** Virtual time this script last started a handler or woke from a sleep. */
@@ -311,6 +313,7 @@ export class Script {
       throw new Error('Script host prim must belong to a Linkset')
     }
     this.startParameter = this.linkset.startParameter
+    this.memoryLimitSetting = options.memoryLimit ?? this.linkset.world?.memoryLimit
     this.scriptName = inventoryItemName(options.scriptName ?? deriveScriptName(options.filename))
 
     this.clockView = new ScriptClockView(this.linkset.clock, () => this)
@@ -394,7 +397,7 @@ export class Script {
       source,
       coverage,
       // An SLua script's memory is its VM's to count and enforce.
-      memory: new Memory(codeBytes(ast), sluaSource === undefined && (options.memoryLimit ?? false)),
+      memory: new Memory(codeBytes(ast), sluaSource === undefined && (this.memoryLimitSetting ?? false)),
     }
     if (coverage) coverage.hitState('default')
 
@@ -1168,7 +1171,7 @@ export class Script {
    * `unseated` marks a copy of an object taken from under a sitter.
    */
   copyTo(host: Prim, opts: { fresh?: boolean; unseated?: boolean; waiting?: readonly QueuedEvent[] } = {}): Script {
-    const copy = this.sluaSource === undefined ? new Script(this.ast, { ...this.options, host, coverage: false }) : this.freshSluaCopy(host)
+    const copy = this.sluaSource === undefined ? new Script(this.ast, { ...this.options, host, coverage: false, ...this.copiedMemoryLimit() }) : this.freshSluaCopy(host)
     Object.assign(copy.mocks, this.mocks)
     copy.state.permissions.autoGrant = this.state.permissions.autoGrant
     // Stopped scripts come out of inventory reset (without on_rez), clearing globals, memory limit, and sleep.
@@ -1215,6 +1218,8 @@ export class Script {
       copy.state.currentState = this.state.currentState
     }
     copy.state.memory.limit = this.state.memory.limit
+    // The adopted VM holds the original's limit; the copy enforces its own setting.
+    if (this.slua) copy.slua!.setMemoryLimit(copy.state.memory.limit)
     copy.started = this.started
     // A saved object keeps the mark for every rez. A rezzed one has used it up.
     copy.unseated = !!opts.unseated || (this.unseated && !this.linkset.world)
@@ -1919,7 +1924,7 @@ export class Script {
       this.state.filename,
       this.sluaSource!,
       this.options.coverage ?? false,
-      this.options.memoryLimit ? this.state.memory.limit : 0,
+      this.memoryLimitSetting ? this.state.memory.limit : 0,
     )
     this.slua = engine
     return engine
@@ -2007,12 +2012,17 @@ export class Script {
     }
   }
 
+  /** A copy keeps the setting it was loaded with; one made outside a world takes its new world's. */
+  private copiedMemoryLimit() {
+    return this.memoryLimitSetting === undefined ? {} : { memoryLimit: this.memoryLimitSetting }
+  }
+
   /** A copy of this SLua script in `host` that has not run yet. */
   private freshSluaCopy(host: Prim): Script {
     const coverage = this.state.coverage instanceof SluaCoverage ? this.state.coverage : null
     // An instrumented VM when the original is covered, counting into the original's collector.
     const { coverageAs: _, ...options } = this.options
-    const copy = Script.fromSlua(this.sluaSource!, { ...options, host, coverage: coverage !== null })
+    const copy = Script.fromSlua(this.sluaSource!, { ...options, host, coverage: coverage !== null, ...this.copiedMemoryLimit() })
     if (coverage) {
       copy.state.coverage = coverage
       coverage.attach(copy.slua!)
