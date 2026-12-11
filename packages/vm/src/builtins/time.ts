@@ -49,7 +49,6 @@ export function formatTimestamp(micros: number): string {
 export const llGetDate: BuiltinImpl = (ctx) =>
   new Date(Math.floor(ctx.state.clock.unixMicros() / 1000)).toISOString().slice(0, 10)
 
-/** The region's `timeDilation` setting. It changes only this value; script time keeps full speed. */
 export const llGetRegionTimeDilation: BuiltinImpl = (ctx) => {
   const { world, region } = ctx.linkset
   return world?.region(region).timeDilation ?? 1

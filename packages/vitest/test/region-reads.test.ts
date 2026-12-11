@@ -100,19 +100,22 @@ describe('llGetRegionTimeDilation', () => {
 
   // https://wiki.secondlife.com/wiki/LlGetTime: script time "is unaffected by time dilation".
   // The setting changes only the reported value; timers and llGetTime keep full speed.
-  it('leaves timers and llGetTime at full speed', async () => {
+  it('leaves timers, sleeps and llGetTime at full speed', async () => {
     const world = new World()
     world.addRegion('Laggy', { x: 256000, y: 256000 }, { timeDilation: 0.25 })
     const { linkset, scripts } = await loadLinkset({
       world,
       region: 'Laggy',
-      prims: [{ scripts: [{ name: 's', source: { source: `integer ticks; float at;
-        default { state_entry() { llSetTimerEvent(1.0); } timer() { ++ticks; at = llGetTime(); } }` } }] }],
+      prims: [{ scripts: [{ name: 's', source: { source: `integer ticks; float at; float woke;
+        default { state_entry() { llSetTimerEvent(1.0); }
+          timer() { if (++ticks == 4) { llSleep(2.0); woke = llGetTime(); } else at = llGetTime(); } }` } }] }],
     })
     scripts.s!.start()
-    linkset.advanceTime(4000)
-    expect(scripts.s!.global('ticks')).toBe(4)
-    expect(scripts.s!.global('at')).toBeCloseTo(4, 1)
+    linkset.advanceTime(3500)
+    expect(scripts.s!.global('ticks')).toBe(3)
+    expect(scripts.s!.global('at')).toBeCloseTo(3, 1)
+    linkset.advanceTime(2600)
+    expect(scripts.s!.global('woke')).toBeCloseTo(6, 1)
   })
 })
 

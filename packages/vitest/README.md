@@ -508,8 +508,9 @@ shout cross region borders; `llRegionSay` and `llRegionSayTo` stay in the
 sender's region.
 
 A third argument to `addRegion` sets what scripts read about the region:
-`flags`, `agentCount`, `fps`, `timeDilation` (from 0.0 to 1.0, default 1.0), `simStats` (by `SIM_STAT_*` number), `env`
-(by `llGetEnv` name), `dayLength` and `dayOffset` in seconds (default a
+`flags`, `agentCount`, `fps`, `timeDilation` (from 0.0 to 1.0, default
+1.0), `simStats` (by `SIM_STAT_*` number), `env` (by `llGetEnv` name),
+`dayLength` and `dayOffset` in seconds (default a
 four-hour day offset by 57600 s), and `sunRotation` and `moonRotation`, each a
 rotation or a function of the fraction of the day gone (default a morning
 sun with the moon opposite), `ground` (a height, or a function giving the
