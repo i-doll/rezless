@@ -2,6 +2,7 @@ import type { Prim } from './prim.js'
 import type { Script } from './script.js'
 import { cameUp } from './clock.js'
 import type { LslValue } from './values/types.js'
+import { isMesh, writePrimParamSlots } from './prim-params.js'
 import {
   CHANGED_ALLOWED_DROP, CHANGED_COLOR, CHANGED_INVENTORY, CHANGED_MEDIA, CHANGED_RENDER_MATERIAL, CHANGED_SCALE, CHANGED_SHAPE,
   PRIM_COLOR, PRIM_GLTF_BASE_COLOR, PRIM_GLTF_EMISSIVE, PRIM_GLTF_METALLIC_ROUGHNESS,
@@ -90,6 +91,7 @@ export function setPrimParamWithChanged(
   // PRIM_TYPE cannot convert a prim to mesh, and ignores a sculpt type it does not know or a
   // rule without one. Mesh shapes remain available as fixtures.
   if (rule === PRIM_TYPE && rules[cursor] === PRIM_TYPE_SCULPT && !isSculptType(rules[cursor + 2])) return 3
+  if (rule === PRIM_TYPE && isMesh(caller.params.shape)) return writePrimParamSlots(PRIM_TYPE, rules, cursor)
   const before = snapshot(prim, rule)
   const consumed = prim.setPrimParam(rule, rules, cursor, caller)
   if (consumed === null) return consumed
