@@ -101,6 +101,19 @@ describe('ScriptError thrown by a mock', () => {
     expect(s.crashed).toBe(true)
   })
 
+  it('crashes an SLua script that raises an earlier caught error again after a later one', async () => {
+    const s = await slua('local ok, e = pcall(ll.GetRegionName)\npcall(ll.GetTime)\nerror(e)')
+    s.mock('llGetRegionName', () => {
+      throw new ScriptError('first')
+    })
+    s.mock('llGetTime', () => {
+      throw new ScriptError('second')
+    })
+    s.start()
+    expect(debug(s)[1]).toMatch(/first\n/)
+    expect(s.crashed).toBe(true)
+  })
+
   it('still throws for an SLua error of its own after one it caught', async () => {
     const s = await slua('pcall(ll.GetRegionName)\nerror("its own")')
     s.mock('llGetRegionName', () => {
