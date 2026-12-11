@@ -131,6 +131,97 @@ describe('SLua scripts', () => {
     expect(s.calls.some((c) => c.name === 'llGetTime')).toBe(false)
   })
 
+  // SLua answers these list functions in its own VM (secondlife/slua VM/src/lll.cpp lllib and llcompateligiblelib).
+  const SLUA_LIST_CALLS: ReadonlyArray<[string, string]> = [
+    ['llGetListLength', 'll.GetListLength({1, 2})'],
+    ['llDumpList2String', 'll.DumpList2String({1, 2}, "-")'],
+    ['llList2String', 'll.List2String({"a"}, 1)'],
+    ['llList2Integer', 'll.List2Integer({1}, 1)'],
+    ['llList2Float', 'll.List2Float({1.5}, 1)'],
+    ['llList2Key', 'll.List2Key({"a"}, 1)'],
+    ['llList2Vector', 'll.List2Vector({vector(1, 2, 3)}, 1)'],
+    ['llList2Rot', 'll.List2Rot({rotation(0, 0, 0, 1)}, 1)'],
+    ['llGetListEntryType', 'll.GetListEntryType({"a"}, 1)'],
+    ['llList2List', 'll.List2List({"a", "b"}, 1, 1)'],
+    ['llDeleteSubList', 'll.DeleteSubList({"a", "b"}, 1, 1)'],
+    ['llListInsertList', 'll.ListInsertList({"a"}, {"b"}, 1)'],
+    ['llListReplaceList', 'll.ListReplaceList({"a"}, {"b"}, 1, 1)'],
+  ]
+
+  it.each(SLUA_LIST_CALLS)('runs a mock of %s in place of SLua’s own and logs the call', async (name, call) => {
+    const s = await slua(`local r = ${call}; ll.OwnerSay(typeof(r) .. " " .. tostring(if typeof(r) == "table" then r[1] else r))`)
+    const returns: Record<string, unknown> = {
+      llGetListLength: 7,
+      llDumpList2String: 'mocked',
+      llList2String: 'mocked',
+      llList2Integer: 7,
+      llList2Float: 7.5,
+      llList2Key: 'mocked',
+      llList2Vector: { x: 7, y: 0, z: 0 },
+      llList2Rot: { x: 0, y: 0, z: 0, s: 7 },
+      llGetListEntryType: 7,
+    }
+    s.mock(name, () => (returns[name] ?? ['mocked']) as never)
+    s.start()
+    expect(s.calls.map((c) => c.name)).toEqual([name, 'llOwnerSay'])
+    expect(s.chat).toHaveLength(1)
+  })
+
+  it('passes a list function mock LSL indexes and logs the script’s own, as other ll functions', async () => {
+    const s = await slua(`ll.OwnerSay(ll.List2String({"a", "b"}, 2) .. " " .. llcompat.List2String({"a", "b"}, 1))`)
+    const seen: unknown[] = []
+    s.mock('llList2String', (_ctx, args) => {
+      seen.push(args[1])
+      return `#${String(args[1])}`
+    })
+    s.start()
+    expect(s).toHaveSaid(0, '#1 #1')
+    expect(seen).toEqual([1, 1])
+    expect(s.calls.filter((c) => c.name === 'llList2String').map((c) => c.args)).toEqual([
+      [['a', 'b'], 2],
+      [['a', 'b'], 1],
+    ])
+  })
+
+  it('answers list functions from SLua’s own VM and logs no call when no mock is set', async () => {
+    const s = await slua(`ll.OwnerSay(ll.List2String({"a", "b"}, -1) .. " " .. ll.GetListLength({1, 2, 3}) .. " " .. llcompat.List2String({"a", "b"}, 0))`)
+    s.start()
+    expect(s).toHaveSaid(0, 'b 3 a')
+    expect(s.calls.map((c) => c.name)).toEqual(['llOwnerSay'])
+  })
+
+  it.each(SLUA_LIST_CALLS)('answers %s from SLua’s own VM when no mock is set', async (name, call) => {
+    const s = await slua(`local r = ${call}`)
+    s.start()
+    expect(s.calls).toEqual([])
+    expect(s.chat).toEqual([])
+  })
+
+  it('raises SLua’s own error for a boolean llcompat index even when the list function is mocked', async () => {
+    const unmocked = await slua(`ll.OwnerSay(llcompat.List2String({"a", "b"}, true))`)
+    expect(() => unmocked.start()).toThrow(/invalid argument #2 to 'List2String' \(number expected, got boolean\)/)
+    const s = await slua(`ll.OwnerSay(llcompat.List2String({"a", "b"}, true))`)
+    s.mock('llList2String', () => 'mocked')
+    expect(() => s.start()).toThrow(/invalid argument #2 to 'List2String' \(number expected, got boolean\)/)
+    expect(s.calls).toEqual([])
+  })
+
+  it('refuses a mocked list function a list LSL lists cannot hold, as for other ll functions', async () => {
+    const s = await slua(`ll.OwnerSay(tostring(ll.GetListLength({1, {3}})))`)
+    s.mock('llGetListLength', () => 7)
+    expect(() => s.start()).toThrow(/invalid argument #-1 to 'GetListLength' \(Don't know how to decode this\)/)
+  })
+
+  it('raises SLua’s own error for a bad list function argument even when the function is mocked', async () => {
+    const s = await slua(`ll.OwnerSay(ll.List2String({"a"}, 0))`)
+    s.mock('llList2String', () => 'mocked')
+    expect(() => s.start()).toThrow(/passed 0 when a 1-based index was expected/)
+    expect(s.chat.map((c) => c.text)[1]).toBe(
+      'lua_script:1: passed 0 when a 1-based index was expected\n[C] function List2String\nlua_script:1\n',
+    )
+    expect(s.calls).toEqual([])
+  })
+
   it('reads ll.GetTime in a script that removed itself, since SLua answers it in its own VM', async () => {
     const s = await slua(`ll.RemoveInventory(ll.GetScriptName()); ll.OwnerSay("after " .. ll.GetTime())`)
     s.start()

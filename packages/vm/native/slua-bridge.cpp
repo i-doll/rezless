@@ -31,8 +31,9 @@
 // ---- Imports (implemented in packages/vm/src/slua/engine.ts) ----
 
 // Run ll function `fn` with `nargs` arguments on L's stack. Returns the number
-// of results it pushed, RZ_ERROR with an error message pushed, or RZ_KILL to
-// stop the script (llDie, llResetScript, a crash). A call that sleeps returns
+// of results it pushed, RZ_ERROR with an error message pushed, RZ_KILL to
+// stop the script (llDie, llResetScript, a crash), or RZ_NATIVE to have SLua's
+// own implementation answer (only for the functions rz_add_ll wraps). A call that sleeps returns
 // its results and asks for a break (rz_request_break), as SLua's host does.
 extern "C" RZ_IMPORT("rz_call") int rz_host_call(lua_State* L, int fn, int compat, int nargs);
 extern "C" RZ_IMPORT("rz_clock") double rz_host_clock();
@@ -43,6 +44,7 @@ extern "C" RZ_IMPORT("rz_print") void rz_host_print(const char* text, int len);
 
 static const int RZ_ERROR = -2;
 static const int RZ_KILL = -3;
+static const int RZ_NATIVE = -4;
 
 // ---- Script instance ----
 
@@ -103,6 +105,9 @@ static int ll_forward(lua_State* L)
     int compat = lua_toboolean(L, lua_upvalueindex(1));
     int fn = (int)lua_tonumber(L, lua_upvalueindex(2));
     int r = rz_host_call(L, fn, compat, lua_gettop(L));
+    // SLua's own function runs in this call's frame: its compat flag is upvalue 1 here too.
+    if (r == RZ_NATIVE)
+        return lua_tocfunction(L, lua_upvalueindex(3))(L);
     if (r >= 0)
         return r;
     if (r == RZ_KILL)
@@ -367,29 +372,36 @@ RZ_EXPORT RzScript* rz_new()
 // Register `ll.<name>` and `llcompat.<name>` as calls to host function `fn`.
 // SLua's own implementations (list and math functions) stay unless `mode`
 // is 1. With `mode` 2 the name goes into `llcompat` only, as the functions
-// SLua took out of `ll` do.
+// SLua took out of `ll` do. With `mode` 3 the host answers SLua's own
+// function first, and returns RZ_NATIVE to let it run.
 RZ_EXPORT void rz_add_ll(RzScript* s, const char* name, int fn, int mode)
 {
     lua_State* L = s->GL;
     const char* tables[] = {LUA_LLLIBNAME, LUA_LLCOMPATLIBNAME};
     bool replace = mode == 1;
+    bool wrap = mode == 3;
     for (int compat = mode == 2 ? 1 : 0; compat < 2; compat++)
     {
         lua_getglobal(L, tables[compat]);
         lua_rawgetfield(L, -1, name);
         bool present = !lua_isnil(L, -1);
-        lua_pop(L, 1);
-        if (!present || replace)
+        if (!present || replace || wrap)
         {
             lua_pushboolean(L, compat);
             lua_pushnumber(L, fn);
+            int upvalues = 2;
+            if (present && wrap)
+            {
+                lua_pushvalue(L, -3);
+                upvalues = 3;
+            }
             // Named like SLua's own ll functions, for error messages. The VM
             // keeps the pointer, so the name has to outlive the closure.
             static std::unordered_set<std::string> names;
-            lua_pushcclosure(L, ll_forward, names.insert(name).first->c_str(), 2);
-            lua_setfield(L, -2, name);
+            lua_pushcclosure(L, ll_forward, names.insert(name).first->c_str(), upvalues);
+            lua_setfield(L, -3, name);
         }
-        lua_pop(L, 1);
+        lua_pop(L, 2);
     }
 }
 
