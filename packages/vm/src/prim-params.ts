@@ -687,7 +687,7 @@ export function writePrimParam(
     case PRIM_SIT_TARGET:
       // A removed sit target keeps no offset or rotation.
       p.sitTarget = num(rules[cursor]) !== 0
-        ? { enabled: true, offset: asVec(rules[cursor + 1]), rotation: asRot(rules[cursor + 2]) }
+        ? { enabled: true, offset: asVec(rules[cursor + 1]), rotation: storedRotation(asRot(rules[cursor + 2])) }
         : { enabled: false, offset: zero(), rotation: identityRot() }
       return 3
     case PRIM_TYPE:

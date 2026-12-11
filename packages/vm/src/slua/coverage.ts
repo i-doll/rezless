@@ -1,6 +1,7 @@
 import { CoverageCollector } from '../coverage.js'
-import type { BranchKind, CoveragePlan, CoverageReport, StatementKind } from '../coverage.js'
-import type { SluaEngine, SluaPlanEntry } from './engine.js'
+import type { BranchKind, CoverageAs, CoveragePlan, CoverageReport, StatementKind } from '../coverage.js'
+import { SluaEngine } from './engine.js'
+import type { SluaHost, SluaPlanEntry } from './engine.js'
 
 /**
  * Coverage for an SLua script. The VM counts statements, branch outcomes and
@@ -96,4 +97,11 @@ function planFrom(entries: ReadonlyArray<SluaPlanEntry>, filename: string, sourc
       })),
     states: [],
   }
+}
+
+/** An empty report on `target`'s SLua source, to map an edited copy's hits onto. */
+export function sluaCoverageAs(target: CoverageAs): CoverageReport {
+  // Compiling runs none of the script; the VM only reads the time while it starts up.
+  const engine = new SluaEngine({ unixTime: () => 0 } as SluaHost, target.filename, target.source, true)
+  return new SluaCoverage(engine.plan, target.filename, target.source).snapshot()
 }

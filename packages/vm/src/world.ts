@@ -12,7 +12,7 @@ import { canRlvEnterMouselook } from './rlv/camera.js'
 import { createViewerState, type ViewerConfig, type ViewerState } from './rlv/profiles.js'
 import { conjugate, mulRotation, rotateVector } from './values/ops.js'
 import { deterministicKey } from './keys.js'
-import { defaultCamera, sitSpot } from './sit-spot.js'
+import { defaultCamera, sitSpot, sitTargetSpot } from './sit-spot.js'
 import { ZERO_VECTOR, ZERO_ROTATION, NULL_KEY } from './values/types.js'
 import { LinksetClock } from './clock.js'
 import { addNotecardAsset } from './builtins/notecard-search.js'
@@ -364,6 +364,16 @@ export interface Parcel extends WorldParcelOptions {
 export class World {
   readonly clock: LinksetClock
   readonly linksets: Linkset[] = []
+  /**
+   * Linksets this world deleted for good, in the order they went: by llDie, a derez,
+   * a take, temporary expiry, a temporary attachment's detach or a collision death.
+   * Each is `dead` and keeps its scripts' logs. A linkset linked into another
+   * leaves `linksets` without being listed here, since its prims live on.
+   */
+  get removedLinksets(): readonly Linkset[] {
+    return this.removed
+  }
+  private readonly removed: Linkset[] = []
   /** Targets without scripts to execute. Returned entities may be moved between scans. */
   readonly objects: WorldEntity[] = []
   readonly avatars: WorldAvatar[] = []
@@ -379,6 +389,11 @@ export class World {
   constructor(opts: WorldOptions = {}) {
     this.clock = new LinksetClock(opts.startUnixTime)
     this.autoGrantPermissions = opts.autoGrantPermissions ?? 'sl'
+  }
+
+  /** @internal Record a linkset deleted from this world. */
+  recordRemoved(linkset: Linkset): void {
+    this.removed.push(linkset)
   }
 
   /** Play a prepared gesture, recording its outcome and any emitted chat. */
@@ -569,7 +584,7 @@ export class World {
         const onTarget = !!seat && !!target?.enabled &&
           (leaving ? !world.avatarOnSitTarget(seat) : world.sitTargetHolders.get(avatar) === seat)
         if (leaving && onTarget) world.sitTargetHolders.set(avatar, seat!)
-        const offset = world.sitPlacements.get(avatar)?.position ?? (onTarget ? target.offset : ZERO_VECTOR)
+        const offset = world.sitPlacements.get(avatar)?.position ?? (onTarget ? sitTargetSpot(target.offset, target.rotation) : ZERO_VECTOR)
         const orientation = world.sitPlacements.get(avatar)?.rotation ?? (onTarget ? target.rotation : ZERO_ROTATION)
         // A sitter is a child of the root: it keeps its place when its seat prim moves.
         const child = seat && seat !== seat.linkset?.prims[0] ? seat.params : undefined
@@ -624,7 +639,6 @@ export class World {
     const root = prim.linkset?.prims[0] ?? prim
     const origin = root.regionPosition()
     const offset = rotateVector(local, root.regionRotation())
-    // Target coordinates only; avatar skeleton and collision offsets are not simulated.
     return { x: origin.x + offset.x, y: origin.y + offset.y, z: origin.z + offset.z }
   }
 
@@ -682,7 +696,7 @@ export class World {
     const target = prim.params.sitTarget
     const holder = this.avatarOnSitTarget(prim)
     // In-world a request on a sit target another avatar holds seats the avatar where it would sit without one.
-    if (target.enabled && (!holder || holder === avatar)) return { position: target.offset, rotation: target.rotation }
+    if (target.enabled && (!holder || holder === avatar)) return { position: sitTargetSpot(target.offset, target.rotation), rotation: target.rotation }
     const position = prim.regionPosition(), origin = avatar.position
     // The default plain-prim response covers nearby seats. Other surfaces use explicit responses.
     if (Math.hypot(position.x - origin.x, position.y - origin.y, position.z - origin.z) > 8) return null

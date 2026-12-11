@@ -12,7 +12,8 @@ import {
   makeInventoryItem,
   InventoryType,
 } from '@rezless/vm'
-import { createScript, parseLslOrSlua, readSource } from './loadScript.js'
+import { createScript, languageWith, parseLslOrSlua, readCoverageAs, readSource } from './loadScript.js'
+import type { CoverageAsInput } from './loadScript.js'
 
 export interface InlineSource {
   /** Script source code as a string. */
@@ -23,7 +24,7 @@ export interface InlineSource {
 
 export type ScriptSource = string | InlineSource
 
-export interface ScriptInput extends Omit<ScriptOptions, 'source'> {
+export interface ScriptInput extends Omit<ScriptOptions, 'source' | 'coverageAs'>, CoverageAsInput {
   /** Path or inline source. */
   readonly source: ScriptSource
   /** Inventory name override (defaults to scriptName / filename basename). */
@@ -74,10 +75,11 @@ async function buildScript(
     functions,
     autoGrantPermissions: ownAutoGrant,
     experience: ownExperience,
+    coverageAs,
     ...rest
   } = input
   const { source, filename } = await readSource(src)
-  const ast = parseLslOrSlua(source, filename, language, functions)
+  const ast = parseLslOrSlua(source, filename, languageWith(language, typeof src === 'string' ? src : src.filename, coverageAs), functions)
   const autoGrantPermissions = ownAutoGrant ?? linksetAutoGrant
   const experience = ownExperience ?? linksetExp
   const given = invName ?? rest.scriptName
@@ -88,6 +90,7 @@ async function buildScript(
 
   const s = createScript(ast, source, {
     ...rest,
+    ...(await readCoverageAs(coverageAs)),
     filename,
     host: prim,
     ...(functions !== undefined ? { functions } : {}),
