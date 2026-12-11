@@ -544,7 +544,7 @@ export class Script {
     return this.state.urls
   }
 
-  /** @internal Release every URL the script holds, with no event, as a region change or restart does. */
+  /** @internal Release every URL the script holds, with no event, as a detach, region change or restart does. */
   releaseUrls(): void {
     this.state.urls.length = 0
   }
@@ -696,11 +696,10 @@ export class Script {
     this.dropSeatPermissions()
   }
 
-  /** The object went into inventory: a dialog raised before that does nothing afterwards, and its URLs are released. */
+  /** The object went into inventory: a dialog raised before that does nothing afterwards. */
   detached(): void {
     this.unseated = false
     this.rezQueued = false
-    this.releaseUrls()
     for (const request of this.state.permissions.requests) request.answered = true
   }
 

@@ -366,6 +366,8 @@ export const llGetFreeURLs: BuiltinImpl = (ctx) => freeUrls(ctx)
 function freeUrls(ctx: CallContext): number {
   const { peers, region } = ctx.linkset
   const linksets = peers.filter((l) => l.region === region)
+  // A detaching object has left the region but still holds its URLs in its attach(NULL_KEY).
+  if (!linksets.includes(ctx.linkset)) linksets.push(ctx.linkset)
   let held = 0
   for (const l of linksets) for (const s of l.allScripts()) held += s.urls.length
   return Math.max(0, DEFAULT_FREE_URLS - held)

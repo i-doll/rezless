@@ -549,11 +549,20 @@ export class Linkset {
       }
     }
     this.broadcastAttach(NULL_KEY)
+    // A quick attach(NULL_KEY) still holds the URLs; they go once the object is in inventory.
+    for (const script of this.allScripts()) {
+      if (this.hasQuickDetach(script)) this.clock.scheduleTask(script, this.clock.now, () => script.releaseUrls(), true)
+      else script.releaseUrls()
+    }
     this.finishTemporaryDetach()
   }
 
+  private hasQuickDetach(script: Script): boolean {
+    return script.running && script.wakeAt === undefined && !script.detachedInHandler && this.clock.hasPending(script, 'attach')
+  }
+
   private finishTemporaryDetach(): void {
-    if (!this.deleteAfterDetach || this.allScripts().some(s => s.running && s.wakeAt === undefined && !s.detachedInHandler && this.clock.hasPending(s, 'attach'))) return
+    if (!this.deleteAfterDetach || this.allScripts().some(s => this.hasQuickDetach(s))) return
     this.deleteAfterDetach = false
     this.remove()
   }

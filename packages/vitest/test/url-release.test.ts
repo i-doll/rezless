@@ -106,11 +106,51 @@ describe('URLs of a worn object', () => {
     f.linkset.attachToAvatar(OWNER, 5)
     f.advance(100)
     f.linkset.detachFromAvatar()
+    f.advance(100)
     expect(f.script.urls).toEqual([])
     expect(f.status()).toBe(404)
     f.linkset.attachToAvatar(OWNER, 5)
     f.advance(100)
     expect(f.log()).toEqual(['granted', 'attach 1', 'attach 0', 'on_rez 20000', 'attach 1'])
+    expect(f.script.urls).toEqual([])
+    expect(f.status()).toBe(404)
+  })
+
+  // In-world: a quick attach(NULL_KEY) read llGetFreeURLs one lower than after the next wear.
+  it.each([
+    ['LSL', `list log; default {
+      state_entry() { llRequestURL(); }
+      attach(key id) { log += [id != NULL_KEY, llGetFreeURLs()]; } }`, undefined],
+    ['SLua', `log = {}
+      ll.RequestURL()
+      LLEvents:on("attach", function(id) table.insert(log, id ~= NULL_KEY); table.insert(log, ll.GetFreeURLs()) end)`, 'slua' as const],
+  ])('%s: a quick attach(NULL_KEY) still counts the URL as held, and it is gone once the object is in inventory', async (_, source, language) => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    world.addAvatar({ region: 'home', key: OWNER, username: 'owner.resident' })
+    const { linkset, scripts } = await loadLinkset({ world, region: 'home', owner: OWNER,
+      prims: [{ scripts: [{ name: 'probe', source: { source }, ...(language ? { language } : {}) }] }] })
+    const script = scripts['probe']!
+    script.start()
+    linkset.advanceTime(100)
+    const url = script.urls[0]!
+    linkset.attachToAvatar(OWNER, 5)
+    linkset.advanceTime(100)
+    linkset.detachFromAvatar()
+    linkset.advanceTime(100)
+    const log = script.global('log')
+    expect(Array.isArray(log) ? log : Object.values(log as Record<string, unknown>)).toEqual([1, 19999, 0, 19999])
+    expect(script.urls).toEqual([])
+    expect(script.sendHttpRequest(url + '/x').response?.status).toBe(404)
+  })
+
+  // In-world: with attach(NULL_KEY) busy for 6 s, the URL answered 404 one second after the detach.
+  it('releases the URL at once when the script is busy in a handler at the detach', async () => {
+    const f = await fixture()
+    f.linkset.attachToAvatar(OWNER, 5)
+    f.advance(100)
+    f.script.mock('llGetFreeURLs', () => { f.linkset.detachFromAvatar(); return 0 })
+    f.script.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
     expect(f.script.urls).toEqual([])
     expect(f.status()).toBe(404)
   })
