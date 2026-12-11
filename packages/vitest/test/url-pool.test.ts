@@ -72,7 +72,12 @@ async function fixture() {
       send('free')
       return (script.global('log') as unknown[]).at(-1)
     }
-    const take = (n: number) => send('take', n)
+    const take = (n: number) => {
+      for (let i = 0; i < n; ++i) {
+        send('take', 1)
+        loaded.linkset.advanceTime(1400)
+      }
+    }
     const log = () => script.global('log') as unknown[]
     return { linkset: loaded.linkset, script, send, free, take, log }
   }

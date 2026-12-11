@@ -32,6 +32,9 @@ const MAX_HTTP_BODY_MAXLENGTH = 16384
 /** Requests allowed per object within HTTP_THROTTLE_WINDOW_MS. */
 const HTTP_THROTTLE_REQUESTS = 25
 const HTTP_THROTTLE_WINDOW_MS = 20_000
+/** An object's URL requests are denied while it has made this many within URL_THROTTLE_WINDOW_MS. */
+const URL_THROTTLE_REQUESTS = 4
+const URL_THROTTLE_WINDOW_MS = 3000
 /** URLs a region has free before any script takes one. */
 export const DEFAULT_FREE_URLS = 20000
 /** URLs an avatar has free for its attachments, HUDs included, before any of them takes one. */
@@ -330,8 +333,9 @@ export class IncomingHttpRequest {
 
 /**
  * llRequestURL() → key. Grants the script a new URL, or denies it after
- * `script.denyUrls()` or when no URLs are free, through an http_request
- * event with method URL_REQUEST_GRANTED or URL_REQUEST_DENIED.
+ * `script.denyUrls()`, when the object's requests are throttled, or when no
+ * URLs are free, through an http_request event with method
+ * URL_REQUEST_GRANTED or URL_REQUEST_DENIED.
  */
 export const llRequestURL: BuiltinImpl = (ctx) => requestUrl(ctx, false)
 
@@ -343,7 +347,7 @@ function requestUrl(ctx: CallContext, secure: boolean): string {
   const state = ctx.state
   let method = URL_REQUEST_DENIED
   let body = ''
-  if (state.urlPolicy === 'grant' && freeUrls(ctx) > 0) {
+  if (takeUrlRequest(ctx) && state.urlPolicy === 'grant' && freeUrls(ctx) > 0) {
     state.urlCounter += 1
     const host = llGetSimulatorHostname(ctx, []) as string
     const cap = requestKey(ctx, 'url', state.urlCounter)
@@ -355,6 +359,15 @@ function requestUrl(ctx: CallContext, secure: boolean): string {
   if (!ctx.linkset.peers.includes(ctx.linkset)) return key
   ctx.state.clock.schedule(ctx.state.clock.now, 'http_request', { request_id: key, method, body })
   return key
+}
+
+/** Counts the request, granted or not, and says whether the throttle lets it through. */
+function takeUrlRequest(ctx: CallContext): boolean {
+  const now = ctx.state.clock.now
+  const recent = ctx.linkset.urlRequestTimes
+  while (recent.length > 0 && recent[0]! <= now - URL_THROTTLE_WINDOW_MS) recent.shift()
+  recent.push(now)
+  return recent.length <= URL_THROTTLE_REQUESTS
 }
 
 /** llReleaseURL(string url). Frees one of the script's URLs; later requests to it fail. */

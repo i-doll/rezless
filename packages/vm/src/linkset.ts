@@ -397,6 +397,8 @@ export class Linkset {
   readonly linkedMessages: LinkedMessageEntry[] = []
   /** Virtual times of recent llHTTPRequest calls, for the per-object throttle. */
   readonly httpRequestTimes: number[] = []
+  /** Virtual times of recent URL requests, granted or not, for the per-object throttle. */
+  readonly urlRequestTimes: number[] = []
   /** Scripts the object held when the region last worked out its server cost. */
   countedScripts = 0
 
