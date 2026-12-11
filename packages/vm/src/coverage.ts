@@ -352,8 +352,9 @@ export function coverageAsFits(filename: string, source: string, target: Coverag
 
 /**
  * Moves the hits in `from`, a report on an edited copy, onto `onto`, an empty
- * report on the original. An item takes the hits of the copy's item at the
- * same line and column with the same kind; one the copy lacks counts nothing.
+ * report on the original. Items pair up by line and kind, in column order
+ * among the items of that kind on that line, ignoring columns and text; an
+ * item the copy has no counterpart for counts nothing.
  */
 export function mapCoverage(from: CoverageReport, onto: CoverageReport): CoverageReport {
   const carry = <T extends { readonly line: number; readonly col: number }, H>(
@@ -361,9 +362,20 @@ export function mapCoverage(from: CoverageReport, onto: CoverageReport): Coverag
     target: ReadonlyArray<T & { readonly hits: H }>,
     key: (e: T) => string,
   ) => {
-    const at = (e: T) => `${e.line}:${e.col}:${key(e)}`
-    const hits = new Map(source.map((e) => [at(e), e.hits]))
-    return target.map((e) => ({ ...e, hits: hits.get(at(e)) ?? e.hits }))
+    const ranked = (items: ReadonlyArray<T & { readonly hits: H }>) => {
+      const seen = new Map<string, number>()
+      return new Map(
+        [...items].sort((a, b) => a.col - b.col).map((e) => {
+          const group = `${e.line}:${key(e)}`
+          const n = seen.get(group) ?? 0
+          seen.set(group, n + 1)
+          return [e, `${group}:${n}`] as const
+        }),
+      )
+    }
+    const targetKeys = ranked(target)
+    const hits = new Map([...ranked(source)].map(([e, k]) => [k, e.hits]))
+    return target.map((e) => ({ ...e, hits: hits.get(targetKeys.get(e)!) ?? e.hits }))
   }
   return {
     ...(onto.language ? { language: onto.language } : {}),

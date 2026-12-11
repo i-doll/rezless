@@ -143,8 +143,9 @@ export interface ScriptOptions {
   /**
    * Report coverage under another file: the original this source is an edited
    * copy of, for example with a setting at the top changed. Each item counts
-   * toward the original's item at the same line and column. A source whose line
-   * count differs keeps its own report, with a warning.
+   * toward the original's item of the same kind on the same line, the first
+   * with the first and so on. A source whose line count differs keeps its own
+   * report, with a warning.
    */
   readonly coverageAs?: CoverageAs
   /**

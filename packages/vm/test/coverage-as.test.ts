@@ -71,6 +71,34 @@ describe('coverageAs (LSL)', () => {
     expect(mergeReports([original.coverage!, copy.coverage!]).branches.find((b) => b.line === 4)!.hits).toEqual([1, 1])
   })
 
+  it('merges the branch of an if line the edit indented by one space', () => {
+    const original = lsl(ORIGINAL, { filename: 'o.lsl' })
+    original.start()
+    const edited = ORIGINAL.replace('FALSE', 'TRUE').replace('        if (USES_PROPS)', '         if (USES_PROPS)')
+    const copy = lsl(edited, { coverageAs: { filename: 'o.lsl', source: ORIGINAL } })
+    copy.start()
+    expect(copy.coverage!.branches.find((b) => b.line === 4)!.hits).toEqual([1, 0])
+    expect(mergeReports([original.coverage!, copy.coverage!]).branches.find((b) => b.line === 4)!.hits).toEqual([1, 1])
+  })
+
+  it('pairs two branches on one line in order', () => {
+    const twoOnALine = `integer A = FALSE;
+integer B = FALSE;
+default {
+    state_entry() {
+        if (A) llSay(0, "a"); if (B) llSay(0, "b");
+    }
+}
+`
+    const original = lsl(twoOnALine, { filename: 'two.lsl' })
+    original.start()
+    const edited = twoOnALine.replace('A = FALSE', 'A = TRUE').replace('        if (A)', '          if (A)').replace('; if (B)', ';   if (B)')
+    const copy = lsl(edited, { coverageAs: { filename: 'two.lsl', source: twoOnALine } })
+    copy.start()
+    const merged = mergeReports([original.coverage!, copy.coverage!])
+    expect(merged.branches.filter((b) => b.line === 5).map((b) => b.hits)).toEqual([[1, 1], [0, 2]])
+  })
+
   it('keeps its own report and warns once when the line count differs', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const edited = ORIGINAL.replace('default {', '\ndefault {')
@@ -138,6 +166,26 @@ describe('coverageAs (SLua)', () => {
     const copy = Script.fromSlua(edited, { coverage: true, coverageAs: { filename: 'props.luau', source: SLUA_ORIGINAL } })
     copy.start()
     expect(mergeReports([original.coverage!, copy.coverage!]).branches.find((b) => b.line === 2)!.hits).toEqual([1, 1])
+  })
+
+  it('merges the branch of an if line the edit indented by one space', () => {
+    const original = Script.fromSlua(SLUA_ORIGINAL, { filename: 'props.luau', coverage: true })
+    original.start()
+    const edited = SLUA_ORIGINAL.replace('false', 'true').replace('if USES_PROPS then', ' if USES_PROPS then')
+    const copy = Script.fromSlua(edited, { coverage: true, coverageAs: { filename: 'props.luau', source: SLUA_ORIGINAL } })
+    copy.start()
+    expect(mergeReports([original.coverage!, copy.coverage!]).branches.find((b) => b.line === 2)!.hits).toEqual([1, 1])
+  })
+
+  it('pairs two branches on one line in order', () => {
+    const twoOnALine = 'local a, b = false, false\nif a then ll.OwnerSay("a") end if b then ll.OwnerSay("b") end\n'
+    const original = Script.fromSlua(twoOnALine, { filename: 'two.luau', coverage: true })
+    original.start()
+    const edited = twoOnALine.replace('false, false', 'true, false').replace('if a then', '  if a then').replace('end if b', 'end   if b')
+    const copy = Script.fromSlua(edited, { coverage: true, coverageAs: { filename: 'two.luau', source: twoOnALine } })
+    copy.start()
+    const merged = mergeReports([original.coverage!, copy.coverage!])
+    expect(merged.branches.filter((b) => b.line === 2).map((b) => b.hits)).toEqual([[1, 1], [0, 2]])
   })
 
   it('counts a fresh copy in another prim under the original', () => {
