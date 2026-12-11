@@ -1881,7 +1881,7 @@ export class Script {
   private newSluaEngine(): SluaEngine {
     const engine = new SluaEngine(
       {
-        call: (name, args) => this.sluaCall(name, args),
+        call: (name, args, passed) => this.sluaCall(name, args, passed),
         now: () => this.now,
         clock: () => toMicroseconds(this.clockView.elapsedSeconds()),
         unixTime: () => this.clockView.unixMicros() / 1e6,
@@ -1933,7 +1933,7 @@ export class Script {
   }
 
   /** An `ll.*` call from SLua: the same builtin, mock or stub an LSL script would reach. */
-  private sluaCall(name: string, args: LslValue[]): { value: LslValue | undefined; delayMs: number | null; busyMs: number | null } {
+  private sluaCall(name: string, args: LslValue[], passed: LslValue[]): { value: LslValue | undefined; delayMs: number | null; busyMs: number | null } {
     const spec = BUILTIN_SPECS[name as keyof typeof BUILTIN_SPECS] as BuiltinSpec
     // SLua's own ll.GetTime reads the script clock to the microsecond, without an LSL call; only a test's mock replaces it.
     if (name === 'llGetTime' && !this.mocks[name]) return { value: toMicroseconds(this.clockView.elapsedSeconds()), delayMs: null, busyMs: null }
@@ -1943,7 +1943,19 @@ export class Script {
     // Memory is the VM's own count, answered through the usual dispatch (logging, llDie, removal).
     const vmMemory = this.sluaMemoryBuiltin(name, lslArgs)
     if (!mocks[name] && vmMemory) mocks = { ...mocks, [name]: vmMemory }
-    const { result, delayMs, busyMs } = invokeBuiltin({ state: this.state, mocks, script: this }, name, lslArgs)
+    const logged = this.state.calls.length
+    let invoked: ReturnType<typeof invokeBuiltin>
+    try {
+      invoked = invokeBuiltin({ state: this.state, mocks, script: this }, name, lslArgs)
+    } finally {
+      // The log keeps the script's own 1-based indexes; the builtin or mock got LSL's.
+      const calls = this.state.calls
+      if (passed !== args && calls.length > logged) {
+        const entry = calls[calls.length - 1]!
+        calls[calls.length - 1] = { ...entry, args: passed.map((a, i) => (a === args[i] ? lslArgs[i]! : a)) }
+      }
+    }
+    const { result, delayMs, busyMs } = invoked
     if (name === 'llGetTime') return { value: result ?? 0, delayMs, busyMs }
     const value = spec.returnType === 'void' ? undefined : toFloat32Value(result ?? defaultEvalFor(spec.returnType as LslType).value, spec.returnType as LslType)
     return { value, delayMs, busyMs }
