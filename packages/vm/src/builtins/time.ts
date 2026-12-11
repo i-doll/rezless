@@ -49,7 +49,10 @@ export function formatTimestamp(micros: number): string {
 export const llGetDate: BuiltinImpl = (ctx) =>
   new Date(Math.floor(ctx.state.clock.unixMicros() / 1000)).toISOString().slice(0, 10)
 
-export const llGetRegionTimeDilation: BuiltinImpl = () => 1
+export const llGetRegionTimeDilation: BuiltinImpl = (ctx) => {
+  const { world, region } = ctx.linkset
+  return world?.region(region).timeDilation ?? 1
+}
 
 const DAY_SECONDS = 86_400
 
