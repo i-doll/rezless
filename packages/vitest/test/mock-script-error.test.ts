@@ -93,6 +93,24 @@ describe('ScriptError thrown by a mock', () => {
     expect(s.crashed).toBe(true)
   })
 
+  it('does not keep a script running past llDie', async () => {
+    const s = await slua('ll.Die()\nprint(pcall(function() return ll.GetRegionName() end))\nprint("still running")')
+    s.mock('llGetRegionName', () => {
+      throw new ScriptError('dying')
+    })
+    s.start()
+    expect(s.dead).toBe(true)
+    expect(s.printed).toEqual([])
+    const lsl = await loadScript({ source: 'default { state_entry() { llDie(); llGetRegionName(); llOwnerSay("after"); } }', filename: 'm.lsl' })
+    lsl.mock('llGetRegionName', () => {
+      throw new ScriptError('dying')
+    })
+    lsl.start()
+    expect(lsl.dead).toBe(true)
+    expect(lsl.crashed).toBe(false)
+    expect(debug(lsl)).toEqual([])
+  })
+
   it('leaves any other exception escaping into the test', async () => {
     const s = await loadScript({ source: 'default { state_entry() { llGetRegionName(); } }', filename: 'm.lsl' })
     s.mock('llGetRegionName', () => {
