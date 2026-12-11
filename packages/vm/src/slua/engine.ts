@@ -362,6 +362,7 @@ export class SluaEngine {
     if (missing > 0) memory.grow(missing / 65536)
     new Uint8Array(memory.buffer).set(new Uint8Array(from.x.memory.buffer))
     this.started = from.started
+    for (const e of from.raised) this.raised.add(e)
     this.handlerCounts.clear()
     for (const [event, count] of from.handlerCounts) this.handlerCounts.set(event, count)
     for (const kind of [0, 1, 2] as const) this.hitView(kind).fill(0)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadScript, ScriptError } from '../src/index.js'
+import { loadLinkset, loadScript, ScriptError, World } from '../src/index.js'
 
 // A ScriptError from a mock takes the paths Second Life's own errors take.
 // In-world: an ll call that rejects its arguments raised a Lua error at the
@@ -123,6 +123,21 @@ describe('ScriptError thrown by a mock', () => {
     s.fire('touch_start', { num_detected: 1 })
     expect(debug(s)[1]).toMatch(/boom\n/)
     expect(s.crashed).toBe(true)
+  })
+
+  it('crashes a copy of an SLua script that raises a caught error again', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    const { linkset, scripts } = await loadLinkset({ world, region: 'home', prims: [{ scripts: [{ name: 'a', language: 'slua', source: { source: 'local _, saved = pcall(ll.GetRegionName)\nLLEvents:on("touch_start", function() error(saved) end)' } }] }] })
+    const a = scripts['a']!
+    a.mock('llGetRegionName', () => {
+      throw new ScriptError('boom')
+    })
+    a.start()
+    const copy = linkset.copy({ world, region: 'home' }).allScripts()[0]!
+    copy.fire('touch_start', { num_detected: 1 })
+    expect(debug(copy)[1]).toMatch(/boom\n/)
+    expect(copy.crashed).toBe(true)
   })
 
   it('still throws for an SLua error of its own after one it caught', async () => {
