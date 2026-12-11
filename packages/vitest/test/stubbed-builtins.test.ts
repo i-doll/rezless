@@ -359,7 +359,7 @@ describe('llRemoveInventory (measured in Second Life)', () => {
   it('says an error on a missing name and does nothing else', async () => {
     const s = await loadScript({ source: `default { state_entry() { llRemoveInventory("nope"); } }` })
     s.start()
-    expect(s.chat).toEqual([{ channel: DEBUG_CHANNEL, text: "Missing inventory item 'nope'.", type: 'say' }])
+    expect(s.chat).toMatchObject([{ channel: DEBUG_CHANNEL, text: "Missing inventory item 'nope'.", type: 'say' }])
     expect(s.host.inventory).toHaveLength(1)
   })
 

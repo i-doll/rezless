@@ -34,6 +34,8 @@ export interface ChatEntry {
    * script's own prim.
    */
   readonly from?: string
+  /** Virtual time it was said, in milliseconds: the clock `script.now` reads. */
+  readonly time: number
 }
 
 export interface CallEntry {

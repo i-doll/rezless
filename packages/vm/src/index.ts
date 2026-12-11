@@ -4,6 +4,7 @@ export { typecheck } from './typecheck.js'
 export type { FunctionSignature, ScriptOptions } from './script.js'
 export { CoverageCollector, buildCoveragePlan, mergeReports } from './coverage.js'
 export type {
+  CoverageAs,
   CoveragePlan,
   CoverageReport,
   StatementInfo,
@@ -20,6 +21,7 @@ export type {
 } from './coverage.js'
 export { Linkset } from './linkset.js'
 export type { LinksetOptions, TouchOptions, RezRecord, Attachment } from './linkset.js'
+export type { RezHold, RezFilter } from './rez-hold.js'
 export { World } from './world.js'
 export type { AvatarDestination, AvatarSitResponse, RayOptions, RayHit, WorldOptions, ParcelEffect, ParcelMedia, WorldParcelOptions, ParcelBounds, Parcel, WorldObjectOptions, WorldAvatarOptions, WorldAvatar, WorldEntity, SensorObjectProperties, RegionCorner, RegionSettings, Region, SkyRotation, EnvironmentAsset, EnvironmentChanges } from './world.js'
 export { Prim } from './prim.js'

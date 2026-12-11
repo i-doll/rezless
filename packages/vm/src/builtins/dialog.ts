@@ -14,6 +14,8 @@ export interface DialogEntry {
   readonly channel: number
   /** Key of the prim that showed it; the answer is heard within 20 m of that prim. */
   readonly objectKey: string
+  /** Virtual time it was shown, in milliseconds: the clock `script.now` reads. */
+  readonly time: number
   answered: boolean
 }
 
@@ -40,8 +42,8 @@ function buttonError(buttons: ReadonlyArray<LslValue>): string | undefined {
   return undefined
 }
 
-function show(ctx: CallContext, entry: Omit<DialogEntry, 'objectKey' | 'answered'>): undefined {
-  ctx.state.dialogs.push({ ...entry, objectKey: ctx.prim.key, answered: false })
+function show(ctx: CallContext, entry: Omit<DialogEntry, 'objectKey' | 'time' | 'answered'>): undefined {
+  ctx.state.dialogs.push({ ...entry, objectKey: ctx.prim.key, time: ctx.state.clock.now, answered: false })
   return undefined
 }
 

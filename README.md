@@ -88,7 +88,7 @@ await loadScript('./script.lsl')
 await loadScript({
   source: `default { state_entry() { llSay(0, "hi"); } }`,
   filename: 'inline.lsl',         // optional, used in diagnostics
-  randomSeed: 42,                 // optional, default 1
+  randomSeed: 42,                 // optional; default derives from prim key + script name
   owner: 'aaaa-bbbb-...',         // optional, NULL_KEY default
   startUnixTime: 1700000000,      // optional, Unix time when the virtual clock starts, default 0
   startParameter: 42,             // optional, the start parameter the object was rezzed with, default 0
@@ -181,8 +181,10 @@ s.running                                       // false while paused via llSetS
 s.crashed                                       // true after a run-time error, until a reset, a save of the script or a rez brings it back
 s.global(name)                                  // read a script global
 s.setGlobal(name, value)                        // seed a script global
-s.chat                                          // [{ channel, text, type, to?, from? }, ...]
+s.chat                                          // [{ channel, text, type, to?, from?, time }, ...]; time is virtual ms
 s.calls                                         // [{ name, args, returned }, ...]
+                                                // args as the script passed them: an SLua ll index stays 1-based
+                                                // (a mock still gets LSL's 0-based index)
 s.callsOf(name)                                 // filter call log by ll* name
 s.httpRequests                                  // [{ key, url, method, body, headers, mimetype, ... }]
 s.urls                                          // URLs the script holds from llRequestURL / llRequestSecureURL
@@ -195,12 +197,12 @@ s.autoGrantPermissions = 'none'                 // 'sl' (default), 'none', or (r
 s.experience                                    // the Experience the script was given, or null
 s.experienceRequests                            // [{ agent, answered }] from llRequestExperiencePermissions
 s.teleportRequests                              // teleport attempts, including denials, with time and destination
-s.dialogs                                       // [{ kind, agent, message, buttons, channel, objectKey, answered }]
+s.dialogs                                       // [{ kind, agent, message, buttons, channel, objectKey, time, answered }]; time is virtual ms
 s.controls                                      // llTakeControls arguments: { controls, accept, passOn } or null
 s.cameraParams                                  // ReadonlyMap of llSetCameraParams rule -> value
 s.getPlayingAnimations(avatar)                   // snapshot of playing animation UUIDs, sorted by UUID
 s.listens                                       // [{ handle, channel, name, key, message, active }]
-s.linkedMessages                                // [{ target, num, str, id }] sent by THIS script
+s.linkedMessages                                // [{ target, num, str, id, time }] sent by THIS script; time is virtual ms
 s.clearLinkedMessages()                         // drop captured llMessageLinked entries
 s.linksetData                                   // ReadonlyMap<string, { value, password }> (shared LSD store)
 s.seedLinksetData(entries)                      // pre-populate LSD without firing events
@@ -292,7 +294,7 @@ linkset.touch(2, { face: 0, st: { x: 0.5, y: 0.5, z: 0 }, hold: 1_500, avatar: {
 linkset.press(2, { avatar: { key: 'k', name: 'Alice' } })
 linkset.release({ key: 'k' })           // hold a click until its release, to overlap avatars'
                                         //   clicks in any order; advance time to run the events
-linkset.linkedMessages                  // every llMessageLinked across the linkset
+linkset.linkedMessages                  // [{ target, num, str, id, time }]: every llMessageLinked across the linkset; time is virtual ms
 linkset.clearLinkedMessages()
 linkset.clock.now                       // current virtual time in ms
 linkset.clock.pendingEvents()           // snapshot of queued one-shot events:
@@ -482,6 +484,19 @@ Temporary objects expire after exactly 60 seconds of virtual time, without
 simulator cleanup jitter. Clearing temporary status cancels expiry; re-enabling
 it starts a new countdown. Setting it true again keeps the current deadline.
 Derez and `llDie` remove objects from `world.linksets`.
+`world.removedLinksets` lists every object deleted from the world, in the order
+they went, so a test can read what a short-lived object did after it died:
+
+```ts
+const [died] = world.removedLinksets
+expect(died.allScripts()[0].chat.map(c => c.text)).toContain('last words')
+```
+
+A derez, `llDie`, a take, temporary expiry, a collision death and the detach of
+a temporary attachment all add to it. Each listed object is `dead` and keeps
+its scripts' logs. An object linked into another leaves `world.linksets`
+without being listed, because its prims and scripts carry on in the object it
+joined.
 
 #### Several objects in a world
 
@@ -851,9 +866,33 @@ Map landmark asset UUIDs to `{ region, position }` in `world.landmarks`.
 five seconds. Supply `avatar.home` or the `addAvatar` option `home` to move to
 a virtual destination; without it an authorized home request is recorded only.
 
-The model does not simulate avatar skeleton offsets, occupied avatar links in
+`world.logOffAvatar(avatar)` logs an avatar off. A seat it sits on gets
+`changed(CHANGED_LINK)` and its sit target is free again; scripts that hold
+permissions for the avatar keep them. Its worn objects go back to its
+inventory without an `attach` event, and temporary attachments are deleted.
+Its viewer session ends as on a relog, so RLV restrictions and pending replies
+go, and at logon the viewer starts up again as its `viewer` options say.
+Until it logs on, scripts read it as no avatar at all: empty names, a zero
+size, `llGetObjectDetails` `[]`, no `llGetAgentList` entry and nothing for a
+sensor. `llRequestAgentData(key, DATA_ONLINE)` about it answers `"0"` by itself
+0.15 s after the call, and `"1"` once it has logged on again; for an avatar
+that has never logged off, the test still answers.
+`world.logOnAvatar(avatar, { region?, position? })` brings it back
+where it logged off, or where you say. It falls to the ground as after a
+teleport and does not sit again. Two seconds later its worn objects are worn
+again: each script gets `on_rez(0)` and then `attach`, with its variables and
+permissions kept. Each returns `false` when the avatar is already logged off
+or on.
+
+Sitting plays `sit`, or `sit_ground_constrained` on the ground. On a sit
+target the avatar's local position is the target offset plus `<0, 0, 0.4>`,
+less `llRot2Up(rotation) * 0.05` for the target rotation: 0.35 m above an
+unturned target. Sensors, touches, `OBJECT_POS` and the avatar's link read that
+position.
+
+The model does not simulate other avatar skeleton offsets, occupied avatar links in
 prim counts, parcel access/routing, group land powers, teleport throttles,
-viewer smoothing, or network failures. Sitting does not choose animations.
+viewer smoothing, or network failures.
 Successful forced seating needs an experience-enabled parcel for in-world
 validation. Cross-region and real
 home success were not probed because i Doll must stay in SLua Tideland.
@@ -1050,6 +1089,9 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   `ll.FindNotecardTextSync` counts its start from 0, as in Second Life (the
   lines and columns it returns are 1-based). Boolean-like integers are booleans.
   Keys are `uuid`s and lists are tables. `llcompat` keeps LSL's values.
+  The call log (`s.calls`, `s.callsOf`) holds the arguments as the script
+  passed them, so `ll.GetNotecardLine("n", 1)` logs `["n", 1]`, while a mock
+  gets LSL's 0-based index, `0`, so one mock serves both languages.
   Too few arguments raise `Fewer arguments than expected, 1 < 2`, before
   any argument's type is looked at, and extra arguments are ignored. That
   held for every function measured. Wrong-typed arguments raise SLua's errors.
@@ -1235,7 +1277,8 @@ The reporter is dormant during plain `vitest run`. When you invoke
   - `lcov.info` — opens in VS Code Coverage Gutters / Codecov / Coveralls
   - `coverage-final.json` — Istanbul-shaped, mergeable with JS coverage
   - `html/index.html` — browseable per-file source view with line annotations
-- A per-file pass/total table on stdout, for both languages.
+- A per-file pass/total table on stdout, one per language: "LSL coverage" and
+  "SLua coverage". SLua has no states, so its table has no States column.
 - `LslCoverageReporter`'s `outputDir` and `sluaOutputDir` options, and
   `rezless-coverage`'s `-o` and `--slua-output` flags, move them.
 
@@ -1274,6 +1317,20 @@ By default, reports for synthetic filenames (`<inline>`, names without a
 path separator, paths that don't exist on disk) are omitted — they're
 almost always throwaway test fixtures. Pass `--include-fixtures` to the
 CLI, or `{ includeFixtures: true }` to the reporter, to keep them.
+
+To test a setting at the top of a script, load a copy with that line
+changed and pass `coverageAs` with the original file's path. The copy's
+coverage then counts toward the original file, line by line: the first branch
+on a line counts toward the original's first branch on that line, and so on.
+A copy with a different number of lines keeps its own report, and rezless
+warns once, naming both files:
+
+```ts
+const source = (await readFile('scripts/lamp.lsl', 'utf8')).replace('integer USES_PROPS = FALSE;', 'integer USES_PROPS = TRUE;')
+const s = await loadScript({ source, coverageAs: 'scripts/lamp.lsl' })
+```
+
+`loadLinkset` and `addScript` take `coverageAs` on each script too.
 
 `examples/coverage/` has a runnable demo.
 
