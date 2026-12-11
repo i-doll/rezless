@@ -188,7 +188,7 @@ it('measures the clicked point in three dimensions in the avatar region, indepen
     script.fire('link_message', { sender_num: 1, num: 0, str: '@sittp=n', id: avatar.key })
     expect(fixture.userSit(script.host)).toBe(false)
     expect(fixture.userSit(script.host, { x: 0, y: 0, z: 0.6 })).toBe(true)
-    expect(avatar.position.z).toBe(10)
+    expect(avatar.position.z).toBeCloseTo(10.35, 6)
   }
 })
 

@@ -1,13 +1,14 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
 import { rezzedMoving } from './motion.js'
-import type { Linkset } from '../linkset.js'
+import type { Linkset, LinksetOptions } from '../linkset.js'
+import { rezHoldFor } from '../rez-hold.js'
 import type { LslType, LslValue, Rotation, Vector } from '../values/types.js'
 import { NULL_KEY, ZERO_ROTATION, ZERO_VECTOR, isVector, isRotation } from '../values/types.js'
 import { rotateVector, mulRotation } from '../values/ops.js'
 import { ruleElementType } from '../values/list-types.js'
 import { truncateUtf8 } from '../values/utf8.js'
 import { requestKey } from '../keys.js'
-import { InventoryType, isEmptyNotecard } from '../inventory.js'
+import { InventoryType, isEmptyNotecard, type InventoryItem } from '../inventory.js'
 import * as C from '../generated/constants.js'
 import { sayError, sayOwnerError } from './debug.js'
 import { addVec, normalizeQuat } from './helpers.js'
@@ -154,18 +155,49 @@ function rez(ctx: CallContext, name: string, o: Options): string {
   }
   const key = requestKey(ctx, 'rez', ++ctx.linkset.rezCounter)
   // Wrong-type items allocate a key without creating an object.
-  if (item.type !== InventoryType.OBJECT || !item.object?.prims.length) return key
+  const stored = item.object
+  if (item.type !== InventoryType.OBJECT || !stored?.prims.length) return key
   const origin = ctx.prim.regionPosition()
   const reach = 10 + Math.hypot(ctx.prim.params.size.x, ctx.prim.params.size.y, ctx.prim.params.size.z) / 2
   if (Math.hypot(o.position.x - origin.x, o.position.y - origin.y, o.position.z - origin.z) > reach) return NULL_KEY
-  const object = item.object.copy({
-    owner: ctx.linkset.owner, startParameter: o.param, startString: o.startString,
-    ...(ctx.linkset.world ? { world: ctx.linkset.world } : {}),
-    ...(ctx.linkset.region !== undefined ? { region: ctx.linkset.region } : {}),
-  }, ctx.linkset)
+  const copyable = !!(item.permMask.owner & C.PERM_COPY)
+  if (!copyable) {
+    ctx.prim.inventory.splice(ctx.prim.inventory.indexOf(item), 1)
+    for (const s of ctx.prim.scripts) if (s.running) ctx.linkset.clock.schedule(s, ctx.linkset.clock.now, 'changed', { changes: C.CHANGED_INVENTORY })
+  }
+  const call: Call = {
+    item, stored, key, copyable,
+    copy: {
+      owner: ctx.linkset.owner, startParameter: o.param, startString: o.startString,
+      ...(ctx.linkset.world ? { world: ctx.linkset.world } : {}),
+      ...(ctx.linkset.region !== undefined ? { region: ctx.linkset.region } : {}),
+    },
+    rezzerKey: ctx.linkset.prims[0]!.key,
+    inherited: o.inherit ? { ...ctx.linkset.rez?.velocity ?? ctx.linkset.world?.sensorProperties.get(ctx.linkset)?.velocity ?? ZERO_VECTOR } : undefined,
+  }
+  const hold = rezHoldFor(ctx.linkset, item.name)
+  if (hold) hold.keep(() => place(ctx, call, o))
+  else place(ctx, call, o)
+  return key
+}
+
+/** What a rez call settled: the object turns up from it now, or when a hold on it is released. */
+interface Call {
+  item: InventoryItem
+  stored: Linkset
+  key: string
+  copyable: boolean
+  copy: LinksetOptions
+  rezzerKey: string
+  inherited: Vector | undefined
+}
+
+/** Make the object a rez call asked for, start it and tell the rezzer's scripts. */
+function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey, inherited }: Call, o: Options): void {
+  const object = stored.copy(copy, ctx.linkset)
   const root = object.prims[0]!
   root.key = key
-  const offset = o.atRoot ? ZERO_VECTOR : centre(item.object)
+  const offset = o.atRoot ? ZERO_VECTOR : centre(stored)
   root.params.position = { x: o.position.x - offset.x, y: o.position.y - offset.y, z: o.position.z - offset.z }
   root.params.rotation = normalizeQuat(o.rotation)
   if (o.flags !== undefined) {
@@ -180,12 +212,12 @@ function rez(ctx: CallContext, name: string, o: Options): string {
     root.setStatus(C.STATUS_ROTATE_Z, !o.locks.z)
   }
   let velocity = o.velocityLocal ? rotateVector(o.velocity, root.params.rotation) : o.velocity
-  if (o.inherit) velocity = addVec(velocity, ctx.linkset.rez?.velocity ?? ctx.linkset.world?.sensorProperties.get(ctx.linkset)?.velocity ?? ZERO_VECTOR)
+  if (inherited) velocity = addVec(velocity, inherited)
   const scale = Math.max(1, Math.abs(velocity.x) / 200, Math.abs(velocity.y) / 200, Math.abs(velocity.z) / 200)
   velocity = root.statusFlags & C.STATUS_PHYSICS ? { x: velocity.x / scale, y: velocity.y / scale, z: velocity.z / scale } : { ...ZERO_VECTOR }
   object.rez = {
-    rezzer: ctx.prim, rezzerKey: ctx.linkset.prims[0]!.key, item,
-    copyable: !!(item.permMask.owner & C.PERM_COPY), flags: o.flags ?? 0,
+    rezzer: ctx.prim, rezzerKey, item,
+    copyable, flags: o.flags ?? 0,
     velocity, acceleration: o.acceleration, accelerationLocal: o.accelerationLocal,
   }
   if (o.collisionSound) root.collisionSound = o.collisionSound
@@ -198,17 +230,12 @@ function rez(ctx: CallContext, name: string, o: Options): string {
   if (o.sound) root.sound.current = { ...o.sound, volume: Math.max(0, Math.min(1, o.sound.volume)), sync: 'none' }
   object.setTemporary(root.params.tempOnRez)
   object.world?.sensorProperties.set(object, { velocity })
-  if (!object.rez.copyable) {
-    ctx.prim.inventory.splice(ctx.prim.inventory.indexOf(item), 1)
-    for (const s of ctx.prim.scripts) if (s.running) ctx.linkset.clock.schedule(s, ctx.linkset.clock.now, 'changed', { changes: C.CHANGED_INVENTORY })
-  }
   for (const script of object.allScripts()) script.queueRez()
   rezzedMoving(object, true)
   object.applyStoppedPastWearChanges()
   for (const script of ctx.prim.scripts) {
     if (script.running) ctx.linkset.clock.schedule(script, ctx.linkset.clock.now, 'object_rez', { id: key })
   }
-  return key
 }
 
 function legacy(atRoot: boolean): BuiltinImpl {
