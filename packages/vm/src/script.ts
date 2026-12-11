@@ -350,7 +350,7 @@ export class Script {
       targetedEmails: [],
       listens: [],
       listenHandleCounter: 0,
-      random: new Mulberry32(options.randomSeed ?? (() => seedFrom(`${prim.key.toLowerCase()}/${scriptName}`))),
+      random: new Mulberry32(options.randomSeed ?? (() => seedFrom(`${prim.key.toLowerCase()}/${prim.inventory.find((item) => item.script === this)?.name ?? scriptName}`))),
       identity,
       linkedMessages: [],
       dataserverRequests: [],

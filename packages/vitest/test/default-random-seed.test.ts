@@ -48,6 +48,15 @@ describe('default random seed', () => {
     expect(a).not.toBe(b)
   })
 
+  it('seeds from the inventory name a script has at its first draw', async () => {
+    const { prims } = await loadLinkset({ prims: [{ key: '66666666-6666-6666-6666-666666666666', scripts: [{ name: 'seat', source: { source: LSL } }] }] })
+    prims[0]!.renameInventory('seat', 'seat 2')
+    await addScript(prims[0]!, { name: 'seat', source: { source: LSL } })
+    prims[0]!.scripts[0]!.start()
+    const [a, b] = prims[0]!.scripts.map((s) => s.global('r'))
+    expect(a).not.toBe(b)
+  })
+
   it('draws the same values on every run of the same setup', async () => {
     expect(draws(await seatPair(LSL))).toEqual(draws(await seatPair(LSL)))
     expect(draws(await seatPair(SLUA, 'slua'))).toEqual(draws(await seatPair(SLUA, 'slua')))
