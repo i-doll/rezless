@@ -172,7 +172,22 @@ describe('World.restartRegion', () => {
     expect(f.status()).toBe(404)
     f.advance(100)
     expect(f.log()).toEqual(['granted', `changed ${CHANGED_REGION_START}`])
+    expect(f.log(other.script)).toEqual(['granted', `changed ${CHANGED_REGION_START}`])
     expect(f.free()).toBe('free 20000')
+  })
+
+  it('releases a stopped script\'s URLs without an event', async () => {
+    const f = await fixture()
+    f.script.running = false
+    f.world.restartRegion('home')
+    f.advance(100)
+    expect(f.script.urls).toEqual([])
+    expect(f.log()).toEqual(['granted'])
+  })
+
+  it('throws for a region the world does not have', async () => {
+    const f = await fixture()
+    expect(() => f.world.restartRegion('nowhere')).toThrow("no region named 'nowhere'")
   })
 
   it('leaves other regions alone', async () => {

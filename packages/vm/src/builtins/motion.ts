@@ -856,13 +856,18 @@ function quietWearer(move: () => void): void {
 
 /**
  * Teleport wearer via `relocate` and run `report`: in-region teleports emit moving_start,
- * CHANGED_TELEPORT (~21 ms in SL), then moving_end; cross-region teleports emit only
- * CHANGED_TELEPORT | CHANGED_REGION (unless pulled back by a worn move target).
+ * CHANGED_TELEPORT (~21 ms in SL), then moving_end; cross-region teleports release the worn
+ * scripts' URLs and emit only CHANGED_TELEPORT | CHANGED_REGION (unless pulled back by a worn
+ * move target).
  */
 export function wearerTeleported(world: World, avatar: WorldAvatar, crossing: boolean, relocate: () => void, report: () => void): void {
   quietWearer(relocate)
   interruptWearer(avatar)
-  if (crossing) { report(); return }
+  if (crossing) {
+    for (const linkset of wornBy(world, avatar)) for (const script of linkset.allScripts()) script.releaseUrls()
+    report()
+    return
+  }
   raiseWorn(world, avatar, 'moving_start', true)
   report()
   raiseWorn(world, avatar, 'moving_end', true)
