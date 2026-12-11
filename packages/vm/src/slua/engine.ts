@@ -508,8 +508,8 @@ export class SluaEngine {
     const wrapped = WRAPPED.has(spec.name)
     if (wrapped && !this.host.mocked(spec.name)) return RZ_NATIVE
     const read = this.readArgs(L, spec, compat, nargs)
-    // SLua's own function raises its own error for arguments it refuses.
-    if (wrapped && typeof read === 'string') return RZ_NATIVE
+    // SLua's own function raises its own error for arguments it refuses; a mock can't take a list LSL can't hold.
+    if (wrapped && typeof read === 'string' && !read.startsWith('invalid argument #-1')) return RZ_NATIVE
     if (typeof read === 'string') {
       this.pushString(L, read)
       return RZ_ERROR

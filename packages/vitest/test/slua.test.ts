@@ -190,6 +190,19 @@ describe('SLua scripts', () => {
     expect(s.calls.map((c) => c.name)).toEqual(['llOwnerSay'])
   })
 
+  it.each(SLUA_LIST_CALLS)('answers %s from SLua’s own VM when no mock is set', async (name, call) => {
+    const s = await slua(`local r = ${call}`)
+    s.start()
+    expect(s.calls).toEqual([])
+    expect(s.chat).toEqual([])
+  })
+
+  it('refuses a mocked list function a list LSL lists cannot hold, as for other ll functions', async () => {
+    const s = await slua(`ll.OwnerSay(tostring(ll.GetListLength({1, {3}})))`)
+    s.mock('llGetListLength', () => 7)
+    expect(() => s.start()).toThrow(/invalid argument #-1 to 'GetListLength' \(Don't know how to decode this\)/)
+  })
+
   it('raises SLua’s own error for a bad list function argument even when the function is mocked', async () => {
     const s = await slua(`ll.OwnerSay(ll.List2String({"a"}, 0))`)
     s.mock('llList2String', () => 'mocked')
