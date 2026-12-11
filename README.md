@@ -88,7 +88,7 @@ await loadScript('./script.lsl')
 await loadScript({
   source: `default { state_entry() { llSay(0, "hi"); } }`,
   filename: 'inline.lsl',         // optional, used in diagnostics
-  randomSeed: 42,                 // optional; default derives from prim key + script name
+  randomSeed: 42,                 // optional; default derives from prim key + script name; also seeds math.random
   owner: 'aaaa-bbbb-...',         // optional, NULL_KEY default
   startUnixTime: 1700000000,      // optional, Unix time when the virtual clock starts, default 0
   startParameter: 42,             // optional, the start parameter the object was rezzed with, default 0
@@ -1047,6 +1047,10 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   sets the script's timer, which lags as `llSetTimerEvent`'s does, so a
   `timer` handler of your own can also see ticks that come before a
   callback is due and run none.
+* **`math.random`**: each copy of a script draws its own sequence, seeded
+  from `randomSeed` (by default the prim's key and the script's name), and
+  each reset or rez starts a new one. `math.randomseed` does nothing, as in
+  Second Life.
 * **Sleeps**: as in SLua, a sleeping call (`ll.Sleep`, or a function with a
   built-in delay) returns at once and the script sleeps at its next point
   where it can yield. That is usually right away, even inside coroutines. A

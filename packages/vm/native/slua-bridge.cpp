@@ -287,6 +287,11 @@ RZ_EXPORT void rz_set_memory_limit(RzScript* s, int limit)
     s->exactSize = 0;
 }
 
+RZ_EXPORT void rz_set_random_seed(RzScript* s, uint32_t seed)
+{
+    lua_setrandomseed(s->GL, seed);
+}
+
 RZ_EXPORT RzScript* rz_new()
 {
     // Process-wide set-up before running SL scripts: the builtins table
