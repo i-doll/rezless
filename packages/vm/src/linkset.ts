@@ -555,8 +555,12 @@ export class Linkset {
     if (!loggingOff) this.broadcastAttach(NULL_KEY)
     // A quick attach(NULL_KEY) still holds the URLs; they go once the object is in inventory.
     for (const script of this.allScripts()) {
-      if (this.hasQuickDetach(script)) this.clock.scheduleTask(script, this.clock.now, () => script.releaseUrls(), true)
-      else script.releaseUrls()
+      const urls = [...script.urls]
+      const release = () => {
+        if (this.hasQuickDetach(script)) this.clock.scheduleTask(script, this.clock.now + SIM_FRAME_MS, release, true)
+        else script.releaseUrls(urls)
+      }
+      release()
     }
     this.finishTemporaryDetach()
   }

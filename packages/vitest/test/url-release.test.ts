@@ -144,6 +144,38 @@ describe('URLs of a worn object', () => {
     expect(script.sendHttpRequest(url + '/x').response?.status).toBe(404)
   })
 
+  it('a quick attach(NULL_KEY) paced into the next frame still counts the URL as held', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    world.addAvatar({ region: 'home', key: OWNER, username: 'owner.resident' })
+    const { linkset, scripts } = await loadLinkset({ world, region: 'home', owner: OWNER, prims: [{ scripts: [{ name: 'probe', source: { source: `list log; default {
+      state_entry() { llRequestURL(); }
+      link_message(integer s, integer n, string m, key k) { log += "lm"; }
+      attach(key id) { log += [id != NULL_KEY, llGetFreeURLs()]; } }` } }] }] })
+    const script = scripts['probe']!
+    script.start()
+    linkset.attachToAvatar(OWNER, 5)
+    linkset.advanceTime(100)
+    script.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
+    linkset.detachFromAvatar()
+    linkset.advanceTime(100)
+    expect(script.global('log')).toEqual([1, 19999, 'lm', 0, 19999])
+    expect(script.urls).toEqual([])
+  })
+
+  it('keeps a URL taken after a quick wear again before the detach notification ran', async () => {
+    const f = await fixture()
+    f.linkset.attachToAvatar(OWNER, 5)
+    f.advance(100)
+    f.linkset.detachFromAvatar()
+    f.linkset.attachToAvatar(OWNER, 5)
+    f.script.fire('state_entry')
+    f.advance(100)
+    expect(f.script.urls).toHaveLength(1)
+    expect(f.script.urls[0]).not.toBe(f.url)
+    expect(f.status()).toBe(404)
+  })
+
   // In-world: with attach(NULL_KEY) busy for 6 s, the URL answered 404 one second after the detach.
   it('releases the URL at once when the script is busy in a handler at the detach', async () => {
     const f = await fixture()
