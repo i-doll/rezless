@@ -46,7 +46,7 @@ describe('coverageAs (LSL)', () => {
     expect(merged.statements.filter((st) => st.hits === 0)).toEqual([])
   })
 
-  it('drops hits on lines the edit changed', () => {
+  it('counts items on an edited line that sit where the original has them', () => {
     const original = `default {
     state_entry() {
         llSay(0, "a");
@@ -57,10 +57,18 @@ describe('coverageAs (LSL)', () => {
     const s = lsl(edited, { coverageAs: { filename: 'o.lsl', source: original } })
     s.start()
     const r = s.coverage!
-    expect(r.statements.filter((st) => st.line === 3).map((st) => st.hits)).toEqual([0])
-    // Lines 1, 2 and 4 are unchanged: the handler and its body block still count.
+    // The added second statement has no counterpart in the original; the first still counts.
+    expect(r.statements.filter((st) => st.line === 3).map((st) => st.hits)).toEqual([1])
     expect(r.functions[0]!.hits).toBe(1)
-    expect(r.statements.find((st) => st.line === 2)!.hits).toBe(1)
+  })
+
+  it('merges the branch of an if line the edit only added a comment to', () => {
+    const original = lsl(ORIGINAL, { filename: 'o.lsl' })
+    original.start()
+    const edited = ORIGINAL.replace('FALSE', 'TRUE').replace('llSay(0, "props");', 'llSay(0, "props"); // copy')
+    const copy = lsl(edited, { coverageAs: { filename: 'o.lsl', source: ORIGINAL } })
+    copy.start()
+    expect(mergeReports([original.coverage!, copy.coverage!]).branches.find((b) => b.line === 4)!.hits).toEqual([1, 1])
   })
 
   it('keeps its own report and warns once when the line count differs', () => {
@@ -119,8 +127,17 @@ describe('coverageAs (SLua)', () => {
     expect(r.source).toBe(SLUA_ORIGINAL)
     expect(r.statements.find((st) => st.line === 3)!.hits).toBe(1)
     expect(r.statements.find((st) => st.line === 5)!.hits).toBe(0)
-    // Line 1 is the edited line: its statement keeps no hits.
-    expect(r.statements.find((st) => st.line === 1)!.hits).toBe(0)
+    // Line 1 is the edited line; its statement still sits where the original's does.
+    expect(r.statements.find((st) => st.line === 1)!.hits).toBe(1)
+  })
+
+  it('merges the branch of an if line the edit only added a comment to', () => {
+    const original = Script.fromSlua(SLUA_ORIGINAL, { filename: 'props.luau', coverage: true })
+    original.start()
+    const edited = SLUA_ORIGINAL.replace('false', 'true').replace('if USES_PROPS then', 'if USES_PROPS then -- copy')
+    const copy = Script.fromSlua(edited, { coverage: true, coverageAs: { filename: 'props.luau', source: SLUA_ORIGINAL } })
+    copy.start()
+    expect(mergeReports([original.coverage!, copy.coverage!]).branches.find((b) => b.line === 2)!.hits).toEqual([1, 1])
   })
 
   it('counts a fresh copy in another prim under the original', () => {

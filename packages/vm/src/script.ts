@@ -142,9 +142,9 @@ export interface ScriptOptions {
   readonly coverage?: boolean
   /**
    * Report coverage under another file: the original this source is an edited
-   * copy of, for example with a setting at the top changed. Lines the edit
-   * changed count no hits. A source whose line count differs keeps its own
-   * report, with a warning.
+   * copy of, for example with a setting at the top changed. Each item counts
+   * toward the original's item at the same line and column. A source whose line
+   * count differs keeps its own report, with a warning.
    */
   readonly coverageAs?: CoverageAs
   /**

@@ -352,20 +352,17 @@ export function coverageAsFits(filename: string, source: string, target: Coverag
 
 /**
  * Moves the hits in `from`, a report on an edited copy, onto `onto`, an empty
- * report on the original. Items on lines whose text is the same in both
- * sources keep their hits; items on edited lines count nothing.
+ * report on the original. An item takes the hits of the copy's item at the
+ * same line and column with the same kind; one the copy lacks counts nothing.
  */
 export function mapCoverage(from: CoverageReport, onto: CoverageReport): CoverageReport {
-  const fromLines = lines(from.source)
-  const ontoLines = lines(onto.source)
-  const same = (line: number) => fromLines[line - 1] === ontoLines[line - 1]
   const carry = <T extends { readonly line: number; readonly col: number }, H>(
     source: ReadonlyArray<T & { readonly hits: H }>,
     target: ReadonlyArray<T & { readonly hits: H }>,
     key: (e: T) => string,
   ) => {
     const at = (e: T) => `${e.line}:${e.col}:${key(e)}`
-    const hits = new Map(source.filter((e) => same(e.line)).map((e) => [at(e), e.hits]))
+    const hits = new Map(source.map((e) => [at(e), e.hits]))
     return target.map((e) => ({ ...e, hits: hits.get(at(e)) ?? e.hits }))
   }
   return {
