@@ -501,6 +501,7 @@ export class Linkset {
     for (const script of this.allScripts()) {
       // Scripts stopped at detach (even by a sibling's attach(NULL_KEY)) reset on wear; started ones resume intact.
       if (script.clockView.inInventory) script.resetIntoInventory()
+      if (fromInventory) script.releaseUrls()
       // Viewer recovery may already have queued this inventory rez.
       if (fromInventory && !script.rezQueued) script.queueRez()
       resumeSensors(script)
@@ -555,10 +556,9 @@ export class Linkset {
     if (!loggingOff) this.broadcastAttach(NULL_KEY)
     // A quick attach(NULL_KEY) still holds the URLs; they go once the object is in inventory.
     for (const script of this.allScripts()) {
-      const urls = [...script.urls]
       const release = () => {
         if (this.hasQuickDetach(script)) this.clock.scheduleTask(script, this.clock.now + SIM_FRAME_MS, release, true)
-        else script.releaseUrls(urls)
+        else if (!this.attachment) script.releaseUrls()
       }
       release()
     }

@@ -163,6 +163,24 @@ describe('URLs of a worn object', () => {
     expect(script.urls).toEqual([])
   })
 
+  it('releases a URL that a quick attach(NULL_KEY) requests', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    world.addAvatar({ region: 'home', key: OWNER, username: 'owner.resident' })
+    const { linkset, scripts } = await loadLinkset({ world, region: 'home', owner: OWNER, prims: [{ scripts: [{ name: 'probe', source: { source: `default {
+      attach(key id) { if (id == NULL_KEY) llRequestURL(); } }` } }] }] })
+    const script = scripts['probe']!
+    script.start()
+    linkset.attachToAvatar(OWNER, 5)
+    linkset.advanceTime(100)
+    linkset.detachFromAvatar()
+    linkset.advanceTime(100)
+    expect(script.urls).toEqual([])
+    linkset.attachToAvatar(OWNER, 5)
+    linkset.advanceTime(100)
+    expect(script.urls).toEqual([])
+  })
+
   it('keeps a URL taken after a quick wear again before the detach notification ran', async () => {
     const f = await fixture()
     f.linkset.attachToAvatar(OWNER, 5)

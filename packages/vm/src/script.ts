@@ -564,12 +564,9 @@ export class Script {
     return this.state.urls
   }
 
-  /** @internal Release the script's URLs (all of them by default), with no event, as a detach, region change or restart does. */
-  releaseUrls(urls: ReadonlyArray<string> = this.state.urls): void {
-    const gone = new Set(urls)
-    const kept = this.state.urls.filter(url => !gone.has(url))
+  /** @internal Release every URL the script holds, with no event, as a detach, region change or restart does. */
+  releaseUrls(): void {
     this.state.urls.length = 0
-    this.state.urls.push(...kept)
   }
 
   /** Grant later llRequestURL / llRequestSecureURL calls (the default). */
