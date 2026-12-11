@@ -450,10 +450,14 @@ object's root prim.
 An object definition's scripts haven't run yet, so a rez runs each one's
 `state_entry` (or SLua top level) and then `on_rez`. Add `started: true` to save
 it as an object taken from the world instead: its scripts run once with real
-builtins when the definition loads, owned by the rezzer's owner but outside any
-region, keeping the globals, state, listens and timers that leaves, and a rez
-then runs only `on_rez`. What they logged in that
-first run doesn't appear in the rezzed copy.
+builtins when the definition loads, owned by the rezzer's owner, keeping the
+globals, state, listens and timers that leaves, and a rez then runs only
+`on_rez`. That first run happens in the rezzer's region, at the rezzer's
+position unless the definition gives one, so region reads such as
+`llGetRegionName` see that region. Its chat reaches the region, objects it rezzes
+stay there, and the region's clock moves on by the time it takes. The object is
+then taken, so it joins the world's `removedLinksets` and only its rezzed
+copies remain. What the first run logged doesn't appear in them.
 
 ```ts
 payload: { started: true, prims: [/* … */] }
