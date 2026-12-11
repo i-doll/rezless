@@ -270,11 +270,15 @@ export const llStopAnimation: BuiltinImpl = (ctx, args) => {
 export const llGetAnimation: BuiltinImpl = (ctx, args) => {
   const key = (args[0] as string).toLowerCase()
   const avatar = ctx.linkset.world?.avatars.find(a => sameKey(a.key, key))
-  if (avatar && avatar.region !== ctx.linkset.region) {
-    return ctx.linkset.world!.departingAvatarInfo(avatar, ctx.linkset.region ?? '') === undefined ? '' : 'Init'
+  const present = ctx.state.agentPresence.get(key)
+  if (present === false) return ''
+  if (avatar && present === undefined) {
+    if (avatar.region !== ctx.linkset.region) {
+      return ctx.linkset.world!.departingAvatarInfo(avatar, ctx.linkset.region ?? '') === undefined ? '' : 'Init'
+    }
+    if (!ctx.linkset.world!.avatarInRegion(avatar, ctx.linkset.region)) return ''
   }
-  if (avatar && !ctx.linkset.world!.avatarInRegion(avatar, ctx.linkset.region)) return ''
-  const state = ctx.state.animations.get(key)?.state
+  const state = (avatar ? regionAnimations(ctx.linkset.clock, avatar.region) : ctx.state.animations).get(key)?.state
   if (state) return state
   if (!avatar) return ''
   if (avatar.info & AGENT_SITTING) return avatar.info & AGENT_ON_OBJECT ? 'Sitting' : 'Sitting on Ground'
