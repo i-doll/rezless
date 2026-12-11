@@ -1006,11 +1006,11 @@ RZ_EXPORT int rz_resume(RzScript* s, lua_State* T, int nargs)
         // As SLua's host words a fault (Executor/src/Script.cpp).
         if (lua_type(T, -1) == LUA_TSTRING)
         {
-            s->scratch = lua_tostring(T, -1);
-            s->trace = debug_trace(s, T);
             size_t len;
             const char* text = lua_tolstring(T, -1, &len);
-            s->raisedId = raised_id(s, std::string(text, len));
+            s->scratch.assign(text, len);
+            s->trace = debug_trace(s, T);
+            s->raisedId = raised_id(s, s->scratch);
         }
         else
         {

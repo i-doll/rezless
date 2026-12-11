@@ -147,6 +147,7 @@ describe('ScriptError thrown by a mock', () => {
     })
     s.start()
     expect(s.crashed).toBe(true)
+    expect(debug(s)).toEqual(['Object [script:m] Script run-time error', 'lua_script:1: a\0b\n[C] function GetRegionName\nlua_script:1\n'])
   })
 
   it('still throws for an SLua error of its own whose text ends in a caught one', async () => {
