@@ -48,6 +48,8 @@ export interface SluaHost {
   print(text: string): void
   /** Whether llGetTexture(face) answered with the name of a texture item the script's prim holds. */
   faceTextureIsItem(face: number): boolean
+  /** Whether a test mocks builtin `name`. */
+  mocked(name: string): boolean
 }
 
 /** A script that failed to compile. */
@@ -131,6 +133,7 @@ const wasm = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly
 
 const RZ_ERROR = -2
 const RZ_KILL = -3
+const RZ_NATIVE = -4
 
 interface Exports {
   memory: WasmMemory
@@ -198,12 +201,14 @@ const LL_FUNCTIONS: ReadonlyArray<BuiltinSpec> = Object.values(BUILTIN_SPECS as 
 
 /**
  * How rz_add_ll registers a function: in `ll` and `llcompat` (keeping SLua's
- * own implementation where it has one, or replacing it), or in `llcompat` alone.
+ * own implementation where it has one, or replacing it), in `llcompat` alone,
+ * or in both with SLua's own implementation answering unless a test mocks it.
  */
 const enum Register {
   Both = 0,
   Replace = 1,
   CompatOnly = 2,
+  Wrap = 3,
 }
 
 /**
@@ -212,6 +217,23 @@ const enum Register {
  * ll.GetTime comes through rezless so that a test's mock of llGetTime answers it; unmocked, it reads the clock as SLua does.
  */
 const REPLACED = new Set(['llPow', 'llAtan2', 'llAcos', 'llGetTime'])
+
+/** SLua's own list functions: they answer as SLua does and log no call, unless a test mocks them. */
+const WRAPPED = new Set([
+  'llGetListLength',
+  'llDumpList2String',
+  'llList2String',
+  'llList2Integer',
+  'llList2Float',
+  'llList2Key',
+  'llList2Vector',
+  'llList2Rot',
+  'llGetListEntryType',
+  'llList2List',
+  'llDeleteSubList',
+  'llListInsertList',
+  'llListReplaceList',
+])
 
 const utf8 = new TextEncoder()
 const fromUtf8 = new TextDecoder()
@@ -298,7 +320,13 @@ export class SluaEngine {
         this.s,
         this.cString(spec.name.slice(2)),
         fn,
-        spec.slua?.removed ? Register.CompatOnly : REPLACED.has(spec.name) ? Register.Replace : Register.Both,
+        spec.slua?.removed
+          ? Register.CompatOnly
+          : REPLACED.has(spec.name)
+            ? Register.Replace
+            : WRAPPED.has(spec.name)
+              ? Register.Wrap
+              : Register.Both,
       ),
     )
     if (memoryLimit > 0) x.rz_set_memory_limit(this.s, memoryLimit)
@@ -477,7 +505,11 @@ export class SluaEngine {
   /** An `ll.*` / `llcompat.*` call from the VM. */
   private call(L: number, fn: number, compat: boolean, nargs: number): number {
     const spec = LL_FUNCTIONS[fn]!
+    const wrapped = WRAPPED.has(spec.name)
+    if (wrapped && !this.host.mocked(spec.name)) return RZ_NATIVE
     const read = this.readArgs(L, spec, compat, nargs)
+    // SLua's own function raises its own error for arguments it refuses.
+    if (wrapped && typeof read === 'string') return RZ_NATIVE
     if (typeof read === 'string') {
       this.pushString(L, read)
       return RZ_ERROR

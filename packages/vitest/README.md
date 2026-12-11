@@ -2438,6 +2438,11 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   sets the script's timer, which lags as `llSetTimerEvent`'s does, so a
   `timer` handler of your own can also see ticks that come before a
   callback is due and run none.
+* **List functions**: SLua answers `ll.GetListLength`, `ll.DumpList2String`,
+  the `ll.List2*` readers, `ll.GetListEntryType`, `ll.DeleteSubList`,
+  `ll.ListInsertList` and `ll.ListReplaceList` (and their `llcompat`
+  versions) itself, so these calls don't appear in the call log. Once a test
+  mocks one, the mock answers it and the call is logged, as in LSL.
 * **`math.random`**: each copy of a script draws its own sequence, seeded
   from `randomSeed` (by default the prim's key and the script's name), and
   each reset or rez starts a new one. `math.randomseed` does nothing, as in

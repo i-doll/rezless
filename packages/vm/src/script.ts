@@ -1928,6 +1928,7 @@ export class Script {
         },
         print: (text) => this.sluaPrint(text),
         faceTextureIsItem: (face) => faceTextureIsItem(this.host, face),
+        mocked: (name) => name in this.mocks,
       },
       this.state.filename,
       this.sluaSource!,
