@@ -1,15 +1,29 @@
 {
   "id": "lsl-builtins",
   "title": "LSL builtin registry",
-  "description": "Every ll* function from the LSL definitions, placed in the builtins module that implements it, or in the stub box when calls fall through to a logged default.",
+  "description": "Every ll* function from the LSL definitions, one row each, with the builtins module that implements it or \"stub\" when calls fall through to a logged default.",
   "extractor": {
-    "sources": [".github/projections/lsl-builtins/extract.mjs"],
+    "sources": [
+      ".github/projections/lsl-builtins/extract.mjs"
+    ],
     "access": "files",
-    "command": ["node", ".github/projections/lsl-builtins/extract.mjs"]
+    "command": [
+      "node",
+      ".github/projections/lsl-builtins/extract.mjs"
+    ]
   },
   "execution": {
-    "scope": ["packages/vm/src/generated/functions.ts", "packages/vm/src/builtins"],
+    "scope": [
+      "packages/vm/src/generated/functions.ts",
+      "packages/vm/src/builtins"
+    ],
     "determinism": "pure"
   },
-  "renderer": "treemap"
+  "renderer": {
+    "sources": [
+      ".github/projections/lsl-builtins/renderer/src",
+      ".github/projections/lsl-builtins/renderer/package.json"
+    ],
+    "bundle": ".github/projections/lsl-builtins/renderer/dist"
+  }
 }

@@ -1,0 +1,616 @@
+{
+  "format": "projections.scenarios",
+  "version": 0,
+  "title": "LSL builtin registry",
+  "renderer": "lsl-builtins",
+  "scenarios": [
+    {
+      "id": "environment-setters",
+      "title": "Environment setters get an implementation",
+      "description": "From #381: two stubs move into environment.ts.",
+      "before": {
+        "protocolVersion": 0,
+        "schema": "graph/v0",
+        "entities": [
+          {
+            "data": {
+              "delay": 0,
+              "module": "environment.ts",
+              "returnType": "list",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/environment.ts"
+              }
+            ],
+            "id": "fn:llGetEnvironment",
+            "kind": "function",
+            "label": "llGetEnvironment"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "land.ts",
+              "returnType": "key",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/land.ts"
+              }
+            ],
+            "id": "fn:llGetLandOwnerAt",
+            "kind": "function",
+            "label": "llGetLandOwnerAt"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": null,
+              "returnType": "integer",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/generated/functions.ts"
+              }
+            ],
+            "id": "fn:llReplaceAgentEnvironment",
+            "kind": "function",
+            "label": "llReplaceAgentEnvironment"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "environment.ts",
+              "returnType": "integer",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/environment.ts"
+              }
+            ],
+            "id": "fn:llReplaceEnvironment",
+            "kind": "function",
+            "label": "llReplaceEnvironment"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "chat.ts",
+              "returnType": "void",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/chat.ts"
+              }
+            ],
+            "id": "fn:llSay",
+            "kind": "function",
+            "label": "llSay"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": null,
+              "returnType": "integer",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/generated/functions.ts"
+              }
+            ],
+            "id": "fn:llSetAgentEnvironment",
+            "kind": "function",
+            "label": "llSetAgentEnvironment"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "environment.ts",
+              "returnType": "integer",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/environment.ts"
+              }
+            ],
+            "id": "fn:llSetEnvironment",
+            "kind": "function",
+            "label": "llSetEnvironment"
+          }
+        ],
+        "relationships": []
+      },
+      "after": {
+        "protocolVersion": 0,
+        "schema": "graph/v0",
+        "entities": [
+          {
+            "data": {
+              "delay": 0,
+              "module": "environment.ts",
+              "returnType": "list",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/environment.ts"
+              }
+            ],
+            "id": "fn:llGetEnvironment",
+            "kind": "function",
+            "label": "llGetEnvironment"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "land.ts",
+              "returnType": "key",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/land.ts"
+              }
+            ],
+            "id": "fn:llGetLandOwnerAt",
+            "kind": "function",
+            "label": "llGetLandOwnerAt"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "environment.ts",
+              "returnType": "integer",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/environment.ts"
+              }
+            ],
+            "id": "fn:llReplaceAgentEnvironment",
+            "kind": "function",
+            "label": "llReplaceAgentEnvironment"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "environment.ts",
+              "returnType": "integer",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/environment.ts"
+              }
+            ],
+            "id": "fn:llReplaceEnvironment",
+            "kind": "function",
+            "label": "llReplaceEnvironment"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "chat.ts",
+              "returnType": "void",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/chat.ts"
+              }
+            ],
+            "id": "fn:llSay",
+            "kind": "function",
+            "label": "llSay"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "environment.ts",
+              "returnType": "integer",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/environment.ts"
+              }
+            ],
+            "id": "fn:llSetAgentEnvironment",
+            "kind": "function",
+            "label": "llSetAgentEnvironment"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "environment.ts",
+              "returnType": "integer",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/environment.ts"
+              }
+            ],
+            "id": "fn:llSetEnvironment",
+            "kind": "function",
+            "label": "llSetEnvironment"
+          }
+        ],
+        "relationships": []
+      }
+    },
+    {
+      "id": "snapshot",
+      "title": "Implemented functions and stubs",
+      "extraction": {
+        "protocolVersion": 0,
+        "schema": "graph/v0",
+        "entities": [
+          {
+            "data": {
+              "delay": 0,
+              "module": null,
+              "returnType": "void",
+              "status": "deprecated"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/generated/functions.ts"
+              }
+            ],
+            "id": "fn:llClearExperience",
+            "kind": "function",
+            "label": "llClearExperience"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": null,
+              "returnType": "void",
+              "status": "deprecated"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/generated/functions.ts"
+              }
+            ],
+            "id": "fn:llClearExperiencePermissions",
+            "kind": "function",
+            "label": "llClearExperiencePermissions"
+          },
+          {
+            "data": {
+              "delay": 1,
+              "module": null,
+              "returnType": "void",
+              "status": "deprecated"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/generated/functions.ts"
+              }
+            ],
+            "id": "fn:llCloseRemoteDataChannel",
+            "kind": "function",
+            "label": "llCloseRemoteDataChannel"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": null,
+              "returnType": "float",
+              "status": "deprecated"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/generated/functions.ts"
+              }
+            ],
+            "id": "fn:llCloud",
+            "kind": "function",
+            "label": "llCloud"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": null,
+              "returnType": "void",
+              "status": "deprecated"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/generated/functions.ts"
+              }
+            ],
+            "id": "fn:llCollisionSprite",
+            "kind": "function",
+            "label": "llCollisionSprite"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": null,
+              "returnType": "list",
+              "status": "deprecated"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/generated/functions.ts"
+              }
+            ],
+            "id": "fn:llGetExperienceList",
+            "kind": "function",
+            "label": "llGetExperienceList"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": null,
+              "returnType": "void",
+              "status": "godmode"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/generated/functions.ts"
+              }
+            ],
+            "id": "fn:llGodLikeRezObject",
+            "kind": "function",
+            "label": "llGodLikeRezObject"
+          },
+          {
+            "data": {
+              "delay": 0.1,
+              "module": null,
+              "returnType": "void",
+              "status": "deprecated"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/generated/functions.ts"
+              }
+            ],
+            "id": "fn:llMakeExplosion",
+            "kind": "function",
+            "label": "llMakeExplosion"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "math.ts",
+              "returnType": "integer",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/math.ts"
+              }
+            ],
+            "id": "fn:llAbs",
+            "kind": "function",
+            "label": "llAbs"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "math.ts",
+              "returnType": "float",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/math.ts"
+              }
+            ],
+            "id": "fn:llAcos",
+            "kind": "function",
+            "label": "llAcos"
+          },
+          {
+            "data": {
+              "delay": 0.1,
+              "module": "land.ts",
+              "returnType": "void",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/land.ts"
+              }
+            ],
+            "id": "fn:llAddToLandBanList",
+            "kind": "function",
+            "label": "llAddToLandBanList"
+          },
+          {
+            "data": {
+              "delay": 0.1,
+              "module": "land.ts",
+              "returnType": "void",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/land.ts"
+              }
+            ],
+            "id": "fn:llAddToLandPassList",
+            "kind": "function",
+            "label": "llAddToLandPassList"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "damage.ts",
+              "returnType": "void",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/damage.ts"
+              }
+            ],
+            "id": "fn:llAdjustDamage",
+            "kind": "function",
+            "label": "llAdjustDamage"
+          },
+          {
+            "data": {
+              "delay": 0.1,
+              "module": "sound.ts",
+              "returnType": "void",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/sound.ts"
+              }
+            ],
+            "id": "fn:llAdjustSoundVolume",
+            "kind": "function",
+            "label": "llAdjustSoundVolume"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "experience.ts",
+              "returnType": "integer",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/experience.ts"
+              }
+            ],
+            "id": "fn:llAgentInExperience",
+            "kind": "function",
+            "label": "llAgentInExperience"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "give.ts",
+              "returnType": "void",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/give.ts"
+              }
+            ],
+            "id": "fn:llAllowInventoryDrop",
+            "kind": "function",
+            "label": "llAllowInventoryDrop"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "math.ts",
+              "returnType": "float",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/math.ts"
+              }
+            ],
+            "id": "fn:llAngleBetween",
+            "kind": "function",
+            "label": "llAngleBetween"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "physics.ts",
+              "returnType": "void",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/physics.ts"
+              }
+            ],
+            "id": "fn:llApplyImpulse",
+            "kind": "function",
+            "label": "llApplyImpulse"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "physics.ts",
+              "returnType": "void",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/physics.ts"
+              }
+            ],
+            "id": "fn:llApplyRotationalImpulse",
+            "kind": "function",
+            "label": "llApplyRotationalImpulse"
+          },
+          {
+            "data": {
+              "delay": 0,
+              "module": "math.ts",
+              "returnType": "float",
+              "status": "normal"
+            },
+            "evidence": [
+              {
+                "kind": "file",
+                "source": "packages/vm/src/builtins/math.ts"
+              }
+            ],
+            "id": "fn:llAsin",
+            "kind": "function",
+            "label": "llAsin"
+          }
+        ],
+        "relationships": []
+      }
+    }
+  ]
+}

@@ -44,28 +44,15 @@ else {
   }
 
   const entities = {}
-  const relationships = []
-  const group = (id, label, data, source) => {
-    entities[id] = {kind: 'module', label, data, evidence: [{kind: 'file', source}]}
-  }
-  for (const file of new Set(owner.values())) {
-    const name = file.slice(BUILTINS.length, -3)
-    group(`module:${name}`, `${name}.ts`, {}, file)
-  }
-  if ([...specs.keys()].some(n => !owner.has(n)))
-    group('module:(stub)', 'stubs (no implementation)', {stub: true}, SPECS)
-
   for (const [name, spec] of specs) {
     const file = owner.get(name)
-    const parent = file ? `module:${file.slice(BUILTINS.length, -3)}` : 'module:(stub)'
     entities[`fn:${name}`] = {
       kind: 'function',
       label: name,
-      data: {value: 1, implemented: Boolean(file), ...spec},
+      data: {module: file ? file.slice(BUILTINS.length) : null, ...spec},
       evidence: [{kind: 'file', source: file ?? SPECS}],
     }
-    relationships.push({id: `contains:${parent}->fn:${name}`, kind: 'contains', from: parent, to: `fn:${name}`})
   }
 
-  result({schema: 'treemap/v0', entities, relationships})
+  result({schema: 'graph/v0', entities, relationships: []})
 }
