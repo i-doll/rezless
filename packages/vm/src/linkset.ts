@@ -579,7 +579,7 @@ export class Linkset {
         if (this.hasQuickDetach(script)) this.clock.scheduleTask(script, this.clock.now + SIM_FRAME_MS, release, true)
         else if (!this.attachment) {
           script.releaseUrls()
-          if (this.allScripts().every(s => !s.urls.length)) forgetDetaching(this)
+          if (this.allScripts().every(s => !s.urls.length && !this.hasQuickDetach(s))) forgetDetaching(this)
         }
       }
       release()

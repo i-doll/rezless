@@ -318,4 +318,19 @@ describe('wearing an object whose URLs do not fit', () => {
     holder.linkset.remove()
     expect(sibling.free()).toBe(38)
   })
+
+  it('a pending attach(NULL_KEY) still reads the wearer\'s pool after a stopped sibling script lets go', async () => {
+    const { world } = await fixture()
+    const { linkset, scripts } = await loadLinkset({ world, region: 'home', owner: OWNER, prims: [{ scripts: [
+      { name: 'stopped', source: { source: 'default { state_entry() { } }' } },
+      { name: 'reader', source: { source: 'list log; default { attach(key id) { log += llGetFreeURLs(); } }' } },
+    ] }] })
+    for (const script of Object.values(scripts)) script.start()
+    linkset.attachToAvatar(OWNER, 5)
+    linkset.advanceTime(100)
+    scripts['stopped']!.running = false
+    linkset.detachFromAvatar()
+    linkset.advanceTime(100)
+    expect(scripts['reader']!.global('log')).toEqual([38, 38])
+  })
 })
