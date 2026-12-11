@@ -280,6 +280,7 @@ const { linkset, prims, scripts } = await loadLinkset({
       name: 'Display',
       creator: 'eeee-ffff-...',         // optional, who made the prim, read by llGetCreator and OBJECT_CREATOR;
                                         //   the owner by default. Prims of objects in contents keep it when rezzed
+      mesh: { faces: 8 },               // optional, makes the prim a mesh with 1 to 8 faces
       scripts: [{ source: './display.lsl', name: 'display' }],
     },
   ],

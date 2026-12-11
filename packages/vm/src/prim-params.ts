@@ -56,6 +56,7 @@ import {
   PRIM_ROTATION,
   PRIM_ROT_LOCAL,
   PRIM_SCRIPTED_SIT_ONLY,
+  PRIM_SCULPT_TYPE_MESH,
   PRIM_SCULPT_TYPE_SPHERE,
   PRIM_SHINY_NONE,
   PRIM_SIT_FLAGS,
@@ -191,7 +192,7 @@ export type PrimShape =
       holeSize: Vector; topShear: Vector; advancedCut: Vector; taper: Vector
       revolutions: number; radiusOffset: number; skew: number
     }
-  | { kind: typeof SHAPE_SCULPT; map: string; type: number }
+  | { kind: typeof SHAPE_SCULPT; map: string; type: number; /** A mesh's face count; absent on a sculpt. */ faces?: number }
 
 /** The sit flags a script can set. SIT_FLAG_SIT_TARGET is read-only: it says the prim has a sit target. */
 const SETTABLE_SIT_FLAGS = SIT_FLAG_ALLOW_UNSIT | SIT_FLAG_SCRIPTED_ONLY | SIT_FLAG_NO_COLLIDE | SIT_FLAG_NO_DAMAGE
@@ -1444,7 +1445,7 @@ function pathHasEnds(shape: Extract<PrimShape, { dimple: Vector } | { skew: numb
  * is its profile cut, and a hollow sphere always has the two cut faces.
  */
 function faceRoles(shape: PrimShape): FaceRole[] {
-  if (shape.kind === SHAPE_SCULPT) return [0]
+  if (shape.kind === SHAPE_SCULPT) return Array.from({ length: shape.faces ?? 1 }, (_, i) => i)
   const sphere = shape.kind === SHAPE_SPHERE
   const looped = shape.kind === SHAPE_TORUS || shape.kind === SHAPE_TUBE || shape.kind === SHAPE_RING
   const profile = sphere ? shape.dimple : looped ? shape.advancedCut : shape.cut
@@ -1494,6 +1495,17 @@ function remapFaces(p: PrimParams, oldShape: PrimShape): void {
   p.faces = faceRoles(p.shape).map((role) => structuredClone(source(role)))
   p.glow = p.faces.map((f) => f.glow)
 }
+
+/** Make a prim a mesh of `faces` faces, 1 to 8, with plain faces and a convex hull physics shape. */
+export function setMesh(p: PrimParams, faces: number, map: string): void {
+  if (!Number.isInteger(faces) || faces < 1 || faces > 8) throw new RangeError(`A mesh has 1 to 8 faces, not ${faces}`)
+  p.shape = { kind: SHAPE_SCULPT, map, type: PRIM_SCULPT_TYPE_MESH, faces }
+  p.physicsShapeType = PRIM_PHYSICS_SHAPE_CONVEX
+  p.faces = Array.from({ length: faces }, () => defaultFace())
+  p.glow = p.faces.map((f) => f.glow)
+}
+
+export const isMesh = (shape: PrimShape): boolean => shape.kind === SHAPE_SCULPT && shape.faces !== undefined
 
 /** Face count of a prim shape, as llGetNumberOfSides reports it. */
 export function numberOfSides(shape: PrimShape): number {

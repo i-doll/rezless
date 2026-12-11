@@ -6,7 +6,7 @@ import { rememberNotecardAsset } from './builtins/notecard-search.js'
 import type { Script } from './script.js'
 import type { InventoryItem, PermMask } from './inventory.js'
 import { InventoryType, freeInventoryName, hearsInventoryChange, inventoryItemName, makeInventoryItem, queueInventoryChanged, renamedInventoryName, renamedItemName } from './inventory.js'
-import { defaultPrimParams, readPrimParam, releaseInventoryAsset, writePrimParam, type PrimParams } from './prim-params.js'
+import { defaultPrimParams, readPrimParam, setMesh, releaseInventoryAsset, writePrimParam, type PrimParams } from './prim-params.js'
 import type { LslValue, Rotation, Vector } from './values/types.js'
 import { mulRotation } from './values/ops.js'
 import { NULL_KEY, ZERO_VECTOR } from './values/types.js'
@@ -71,6 +71,8 @@ export interface PrimOptions {
   readonly description?: string
   /** The avatar who made the prim, read by llGetCreator and OBJECT_CREATOR. Defaults to the object's owner. */
   readonly creator?: string
+  /** Makes the prim a mesh with this many faces, 1 to 8. */
+  readonly mesh?: { readonly faces: number }
 }
 
 /** `origin` plus `local` turned by `rotation`. */
@@ -204,6 +206,7 @@ export class Prim {
     this.description = opts.description ?? ''
     this.appearance.description = this.description
     this.madeBy = opts.creator
+    if (opts.mesh) setMesh(this.params, opts.mesh.faces, deterministicKey(`mesh/${this.key}`))
   }
 
   /** Add a script to this prim's inventory and roster. `creator` defaults to NULL_KEY, as for a Library script. */
