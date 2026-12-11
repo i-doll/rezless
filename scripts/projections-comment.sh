@@ -40,6 +40,13 @@ post_comment() {
   fi
 }
 
+run_head=$(gh api "repos/$repo/actions/runs/$run_id" --jq .head_sha)
+pr_head=$(gh api "repos/$repo/pulls/$pr" --jq .head.sha)
+if [[ $run_head != "$pr_head" ]]; then
+  echo "CI run $run_id is for ${run_head:0:12}, but #$pr is now at ${pr_head:0:12}; leaving the comment alone."
+  exit 0
+fi
+
 if ! gh run download "$run_id" -R "$repo" -n projections -D "$head_dir" 2>/dev/null; then
   lint=$(gh api "repos/$repo/actions/runs/$run_id/jobs" --jq '.jobs[] | select(.name == "lint") | .conclusion')
   if [[ $lint != skipped ]]; then
@@ -48,8 +55,7 @@ if ! gh run download "$run_id" -R "$repo" -n projections -D "$head_dir" 2>/dev/n
   fi
   existing=$(find_comment)
   if [[ -n $existing || ${DRY_RUN:-} == 1 ]]; then
-    sha=$(gh api "repos/$repo/actions/runs/$run_id" --jq .head_sha)
-    post_comment "$marker"$'\n'"## Projections"$'\n\n'"No projection changed in ${sha:0:12}: it only changes documentation."$'\n' "$existing"
+    post_comment "$marker"$'\n'"## Projections"$'\n\n'"No projection changed in ${run_head:0:12}: it only changes documentation."$'\n' "$existing"
   fi
   exit 0
 fi
@@ -66,7 +72,18 @@ revision=$(jq -r '.subject.revision' "$manifest")
 for sha in "$base" "$revision"; do
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Bad commit in the manifest: $sha"; exit 1; }
 done
+# The PR's own CI wrote the manifest, so its base is only trusted (its
+# projection code runs below) once GitHub confirms it's on the default branch.
+default=$(gh api "repos/$repo" --jq .default_branch)
+case $(gh api "repos/$repo/compare/$base...$default" --jq .status 2>/dev/null || true) in
+  ahead | identical) ;;
+  *) echo "::error::The artifact's base ${base:0:12} isn't a commit on $default."; exit 1 ;;
+esac
 git fetch --quiet --no-tags --depth=2 origin "$base" "$revision"
+if [[ $(git rev-parse "$revision^1") != "$base" ]]; then
+  echo "::error::${revision:0:12} isn't a merge onto ${base:0:12}."
+  exit 1
+fi
 
 # --trust lets the custom projections reuse CI's unattested extractions. With
 # --definition base, any extractor that does run is the base commit's code
@@ -98,7 +115,9 @@ for id in "${ids[@]}"; do
     continue
   fi
   for theme in light dark; do
-    "${compare[@]}" --png "$draw_dir/$id.$theme.png" --theme "$theme" >>"$out/$id.log" 2>&1 || true
+    # A fixed size: without one, dark renders of the job graph grew to 4096 px tall.
+    "${compare[@]}" --png "$draw_dir/$id.$theme.png" --theme "$theme" --width 1600 --height 1600 \
+      >>"$out/$id.log" 2>&1 || true
   done
   counts=$(jq -r '
     [.comparison.changes[] | select(.collection == "entities") | .status]
