@@ -78,6 +78,9 @@ importers:
 
   examples/hello:
     dependencies:
+      '@rezless/parser':
+        specifier: workspace:*
+        version: link:../../packages/parser
       '@rezless/vitest':
         specifier: workspace:*
         version: link:../../packages/vitest

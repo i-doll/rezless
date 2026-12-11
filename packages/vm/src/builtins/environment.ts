@@ -430,3 +430,5 @@ export const llReplaceAgentEnvironment: BuiltinImpl = (ctx, args) => {
     environment, ...(item?.environment ? { asset: item.environment } : {}) })
   return ENV_OK
 }
+
+export const llCloud: BuiltinImpl = () => 0

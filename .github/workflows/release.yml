@@ -171,3 +171,10 @@ jobs:
               console.log('ok: exports =', Object.keys(m).sort().join(', '));
             }).catch(e => { console.error(e); process.exit(1); });
           "
+
+  announce:
+    needs: publish
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "projections showcase"

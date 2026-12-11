@@ -8,7 +8,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@rezless/vitest": "workspace:*"
+    "@rezless/vitest": "workspace:*",
+    "@rezless/parser": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

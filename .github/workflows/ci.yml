@@ -292,6 +292,11 @@ jobs:
           --execArgv=--invocation-count-for-turbofan=2
           --execArgv=--invocation-count-for-maglev=1
 
+  showcase:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "projections showcase"
+
   # The one check branch protection requires. It must run when the suite is
   # skipped, or a docs-only pull request stays pending forever.
   ci:
