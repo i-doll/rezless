@@ -132,7 +132,9 @@ while IFS= read -r id; do
 done < <(jq -r '.projections[].id' "$manifest")
 
 existing=$(find_comment)
-if [[ ${#changed[@]} == 0 && ${#added[@]} == 0 && ${#failed[@]} == 0 && -z $existing ]]; then
+for line in "${failed[@]}"; do echo "::warning::Couldn't compare $line"; done
+
+if [[ ${#changed[@]} == 0 && ${#added[@]} == 0 && -z $existing ]]; then
   echo "No projection changed; no comment to post."
   exit 0
 fi
@@ -180,10 +182,6 @@ else
 fi
 if [[ ${#added[@]} -gt 0 ]]; then
   body+=$'\n'"New in this pull request, so nothing to compare yet: $(IFS=,; echo "${added[*]}" | sed 's/,/, /g')."$'\n'
-fi
-if [[ ${#failed[@]} -gt 0 ]]; then
-  body+=$'\n'"Couldn't compare:"$'\n'
-  for line in "${failed[@]}"; do body+="- $line"$'\n'; done
 fi
 body+=$'\n'"<sub>Explore it: \`projections compare --ci --all ${revision:0:12}^1..${revision:0:12}\`</sub>"$'\n'
 
