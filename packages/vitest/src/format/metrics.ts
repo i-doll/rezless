@@ -14,6 +14,21 @@ export interface ReportMetrics {
 
 export const METRIC_KEYS = ['statements', 'branches', 'functions', 'states'] as const
 
+export type MetricKey = (typeof METRIC_KEYS)[number]
+
+function isSlua(reports: ReadonlyArray<CoverageReport>): boolean {
+  return reports.length > 0 && reports.every((r) => r.language === 'slua')
+}
+
+/** SLua has no states, so its reports leave out the States column. */
+export function metricKeysFor(reports: ReadonlyArray<CoverageReport>): ReadonlyArray<MetricKey> {
+  return isSlua(reports) ? METRIC_KEYS.filter((k) => k !== 'states') : METRIC_KEYS
+}
+
+export function coverageTitle(reports: ReadonlyArray<CoverageReport>): string {
+  return isSlua(reports) ? 'SLua coverage' : 'LSL coverage'
+}
+
 export function countMetrics(r: CoverageReport): ReportMetrics {
   return {
     statements: { hit: r.statements.filter((s) => s.hits > 0).length, total: r.statements.length },

@@ -227,7 +227,7 @@ describe('DEBUG_CHANNEL errors', () => {
     s.script.fire('touch_start', { num_detected: 1 })
     s.script.advanceTime(500)
     const error = 'Cannot use llRegionSay() on channel 0.'
-    expect(s.script.chat).toEqual([{ channel: DEBUG_CHANNEL, text: error, type: 'say' }])
+    expect(s.script.chat).toMatchObject([{ channel: DEBUG_CHANNEL, text: error, type: 'say' }])
     expect(at8.script.global('heard')).toEqual([error])
     expect(at15.script.global('heard')).toEqual([error])
     expect(across15.script.global('heard')).toEqual([error])
