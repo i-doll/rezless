@@ -1,5 +1,58 @@
 # Changelog
 
+## [0.15.0](https://github.com/i-doll/rezless/compare/v0.14.1...v0.15.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **vm:** An object whose scripts made 4 llRequestURL or llRequestSecureURL calls in the last 3 seconds of virtual time gets URL_REQUEST_DENIED for the next call, whether or not those calls were granted. A test that requests more URLs at once must advance time between requests.
+* **vm:** llGetFreeURLs in a worn object returns the URLs its wearer has left out of 38, shared by every object the avatar wears, instead of the region's 20000. A worn object's URL requests are denied once those 38 are used, and llAttachToAvatar, llAttachToAvatarTemp and attachToAvatar leave a rezzed object on the ground when the URLs it holds don't fit in the wearer's free URLs.
+* **vm:** llRequestURL and llRequestSecureURL called while a detached object is on its way into inventory, such as from a quick attach(NULL_KEY), raise no http_request event at all. The URL counts in llGetFreeURLs until the object is in inventory and is then released.
+* **vm:** A script loses its URLs from llRequestURL and llRequestSecureURL, with no event, when its object is detached and when its wearer teleports into another region. Requests to those URLs get a 404, and llGetFreeURLs counts them as free again. Scripts keep their URLs when worn from the ground, dropped, or teleported within the region.
+* **vm:** Wearing a detached object again with linkset.attachToAvatar, including the re-wear after world.logOnAvatar, gives every prim a new key, so prim.key and llGetKey differ from the keys before the detach. linkset.attachToAvatar throws for an avatar that is logged off.
+* **vm:** llGetAnimation now follows script.setAgentInRegion. An avatar it marks absent reads "", even while it would otherwise still read "Init" after a teleport. An avatar in another region that it marks present reads its animation state as if it were in the region.
+* **vm:** SLua math.random values change. Each SLua script now draws its own sequence, seeded from randomSeed or by default from its prim key and script name, and each reset or rez starts a new sequence; before, every SLua script drew the same values.
+* Entries in `script.chat`, `script.dialogs`, `script.linkedMessages` and `linkset.linkedMessages` have a required `time` field: the virtual time in milliseconds, read from the same clock as `script.now`, at which the entry was recorded. Assertions that compare whole entries with `toEqual` must include `time` or use `toMatchObject`.
+* **vm:** The call log (s.calls and s.callsOf) records an SLua ll call's 1-based index arguments as the script passed them, so ll.GetNotecardLine("n", 1) logs ["n", 1] where it used to log ["n", 0]. Mocks still receive LSL's 0-based index.
+* **vm:** The agent reads (llGetUsername, llGetDisplayName, llGetAgentInfo, llGetAgentLanguage, llGetAgentSize, llGetAgentList, and llGetVisualParams and llSameGroup, which share the name lookup) now follow script.setAgentInRegion. An avatar it marks absent reads as one the region never saw, even while it would otherwise still read as departing or lingering in a neighbouring region. An avatar in another region that it marks present reads as one in the region.
+* **vm:** llGetObjectDetails, llKey2Name and llGetObjectLinkKey follow script.setAgentInRegion. An avatar marked absent reads as an avatar the region never saw (an empty list, "" and NULL_KEY), and a world avatar in another region marked present reads as one in the region.
+* **vm:** A seated avatar's local position on a sit target is now the target offset plus <0, 0, 0.4>, less llRot2Up(target rotation) * 0.05, instead of the target offset itself; OBJECT_POS, llGetLinkPrimitiveParams on the avatar's link, llDetectedPos and the avatar fixture's position all read it. llSitTarget, llLinkSitTarget and PRIM_SIT_TARGET now store the target rotation normalized, so a rotation such as <0, 0, 0, 2> reads back as <0, 0, 0, 1> and <0, 0, 0, 0> as ZERO_ROTATION.
+* **vm:** A script loaded without a randomSeed option no longer uses seed 1. Its llFrand, llGenerateKey and llListRandomize values come from a seed derived from its prim's key and its script name, so tests that relied on the values seed 1 produced must pass randomSeed: 1 to keep them.
+
+### Features
+
+* count coverage of an edited script copy toward the original file ([#830](https://github.com/i-doll/rezless/issues/830)) ([b812b27](https://github.com/i-doll/rezless/commit/b812b2776c2acf5763703313f46f349efaa51789))
+* record the virtual time on chat, dialog and linked-message entries ([#842](https://github.com/i-doll/rezless/issues/842)) ([398c4ee](https://github.com/i-doll/rezless/commit/398c4ee88d823d7992ebf4d75fc90ac0f1687aeb))
+* **vitest:** run a started object's first run in the rezzer's region ([#860](https://github.com/i-doll/rezless/issues/860)) ([4e0f3f1](https://github.com/i-doll/rezless/commit/4e0f3f195a5f1894332391c1ca6ce01ce646aa13))
+* **vitest:** save inventory object definitions as already started ([#853](https://github.com/i-doll/rezless/issues/853)) ([973a0c2](https://github.com/i-doll/rezless/commit/973a0c29a029b1cc9d4fc38b49e7f1bb9ab26b41))
+* **vitest:** set memoryLimit for a whole world or linkset ([#849](https://github.com/i-doll/rezless/issues/849)) ([8300a9d](https://github.com/i-doll/rezless/commit/8300a9d0e39d7adf91fb9537ebf4ddbf56e04fc8))
+* **vm:** add a timeDilation region setting for llGetRegionTimeDilation ([#843](https://github.com/i-doll/rezless/issues/843)) ([f049cb8](https://github.com/i-doll/rezless/commit/f049cb839771a7f238143c1487b1511364010381))
+* **vm:** give each script its own default random seed ([#829](https://github.com/i-doll/rezless/issues/829)) ([3f97703](https://github.com/i-doll/rezless/commit/3f9770324295aecef79b3937935258862c7535df))
+* **vm:** give each SLua script its own math.random sequence ([#857](https://github.com/i-doll/rezless/issues/857)) ([3b42547](https://github.com/i-doll/rezless/commit/3b42547ed555c6a13f055dc10f72f049f0ceb737))
+* **vm:** hold rezzes until the test releases them ([#831](https://github.com/i-doll/rezless/issues/831)) ([ea1103b](https://github.com/i-doll/rezless/commit/ea1103b6eaf3f4ac5782282cd6ba22e92f91bad0))
+* **vm:** let a mock raise an error in the script with ScriptError ([#844](https://github.com/i-doll/rezless/issues/844)) ([1858ca6](https://github.com/i-doll/rezless/commit/1858ca6501db5a67999ee6a5f2cf0e204ab83ada))
+* **vm:** list deleted linksets in world.removedLinksets ([#841](https://github.com/i-doll/rezless/issues/841)) ([e06cef5](https://github.com/i-doll/rezless/commit/e06cef56e5a6acd25c7cd113abae9a6334264409))
+* **vm:** log avatars off and back on ([#837](https://github.com/i-doll/rezless/issues/837)) ([ad2eca3](https://github.com/i-doll/rezless/commit/ad2eca39909aae91b1075f94e6c9f977dd07f53e)), closes [#798](https://github.com/i-doll/rezless/issues/798)
+* **vm:** mesh prims with a chosen face count ([#845](https://github.com/i-doll/rezless/issues/845)) ([c82d233](https://github.com/i-doll/rezless/commit/c82d23398f48f0dc41a967f27403cdb827f312ca))
+* **vm:** release URLs on detach, region change and region restart ([#852](https://github.com/i-doll/rezless/issues/852)) ([f9e72f1](https://github.com/i-doll/rezless/commit/f9e72f155781ede43c7f74f003c37fa7ec063e1e))
+* **vm:** throttle URL requests per object ([#867](https://github.com/i-doll/rezless/issues/867)) ([fecf010](https://github.com/i-doll/rezless/commit/fecf010976593a5a71d0f31bd14d139fae902304))
+
+
+### Bug Fixes
+
+* **vitest:** head SLua coverage summaries "SLua coverage" ([#840](https://github.com/i-doll/rezless/issues/840)) ([09c6917](https://github.com/i-doll/rezless/commit/09c6917e09f46ade47b1694e76e4e4220d782e74)), closes [#809](https://github.com/i-doll/rezless/issues/809)
+* **vm:** count worn objects' URLs against the wearer's pool of 38 ([#864](https://github.com/i-doll/rezless/issues/864)) ([92cc5d7](https://github.com/i-doll/rezless/commit/92cc5d7e3ab883caecfe1acf4c4a46a35aae4fd9))
+* **vm:** give attachments worn again from inventory new keys ([#858](https://github.com/i-doll/rezless/issues/858)) ([71c3e77](https://github.com/i-doll/rezless/commit/71c3e77548e9a307cea4fd569563d80eec2e2b07))
+* **vm:** honour the presence override in agent reads ([#834](https://github.com/i-doll/rezless/issues/834)) ([e0fb0d7](https://github.com/i-doll/rezless/commit/e0fb0d7dd9d6e75d4ef74b9495743ff6e502a29e))
+* **vm:** honour the presence override in llGetAnimation ([#851](https://github.com/i-doll/rezless/issues/851)) ([a1bedca](https://github.com/i-doll/rezless/commit/a1bedca189673fd9a3a0e56bf6ab45695642ed0d))
+* **vm:** honour the presence override in object reads of avatars ([#828](https://github.com/i-doll/rezless/issues/828)) ([30e318c](https://github.com/i-doll/rezless/commit/30e318cfbb34d11b577705b29b413784f64bc0f9))
+* **vm:** keep the whole SLua error message when it holds a NUL ([#863](https://github.com/i-doll/rezless/issues/863)) ([2b65d83](https://github.com/i-doll/rezless/commit/2b65d83e7b0b1d51bc26ea6200780ed23871b495)), closes [#808](https://github.com/i-doll/rezless/issues/808)
+* **vm:** let tests mock SLua's own list functions ([#859](https://github.com/i-doll/rezless/issues/859)) ([0396ccb](https://github.com/i-doll/rezless/commit/0396ccb14c9988ed82e37fa8004f56a8a8c05b32))
+* **vm:** log SLua ll calls with the indexes the script passed ([#846](https://github.com/i-doll/rezless/issues/846)) ([97fdeaa](https://github.com/i-doll/rezless/commit/97fdeaac3d939c4e17ef04a43bd75a23fb992a40))
+* **vm:** never answer URL requests from an object going into inventory ([#862](https://github.com/i-doll/rezless/issues/862)) ([1730b23](https://github.com/i-doll/rezless/commit/1730b2321668b21283c8454a64accfc3eea89653))
+* **vm:** seat an avatar above its sit target as Second Life does ([#836](https://github.com/i-doll/rezless/issues/836)) ([b099b07](https://github.com/i-doll/rezless/commit/b099b07f2fd8ea06478fd02c023849e07ccd98f7)), closes [#800](https://github.com/i-doll/rezless/issues/800)
+* **vm:** track only detaching objects that have scripts ([#866](https://github.com/i-doll/rezless/issues/866)) ([5a4eaa0](https://github.com/i-doll/rezless/commit/5a4eaa045e50d4507563fe6adaed7ae2ab6730cb)), closes [#855](https://github.com/i-doll/rezless/issues/855)
+
 ## [0.14.1](https://github.com/i-doll/rezless/compare/v0.14.0...v0.14.1) (2026-11-25)
 
 
