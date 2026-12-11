@@ -40,8 +40,8 @@ function slua(started?: boolean): ObjectInput {
     prims: [{ scripts: [{ name: 'child', language: 'slua', source: { source: SLUA_PAYLOAD, filename: 'child.luau' } }] }] }
 }
 
-function lsl(source: string, started = true): ObjectInput {
-  return { started, prims: [{ scripts: [{ name: 'child', source: { source } }] }] }
+function lsl(source: string, started = true, objects?: Record<string, ObjectInput>): ObjectInput {
+  return { started, prims: [{ scripts: [{ name: 'child', source: { source } }], ...(objects ? { objects } : {}) }] }
 }
 
 // https://wiki.secondlife.com/wiki/On_rez
@@ -161,5 +161,88 @@ describe('inventory objects defined with started: true', () => {
     rezzer.scripts['rezzer']!.start()
     const copies = world.linksets.filter(object => object !== rezzer.linkset).map(object => object.allScripts()[0]!)
     expect(copies.map(s => [s.global('setup'), s.global('rezzes')])).toEqual([[7, 1], [7, 1]])
+  })
+})
+
+describe('the first run of a started object', () => {
+  async function load(payload: ObjectInput) {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    const ear = await loadLinkset({ world, region: 'home', owner: OWNER, position: { x: 128, y: 128, z: 30 }, prims: [{
+      scripts: [{ name: 'ear', source: { source: `list heard;
+        default { state_entry() { llListen(0, "", NULL_KEY, ""); }
+          listen(integer c, string n, key k, string m) { heard += m; } }` } }],
+    }] })
+    ear.scripts['ear']!.start()
+    const before = world.clock.now
+    const rezzer = await loadLinkset({ world, region: 'home', owner: OWNER, position: { x: 128, y: 128, z: 30 }, prims: [{
+      objects: { payload },
+      scripts: [{ name: 'rezzer', source: { source:
+        'default { state_entry() { llRezObject("payload", llGetPos() + <0,0,1>, ZERO_VECTOR, ZERO_ROTATION, 3); } }' } }],
+    }] })
+    return { world, ear: ear.scripts['ear']!, rezzer, before }
+  }
+
+  async function rezzed(payload: ObjectInput) {
+    const loaded = await load(payload)
+    const known = new Set(loaded.world.linksets)
+    loaded.rezzer.scripts['rezzer']!.start()
+    const copies = loaded.world.linksets.filter(object => !known.has(object))
+    expect(copies).toHaveLength(1)
+    return { ...loaded, child: copies[0]!.allScripts()[0]! }
+  }
+
+  // https://wiki.secondlife.com/wiki/LlGetRegionName
+  it("reads the rezzer's region in state_entry", async () => {
+    const { child } = await rezzed(lsl(`string region;
+      default { state_entry() { region = llGetRegionName(); } on_rez(integer p) { llOwnerSay(region + " " + llGetRegionName()); } }`))
+    expect(child.global('region')).toBe('home')
+    expect(child.chat.map(c => c.text)).toEqual(['home home'])
+  })
+
+  it("reads the rezzer's region at the SLua top level", async () => {
+    const { child } = await rezzed({ started: true, prims: [{ scripts: [{ name: 'child', language: 'slua',
+      source: { source: 'region = ll.GetRegionName()', filename: 'child.luau' } }] }] })
+    expect(child.global('region')).toBe('home')
+  })
+
+  // https://wiki.secondlife.com/wiki/LlRezObject
+  it("leaves what the first run rezzed in the region and out of the rezzed copy's log", async () => {
+    const { world, rezzer, child } = await rezzed(lsl(`integer helpers;
+      default {
+        state_entry() { llRezObject("helper", llGetPos(), ZERO_VECTOR, ZERO_ROTATION, 0); }
+        object_rez(key id) { ++helpers; }
+      }`, true, { helper: { prims: [{ name: 'helper' }] } }))
+    const helpers = world.linksets.filter(object => object.prims[0]!.name === 'helper')
+    expect(helpers).toHaveLength(1)
+    expect(world.linksets).not.toContain(undefined)
+    expect(child.global('helpers')).toBe(1)
+    expect(child.callsOf('llRezObject')).toEqual([])
+    expect(world.linksets.filter(object => object !== rezzer.linkset && object.allScripts()[0]?.scriptName === 'child')).toEqual([child.linkset])
+  })
+
+  it("sends its chat to the region and leaves it out of the rezzed copy's log", async () => {
+    const { ear, child } = await rezzed(lsl(`default { state_entry() { llSay(0, "first run"); } }`))
+    expect(ear.global('heard')).toEqual(['first run'])
+    expect(child.chat).toEqual([])
+  })
+
+  it('takes the first-run object out of the region before anything rezzes it', async () => {
+    const { world, rezzer } = await load(lsl(LSL_PAYLOAD))
+    expect(world.linksets.filter(object => object !== rezzer.linkset && object.allScripts()[0]?.scriptName === 'child')).toEqual([])
+  })
+
+  it("moves the region's clock on by the time the first run takes", async () => {
+    const { world, before } = await load(lsl('default { state_entry() { llSleep(2); } }'))
+    expect(world.clock.now - before).toBeGreaterThanOrEqual(2000)
+  })
+
+  it('runs beside a rezzer outside any world, leaving what it rezzed next to the rezzer', async () => {
+    const rezzer = await loadLinkset({ prims: [{ objects: { payload: lsl(`string region;
+      default { state_entry() { region = llGetRegionName(); llRezObject("helper", llGetPos(), ZERO_VECTOR, ZERO_ROTATION, 0); } }`,
+    true, { helper: { prims: [{ name: 'helper' }] } }) } }] })
+    expect(rezzer.linkset.peers.map(object => object.prims[0]!.name)).toEqual(['Object', 'helper'])
+    const payload = rezzer.prims[0]!.inventory.find(item => item.name === 'payload')!.object!
+    expect(payload.allScripts()[0]!.global('region')).toBe('Rezless')
   })
 })

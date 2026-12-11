@@ -143,15 +143,28 @@ export async function loadLinkset(input: LinksetInput): Promise<LoadedLinkset> {
   return build(input)
 }
 
-async function savedObject(definition: ObjectInput, maker?: string, autoGrant?: AutoGrantPermissions, memoryLimit?: boolean) {
+async function savedObject(definition: ObjectInput, rezzer: Linkset, maker?: string, autoGrant?: AutoGrantPermissions, memoryLimit?: boolean) {
   const { started, ...input } = definition
-  // A started object ran in the world under the owner who took it.
-  const owned = started && maker !== undefined ? { ...input, owner: maker } : input
-  const object = (await build(owned, maker, autoGrant, memoryLimit)).linkset
-  if (maker !== undefined) for (const prim of object.prims) prim.madeBy ??= maker
-  if (!started) return object
+  if (!started) return withMaker((await build(input, maker, autoGrant, memoryLimit)).linkset, maker)
+  // A started object ran in the rezzer's region under the owner who took it.
+  const { world, region } = rezzer
+  const placed = {
+    ...input,
+    position: input.position ?? rezzer.prims[0]!.params.position,
+    ...(maker !== undefined && { owner: maker }),
+    ...(world && { world }),
+    ...(region !== undefined && { region }),
+  }
+  const object = withMaker((await build(placed, maker, autoGrant, memoryLimit, rezzer)).linkset, maker)
   object.startAll()
-  return object.copy()
+  const taken = object.copy()
+  object.remove()
+  return taken
+}
+
+function withMaker(object: Linkset, maker?: string) {
+  if (maker !== undefined) for (const prim of object.prims) prim.madeBy ??= maker
+  return object
 }
 
 async function build(
@@ -159,6 +172,7 @@ async function build(
   inheritedMaker?: string,
   inheritedAutoGrant?: AutoGrantPermissions,
   inheritedMemoryLimit?: boolean,
+  rezzer?: Linkset,
 ): Promise<LoadedLinkset> {
   const { prims: primInputs, position, autoGrantPermissions: ownAutoGrant, experience: linksetExp, memoryLimit: ownMemoryLimit } = input
   const linksetOpts: Record<string, unknown> = {}
@@ -169,7 +183,7 @@ async function build(
   const maker = inheritedMaker ?? (linksetOpts['owner'] as string | undefined)
   const linksetAutoGrant = ownAutoGrant ?? inheritedAutoGrant
   const linksetMemoryLimit = ownMemoryLimit ?? inheritedMemoryLimit
-  const linkset = new Linkset(linksetOpts as LinksetOptions)
+  const linkset = new Linkset(linksetOpts as LinksetOptions, rezzer)
   // Object.create(null) avoids prototype keys ('toString', 'constructor', …) tripping the duplicate check.
   const scripts: Record<string, Script> = Object.create(null) as Record<string, Script>
   const prims: Prim[] = []
@@ -183,7 +197,7 @@ async function build(
     for (const item of inventory ?? []) prim.placeInventory(item)
 
     for (const [name, definition] of Object.entries(objects ?? {})) {
-      const object = await savedObject(definition, maker, linksetAutoGrant, linksetMemoryLimit)
+      const object = await savedObject(definition, linkset, maker, linksetAutoGrant, linksetMemoryLimit)
       if (!object.prims.length) throw new Error(`loadLinkset: inventory object '${name}' has no prims`)
       prim.placeInventory(makeInventoryItem({ name, type: InventoryType.OBJECT, key: object.prims[0]!.key, object }))
     }
