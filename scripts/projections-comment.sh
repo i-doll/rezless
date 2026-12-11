@@ -104,7 +104,6 @@ mapfile -t ids < <(git ls-tree --name-only "$base" .github/projections/ |
   sed -n 's|^\.github/projections/\(.*\)\.json$|\1|p' | grep -vx environment)
 
 changed=()
-unchanged=()
 failed=()
 sections=""
 for id in "${ids[@]}"; do
@@ -121,10 +120,7 @@ for id in "${ids[@]}"; do
     failed+=("$title: ${reason:-$(tail -1 "$out/$id.log")}")
     continue
   fi
-  if [[ $(jq '.comparison.changes | length' "$out/$id.json") == 0 ]]; then
-    unchanged+=("$title")
-    continue
-  fi
+  [[ $(jq '.comparison.changes | length' "$out/$id.json") == 0 ]] && continue
   for theme in light dark; do
     # A fixed size: without one, dark renders of the job graph grew to 4096 px tall.
     "${compare[@]}" --png "$draw_dir/$id.$theme.png" --theme "$theme" --width 1600 --height 1600 \
@@ -147,7 +143,9 @@ while IFS= read -r id; do
 done < <(jq -r '.projections[].id' "$manifest")
 
 existing=$(find_comment)
-if [[ ${#changed[@]} == 0 && ${#added[@]} == 0 && ${#failed[@]} == 0 && -z $existing ]]; then
+for line in "${failed[@]}"; do echo "::warning::Couldn't compare $line"; done
+
+if [[ ${#changed[@]} == 0 && ${#added[@]} == 0 && -z $existing ]]; then
   echo "No projection changed; no comment to post."
   exit 0
 fi
@@ -193,15 +191,8 @@ if [[ ${#changed[@]} == 0 ]]; then
 else
   body+="What ${revision:0:12} changes, against ${base:0:12}:"$'\n'"$sections"
 fi
-if [[ ${#unchanged[@]} -gt 0 ]]; then
-  body+=$'\n'"Unchanged: $(IFS=,; echo "${unchanged[*]}" | sed 's/,/, /g')."$'\n'
-fi
 if [[ ${#added[@]} -gt 0 ]]; then
   body+=$'\n'"New in this pull request, so nothing to compare yet: $(IFS=,; echo "${added[*]}" | sed 's/,/, /g')."$'\n'
-fi
-if [[ ${#failed[@]} -gt 0 ]]; then
-  body+=$'\n'"Couldn't compare:"$'\n'
-  for line in "${failed[@]}"; do body+="- $line"$'\n'; done
 fi
 body+=$'\n'"<sub>Explore it: \`projections compare --ci --all ${revision:0:12}^1..${revision:0:12}\`</sub>"$'\n'
 
