@@ -552,7 +552,7 @@ export class Linkset {
     // Detaching resets camera control even if the locking script already reset.
     for (const prim of this.prims) prim.scriptedCameras.clear()
     this.deleteAfterDetach = this.attachment.temporary
-    noteDetaching(this, this.attachment.avatar)
+    if (this.allScripts().length) noteDetaching(this, this.attachment.avatar)
     this.attachment = null
     this.leavePeers()
     // A detached object leaves region queries and recurring timers; attach runs from the shared queue.

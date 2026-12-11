@@ -395,7 +395,8 @@ export function forgetDetaching(linkset: Linkset): void {
   detaching.get(linkset.peers)?.delete(linkset)
 }
 
-function detachingFrom(linkset: Linkset): string | undefined {
+/** The avatar a detaching object still counts against, if any. */
+export function detachingFrom(linkset: Linkset): string | undefined {
   return detaching.get(linkset.peers)?.get(linkset)
 }
 

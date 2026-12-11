@@ -80,6 +80,11 @@ async function fixture() {
 }
 
 describe('URL pools', () => {
+  // In-world (Aditi, 2026-12-11): fivebot's only worn object was the Firestorm LSL bridge, a HUD
+  // that takes a URL at login, and a worn probe read 37 with nothing else worn. A reading with no
+  // URL-holding attachment at all was not taken: RLVa exempts the bridge from @remattach, and the
+  // other ways to remove it (turning the bridge off in the viewer's settings, or dropping it, which
+  // deletes it) take the viewer's scripted chat down with it.
   it('a worn object reads its wearer\'s pool, and its URLs leave the region\'s alone', async () => {
     const { load } = await fixture()
     const worn = await load()
@@ -332,5 +337,20 @@ describe('wearing an object whose URLs do not fit', () => {
     linkset.detachFromAvatar()
     linkset.advanceTime(100)
     expect(scripts['reader']!.global('log')).toEqual([38, 38])
+  })
+
+  it('tracks a detaching object only while it has scripts to finish', async () => {
+    const { detachingFrom } = await import('../../vm/src/builtins/http.js')
+    const { world, load } = await fixture()
+    const scripted = await load()
+    const { linkset: plain } = await loadLinkset({ world, region: 'home', owner: OWNER, prims: [{}] })
+    scripted.linkset.attachToAvatar(OWNER, 5)
+    plain.attachToAvatar(OWNER, 6)
+    scripted.linkset.detachFromAvatar()
+    plain.detachFromAvatar()
+    expect(detachingFrom(scripted.linkset)).toBe(OWNER)
+    expect(detachingFrom(plain)).toBeUndefined()
+    scripted.linkset.advanceTime(100)
+    expect(detachingFrom(scripted.linkset)).toBeUndefined()
   })
 })
