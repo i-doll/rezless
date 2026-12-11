@@ -1282,6 +1282,20 @@ path separator, paths that don't exist on disk) are omitted — they're
 almost always throwaway test fixtures. Pass `--include-fixtures` to the
 CLI, or `{ includeFixtures: true }` to the reporter, to keep them.
 
+To test a setting at the top of a script, load a copy with that line
+changed and pass `coverageAs` with the original file's path. The copy's
+coverage then counts toward the original file, line by line: the first branch
+on a line counts toward the original's first branch on that line, and so on.
+A copy with a different number of lines keeps its own report, and rezless
+warns once, naming both files:
+
+```ts
+const source = (await readFile('scripts/lamp.lsl', 'utf8')).replace('integer USES_PROPS = FALSE;', 'integer USES_PROPS = TRUE;')
+const s = await loadScript({ source, coverageAs: 'scripts/lamp.lsl' })
+```
+
+`loadLinkset` and `addScript` take `coverageAs` on each script too.
+
 `examples/coverage/` has a runnable demo.
 
 CI records both pipelines to Huginn — a coverage-memory service — as separate
