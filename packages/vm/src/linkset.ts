@@ -14,6 +14,7 @@ import { mergeLinksetData, type LinksetDataEntry } from './builtins/linksetdata.
 import type { LinkedMessageEntry } from './builtins/linked.js'
 import { touchThroughInventory, type DetectedEntry } from './builtins/detected.js'
 import { rememberNotecardAsset } from './builtins/notecard-search.js'
+import { urlsFitWearer } from './builtins/http.js'
 import type { ChatType } from './runtime.js'
 import type { World, WorldAvatar } from './world.js'
 import { NULL_KEY, ZERO_VECTOR, type Rotation, type Vector } from './values/types.js'
@@ -489,11 +490,13 @@ export class Linkset {
 
   /**
    * Wear a fixture without a script permission request, as a viewer does. An object worn again
-   * from inventory gets a new key for every prim. Throws for an avatar that is logged off.
+   * from inventory gets a new key for every prim. A rezzed object stays rezzed when the URLs it
+   * holds don't fit in the avatar's free URLs. Throws for an avatar that is logged off.
    */
   attachToAvatar(avatar: string, point: number, temporary = false): void {
     if (this.world?.avatarOnline(avatar) === false) throw new Error(`attachToAvatar: avatar ${avatar} is logged off`)
     if (this.dead || this.attachment || !this.prims.length) return
+    if (this.peers.includes(this) && !urlsFitWearer(this, avatar)) return
     point &= 255
     point = point === 0 ? this.lastAttachmentPoint : point > 55 ? 1 : point
     const order = Math.max(0, ...this.peers.map(l => l.attachment?.order ?? 0)) + 1

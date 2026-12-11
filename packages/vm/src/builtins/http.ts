@@ -1,5 +1,6 @@
 import type { BuiltinImpl, CallContext, ScriptState } from '../runtime.js'
 import type { Script } from '../script.js'
+import type { Linkset } from '../linkset.js'
 import type { LslValue } from '../values/types.js'
 import { NULL_KEY } from '../values/types.js'
 import {
@@ -33,6 +34,8 @@ const HTTP_THROTTLE_REQUESTS = 25
 const HTTP_THROTTLE_WINDOW_MS = 20_000
 /** URLs a region has free before any script takes one. */
 export const DEFAULT_FREE_URLS = 20000
+/** URLs an avatar has free for its attachments, HUDs included, before any of them takes one. */
+export const AVATAR_FREE_URLS = 38
 /** An incoming request nobody answers gets the timeout response after this long. */
 export const HTTP_IN_TIMEOUT_MS = 25_000
 /** Incoming request bodies are cut to this many bytes. */
@@ -360,17 +363,36 @@ export const llReleaseURL: BuiltinImpl = (ctx, args) => {
   return undefined
 }
 
-/** llGetFreeURLs() → integer. URLs the region has left, after every script's held URLs. */
+/**
+ * llGetFreeURLs() → integer. URLs left in the pool the script draws from: its wearer's for a
+ * worn object, the region's for a rezzed one.
+ */
 export const llGetFreeURLs: BuiltinImpl = (ctx) => freeUrls(ctx)
 
 function freeUrls(ctx: CallContext): number {
-  const { peers, region } = ctx.linkset
-  const linksets = peers.filter((l) => l.region === region)
+  const self = ctx.linkset
   // A detaching object has left the region but still holds its URLs in its attach(NULL_KEY).
-  if (!linksets.includes(ctx.linkset)) linksets.push(ctx.linkset)
+  const leaving = !self.peers.includes(self)
+  // Only an object's owner can wear it.
+  if (self.attachment || leaving) return wearerFreeUrls(self.peers, self.attachment?.avatar ?? self.owner, leaving ? [self] : [])
+  return Math.max(0, DEFAULT_FREE_URLS - heldUrls(self.peers.filter((l) => l.region === self.region && !l.attachment)))
+}
+
+/** URLs the avatar has left for its attachments, counting `extra` as worn too. */
+export function wearerFreeUrls(peers: readonly Linkset[], avatar: string, extra: readonly Linkset[] = []): number {
+  const worn = peers.filter((l) => l.attachment?.avatar.toLowerCase() === avatar.toLowerCase())
+  return Math.max(0, AVATAR_FREE_URLS - heldUrls([...worn, ...extra]))
+}
+
+/** Whether `linkset` can be worn by `avatar` with every URL it holds. */
+export function urlsFitWearer(linkset: Linkset, avatar: string): boolean {
+  return heldUrls([linkset]) <= wearerFreeUrls(linkset.peers, avatar)
+}
+
+function heldUrls(linksets: readonly Linkset[]): number {
   let held = 0
   for (const l of linksets) for (const s of l.allScripts()) held += s.urls.length
-  return Math.max(0, DEFAULT_FREE_URLS - held)
+  return held
 }
 
 /** llGetHTTPHeader(key request_id, string header) → string. "" once the request is answered or timed out. */

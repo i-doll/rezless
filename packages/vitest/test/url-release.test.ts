@@ -111,12 +111,13 @@ describe('URLs of a worn object', () => {
     expect(f.status()).toBe(404)
     f.linkset.attachToAvatar(OWNER, 5)
     f.advance(100)
-    expect(f.log()).toEqual(['granted', 'attach 1', 'attach 0', 'on_rez 20000', 'attach 1'])
+    expect(f.log()).toEqual(['granted', 'attach 1', 'attach 0', 'on_rez 38', 'attach 1'])
     expect(f.script.urls).toEqual([])
     expect(f.status()).toBe(404)
   })
 
-  // In-world: a quick attach(NULL_KEY) read llGetFreeURLs one lower than after the next wear.
+  // In-world: a quick attach(NULL_KEY) read llGetFreeURLs one lower than after the next wear, from
+  // the wearer's pool of 38 (see url-pool.test.ts).
   it.each([
     ['LSL', `list log; default {
       state_entry() { llRequestURL(); }
@@ -139,7 +140,7 @@ describe('URLs of a worn object', () => {
     linkset.detachFromAvatar()
     linkset.advanceTime(100)
     const log = script.global('log')
-    expect(Array.isArray(log) ? log : Object.values(log as Record<string, unknown>)).toEqual([1, 19999, 0, 19999])
+    expect(Array.isArray(log) ? log : Object.values(log as Record<string, unknown>)).toEqual([1, 37, 0, 37])
     expect(script.urls).toEqual([])
     expect(script.sendHttpRequest(url + '/x').response?.status).toBe(404)
   })
@@ -159,7 +160,7 @@ describe('URLs of a worn object', () => {
     script.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
     linkset.detachFromAvatar()
     linkset.advanceTime(100)
-    expect(script.global('log')).toEqual([1, 19999, 'lm', 0, 19999])
+    expect(script.global('log')).toEqual([1, 37, 'lm', 0, 37])
     expect(script.urls).toEqual([])
   })
 
@@ -218,7 +219,7 @@ describe('URLs of a worn object', () => {
     expect(f.status()).toBe(404)
     expect(f.world.logOnAvatar(f.avatar)).toBe(true)
     f.advance(2500)
-    expect(f.log()).toEqual(['granted', 'attach 1', 'on_rez 20000', 'attach 1'])
+    expect(f.log()).toEqual(['granted', 'attach 1', 'on_rez 38', 'attach 1'])
     expect(f.script.urls).toEqual([])
     expect(f.status()).toBe(404)
   })
