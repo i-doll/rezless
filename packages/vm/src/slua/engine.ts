@@ -51,6 +51,8 @@ export interface SluaHost {
   faceTextureIsItem(face: number): boolean
   /** Whether a test mocks builtin `name`. */
   mocked(name: string): boolean
+  /** The script's last LLEvents handler for `event` was removed. */
+  unhandled(event: string): void
 }
 
 /** A script that failed to compile. */
@@ -278,7 +280,9 @@ export class SluaEngine {
           const event = this.readUtf8(ptr, len)
           // SLua refuses a handler for an event the host doesn't deliver.
           if (!supportedEvent(event)) return 0
-          this.handlerCounts.set(event, Math.max(0, (this.handlerCounts.get(event) ?? 0) + (registered ? 1 : -1)))
+          const before = this.handlerCounts.get(event) ?? 0
+          this.handlerCounts.set(event, Math.max(0, before + (registered ? 1 : -1)))
+          if (before === 1 && !registered) this.host.unhandled(event)
           return 1
         },
         rz_print: (ptr: number, len: number) => this.host.print(this.readUtf8(ptr, len)),
