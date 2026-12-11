@@ -30,3 +30,10 @@ export class Mulberry32 {
     return Math.floor(this.nextFloat(max))
   }
 }
+
+/** A seed hashed (FNV-1a) from `text`, so each distinct text gets its own repeatable sequence. */
+export function seedFrom(text: string): number {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193)
+  return h >>> 0
+}

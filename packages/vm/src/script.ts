@@ -43,7 +43,7 @@ import { changeRlvFov, setRlvCameraPosition } from './rlv/camera.js'
 import type { AnimationState } from './builtins/animation.js'
 import { animationAvatars, playingAnimations, setAnimationState } from './builtins/animation.js'
 import { HaltSignal, ResetScriptSignal } from './builtins/object.js'
-import { Mulberry32 } from './random.js'
+import { Mulberry32, seedFrom } from './random.js'
 import { inventoryItemName } from './inventory.js'
 import { faceTextureIsItem } from './builtins/slua-result-kinds.js'
 import { typedList, listElementTypes } from './values/list-types.js'
@@ -98,8 +98,9 @@ export interface ScriptOptions {
   /** Filename used in diagnostics; defaults to "<inline>". */
   readonly filename?: string
   /**
-   * Seed for the script's PRNG (used by llFrand and friends). Default 1.
-   * Pin a seed per test if you need deterministic random output.
+   * Seed for the script's PRNG (used by llFrand and friends). Defaults to a
+   * seed derived from the prim's key and the script's name, so copies of a
+   * script in different prims draw different values and every run draws the same.
    */
   readonly randomSeed?: number
   /** Owner key returned by llGetOwner. Defaults to NULL_KEY. */
@@ -347,7 +348,7 @@ export class Script {
       targetedEmails: [],
       listens: [],
       listenHandleCounter: 0,
-      random: new Mulberry32(options.randomSeed ?? 1),
+      random: new Mulberry32(options.randomSeed ?? seedFrom(`${host.key.toLowerCase()}/${this.scriptName}`)),
       identity,
       linkedMessages: [],
       dataserverRequests: [],
