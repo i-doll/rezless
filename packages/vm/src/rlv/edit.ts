@@ -121,8 +121,9 @@ function editDenials(avatar: WorldAvatar, linkset: Linkset): RlvRestriction[] {
  * The refusals are the viewers' own, read from their menu code. No viewer offers Take for the
  * object its avatar sits on. Firestorm RLVa opens no menu on the object under `interact`, or when
  * both the prim's center is past the `fartouch` reach and the clicked point (`offset` from that
- * center) is more than 1.5 m away. It refuses a copy of the seat under `unsit`, and a take under
- * `rez`, `edit` or an edit lock on the object. Kokua RLV refuses a take under `rez` and has no check on a copy.
+ * center) is more than 1.5 m away, before the owner, seat and no-copy refusals. It refuses a copy of the seat under
+ * `unsit` after no-copy, and a take under `rez`, `edit` or an edit lock on the object. Kokua RLV
+ * refuses a take under `rez` and has no check on a copy.
  */
 export function attemptAvatarTake(world: World, avatar: WorldAvatar, prim: Prim, options: AvatarTakeOptions = {}): AvatarTakeAction {
   const copy = !!options.copy
@@ -134,12 +135,6 @@ export function attemptAvatarTake(world: World, avatar: WorldAvatar, prim: Prim,
   const linkset = liveLinkset(world, prim)
   if (!linkset) return record('unsupported', 'target')
   if (linkset.attachment) return record('unsupported', 'worn')
-  // In-world: another avatar could take a copy once the object and the script in it could be
-  // copied by everyone. With the script left as it was, the object read as no-copy to them.
-  const foreign = linkset.owner.toLowerCase() !== avatar.key.toLowerCase()
-  if (foreign && !(copy && linkset.owner !== NULL_KEY && copyableByEveryone(linkset))) return record('unsupported', 'owner')
-  const seated = avatar.sittingOn?.linkset === linkset
-  if (seated && !copy) return record('unsupported', 'seated')
   const { profile } = avatar.viewer
   const rules = profile === 'disabled' ? [] : avatar.viewer.restrictions.snapshot().filter(rule => rule.support === 'enforced')
   const named = (...behaviours: string[]) => rules.filter(rule => !rule.option && behaviours.includes(rule.behaviour))
@@ -147,6 +142,12 @@ export function attemptAvatarTake(world: World, avatar: WorldAvatar, prim: Prim,
   // past the reach, not for no-copy; under rez it was off for no-copy (two runs each).
   const pieMenu = profile === 'rlva' ? rlvaPieMenuDenials(world, avatar, prim, options.offset) : []
   if (pieMenu.length) return record('blocked', pieMenu[0]!.behaviour, pieMenu)
+  // In-world: another avatar could take a copy once the object and the script in it could be
+  // copied by everyone. With the script left as it was, the object read as no-copy to them.
+  const foreign = linkset.owner.toLowerCase() !== avatar.key.toLowerCase()
+  if (foreign && !(copy && linkset.owner !== NULL_KEY && copyableByEveryone(linkset))) return record('unsupported', 'owner')
+  const seated = avatar.sittingOn?.linkset === linkset
+  if (seated && !copy) return record('unsupported', 'seated')
   // In-world: no Take Copy for a no-copy box, a linkset with a no-copy child, or a box holding a
   // no-copy notecard; the objects stayed and no item was made.
   if (copy && !ownerCanCopy(linkset)) return record('unsupported', 'no-copy')
