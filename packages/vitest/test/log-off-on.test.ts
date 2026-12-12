@@ -437,14 +437,31 @@ describe('finding logged-off avatars', () => {
     ;(f.world.loggedOffAvatars as unknown[]).length = 0
     expect(f.world.loggedOffAvatars).toEqual([f.captive])
   })
-  it('logs on only an avatar that is logged off, leaving the others listed', async () => {
+  it('logs on an avatar a test took out of world.avatars after a relog', async () => {
+    const f = await fixture()
+    f.world.logOffAvatar(f.captive)
+    f.world.logOnAvatar(f.captive)
+    f.world.avatars.splice(f.world.avatars.indexOf(f.captive), 1)
+    expect(f.world.logOnAvatar(f.captive)).toBe(true)
+    expect(f.world.avatars.filter(a => a === f.captive)).toHaveLength(1)
+  })
+
+  it('refuses to log on a logged-off avatar a test put back in world.avatars', async () => {
+    const f = await fixture()
+    f.world.logOffAvatar(f.captive)
+    f.world.avatars.push(f.captive)
+    expect(f.world.logOnAvatar(f.captive)).toBe(false)
+    expect(f.world.avatars.filter(a => a === f.captive)).toHaveLength(1)
+  })
+
+  it('leaves other logged-off avatars listed when it logs on one that was not listed', async () => {
     const f = await fixture()
     const owner = f.world.avatarByKey(OWNER)!
     f.world.logOffAvatar(f.captive)
     f.world.logOnAvatar(f.captive)
     f.world.avatars.splice(f.world.avatars.indexOf(f.captive), 1)
     f.world.logOffAvatar(owner)
-    expect(f.world.logOnAvatar(f.captive)).toBe(false)
+    expect(f.world.logOnAvatar(f.captive)).toBe(true)
     expect(f.world.loggedOffAvatars).toEqual([owner])
   })
 })

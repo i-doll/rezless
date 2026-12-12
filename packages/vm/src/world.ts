@@ -1080,12 +1080,12 @@ export class World {
    * inventory with on_rez and then attach. False if it is logged on already.
    */
   logOnAvatar(avatar: WorldAvatar, options: { region?: string, position?: Vector } = {}): boolean {
-    const offline = this.offline.indexOf(avatar)
-    if (offline < 0) return false
+    if (this.avatars.includes(avatar) || !this.outfits.has(avatar)) return false
     if (options.position && !Object.values(options.position).every(Number.isFinite)) throw new RangeError('logOnAvatar needs a finite position')
     if (options.region !== undefined) this.region(options.region)
     this.avatars.push(avatar)
-    this.offline.splice(offline, 1)
+    const offline = this.offline.indexOf(avatar)
+    if (offline >= 0) this.offline.splice(offline, 1)
     this.onlineByKey.set(avatar.key.toLowerCase(), true)
     avatar.region = options.region ?? avatar.region
     avatar.position = { ...(options.position ?? avatar.position) }
