@@ -1537,8 +1537,8 @@ buyer should get. The take and the rez go through the avatars' viewers, so RLV r
 A copyable item stays in the buyer's inventory and can be rezzed again. A no-copy item leaves
 their inventory when it is rezzed, so a second rez of it returns `unsupported` with reason
 `item`. The item is no-copy when the buyer can't copy it, one of the object's prims, or anything in
-a prim's contents. When the buyer can't copy the item itself, every prim of the rezzed object has
-copy turned off in its base and owner masks.
+a prim's contents. An item seeded with its own masks (`content`) limits the base and owner masks
+of every prim of the rezzed object to the item's base and owner masks.
 
 ### Avatar movement restrictions
 

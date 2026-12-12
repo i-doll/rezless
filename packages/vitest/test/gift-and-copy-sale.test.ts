@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { InventoryType, loadLinkset, makeInventoryItem, seedRlvInventory, World } from '../src/index.js'
-import type { InventoryItem, Linkset, WorldAvatar } from '../src/index.js'
+import type { InventoryItem, Linkset, Script, WorldAvatar } from '../src/index.js'
 
 // A gift or a copy sale, through the public avatar route only: the owner takes the object (or a
 // copy of it) into inventory, the saved object goes into the new owner's inventory, and the new
@@ -143,17 +143,60 @@ describe('rezzing a no-copy object from inventory', () => {
     expect(f.world.attemptAvatarDuplicate(f.buyer, rezzed.prims[0]!)).toMatchObject({ status: 'unsupported', reason: 'no-copy' })
   })
 
-  // In-world (Aditi, SLua Tideland, 2026-12-12, two runs, LSL and SLua): i doll gave fivebot a
-  // two-prim linkset with next-owner copy off. Rezzed by fivebot, both prims read base and owner
-  // 548864, without copy, and so did each prim after the child was unlinked.
-  it('turns copy off in the base and owner masks of every prim of a linkset rezzed from a no-copy item', async () => {
+  // In-world (Aditi, SLua Tideland, 2026-12-12, two runs each, LSL and SLua): i doll gave fivebot
+  // two-prim linksets. Rezzed by fivebot, an LSL and an SLua script in each prim read the same
+  // value for MASK_BASE, MASK_OWNER and MASK_NEXT, each with and without MASK_COMBINED, and 0 for
+  // group and everyone: the next-owner mask the item arrived with.
+  // - Next-owner copy off: 548864 (MASK_NEXT | MASK_COMBINED 532480, from the reader scripts'
+  //   default next-owner mask). Each prim read the same after the child was unlinked.
+  // - Full-permission control: 581632. Copyable gifts too: each prim read the same after unlinking.
+  // - Next-owner modify off: 565248. fivebot could not unlink it: no modify permission.
+  // - Next-owner transfer off: 573440. Each prim read the same after unlinking.
+  const reader = (name: string) => [
+    { name: `${name}-lsl`, source: { source: `list read;
+      default { link_message(integer s, integer n, string m, key id) {
+        read = []; integer c;
+        for (c = 0; c <= 4; ++c) read += [llGetObjectPermMask(c), llGetObjectPermMask(c | MASK_COMBINED)];
+      } }` } },
+    { name: `${name}-slua`, language: 'slua' as const, source: { source: `LLEvents:on("link_message", function()
+        local o = {}
+        for c = 0, 4 do
+          table.insert(o, ll.GetObjectPermMask(c))
+          table.insert(o, ll.GetObjectPermMask(bit32.bor(c, MASK_COMBINED)))
+        end
+        ll.OwnerSay(table.concat(o, ","))
+      end)` } },
+  ]
+  const readAll = (scripts: readonly Script[]) => scripts.map(script => {
+    script.fire('link_message', { sender_num: 0, num: 0, str: '', id: NULL_KEY })
+    script.linkset.advanceTime(1)
+    return script.language === 'slua' ? script.chat.at(-1)!.text.split(',').map(Number) : script.global('read')
+  })
+
+  it.each([
+    ['next-owner copy off', 548864, 532480, true],
+    ['full permissions', 581632, 581632, true],
+    ['next-owner modify off', 565248, 565248, false],
+    ['next-owner transfer off', 573440, 573440, true],
+  ] as const)("gives every prim of a linkset rezzed from a gift with %s the item's base and owner masks", async (_, mask, combinedNext, unlinks) => {
     const f = await furniture()
-    const saved = await twoPrims(f)
-    seed(f.buyer, saved, makeInventoryItem({ name: 'furniture', type: InventoryType.OBJECT, object: saved, permMask: { owner: PERM_MODIFY | PERM_TRANSFER } }))
-    const rezzed = rezOnce(f, saved)
-    const child = rezzed.prims[1]!
-    rezzed.breakOff(child)
-    expect([rezzed.prims[0]!, child].map(prim => [prim.permMask.base & PERM_COPY, prim.permMask.owner & PERM_COPY])).toEqual([[0, 0], [0, 0]])
+    const { linkset } = await loadLinkset({ world: f.world, region: 'home', owner: BUYER,
+      prims: [{ scripts: reader('root') }, { scripts: reader('child') }] })
+    for (const prim of linkset.prims) {
+      prim.permMask = { ...prim.permMask, next: mask }
+      for (const item of prim.inventory) item.permMask = { ...item.permMask, next: combinedNext }
+    }
+    const saved = f.world.attemptAvatarTake(f.buyer, linkset.prims[0]!).object!
+    seed(f.buyer, saved, makeInventoryItem({ name: 'furniture', type: InventoryType.OBJECT, object: saved,
+      permMask: { base: mask, owner: mask, group: 0, everyone: 0, next: mask } }))
+    const rezzed = f.world.attemptAvatarRez(f.buyer, 'item', { x: 10, y: 10, z: 20 }).object!
+    rezzed.advanceTime(100)
+    const scripts = rezzed.allScripts().concat().sort((a, b) => a.scriptName.localeCompare(b.scriptName))
+    const row = [mask, mask, mask, mask, 0, 0, 0, 0, mask, combinedNext]
+    expect(readAll(scripts)).toEqual(Array(4).fill(row))
+    if (!unlinks) return
+    rezzed.breakOff(rezzed.prims[1]!)
+    expect(readAll(scripts)).toEqual(Array(4).fill(row))
   })
 
   it('takes a linkset with a no-copy child prim out of inventory when it is rezzed', async () => {
