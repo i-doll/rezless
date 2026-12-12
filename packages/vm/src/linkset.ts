@@ -101,8 +101,8 @@ export interface HeldTouch {
   pressedBusy?: number
   /** Whether it was pressed while a handler was running. */
   pressedInHandler?: boolean
-  /** Whether it was pressed while a touch_start ran for a click that ended before that handler began. */
-  again?: boolean
+  /** When the touch_start began that it was pressed in, if that ran for a click that ended before it began. */
+  again?: number
   /** Whether it was pressed in the sleep after the running handler spun, while another avatar held a click. */
   afterSpin?: boolean
   /** Whether it has raised a `touch` yet. */
@@ -206,6 +206,10 @@ function armTouches(clock: LinksetClock): void {
   })
 }
 
+/** Whether `click` belongs to the new click of the touch_start running now. */
+const inNewClick = (s: Script, click: HeldTouch) =>
+  click.again !== undefined && s.handlerEvent === 'touch_start' && s.handlerStartedAt === click.again
+
 /** SLua emits `touch` every simulator frame (~0.022 s); LSL emits every second frame (~0.044 s). */
 const repeatMs = (s: Script) => s.language === 'slua' ? TOUCH_REPEAT_MS / 2 : TOUCH_REPEAT_MS
 
@@ -225,7 +229,7 @@ function raiseHeldTouches(clock: LinksetClock): void {
       click.dueAt += repeatMs(s)
       if (!s.handles('touch') || s.handlerEvent === 'touch') continue
       // A click in the new click a touch_start makes waits for one touch of its own.
-      if (click.again) {
+      if (inNewClick(s, click)) {
         if (!clock.pendingEvents().some((e) => e.target === s && e.event === 'touch' && e.payload[TOUCH_AGAIN] && detectedIn(e).some((d) => d.key?.toLowerCase() === by))) {
           scheduleTouch(s, 'touch', click.detected, { again: true })
         }
@@ -1250,7 +1254,9 @@ export class Linkset {
         (s.language === 'slua' && first && started !== undefined && !s.handlerEvent?.startsWith('touch') && s.spunSince(started) ? 'merged' : false)
       // Clicks pressed while a touch_start runs for a click that ended before it began make one
       // new click, which waits behind that click's touch_end.
+      const pressedAt = (k: string) => Math.max(idlePresses.get(s)?.get(k) ?? -Infinity, busyPresses.get(s)?.get(k) ?? -Infinity)
       const again = s.handlerEvent === 'touch_start' &&
+        ![...s.heldClicks].some(([k, c]) => !c.released && !c.cut && pressedAt(k) <= started!) &&
         this.clock.pendingEvents().some((e) => e.target === s && e.event === 'touch_end' && cameUp(e) <= started! + 1e-6)
       if (!s.heldClicks.has(by) && !crowded) {
         scheduleTouch(s, 'touch_start', detected, again ? { again } : late ? { late } : undefined)
@@ -1262,7 +1268,7 @@ export class Linkset {
       if (!presses.has(s)) presses.set(s, new Map())
       presses.get(s)!.set(by, this.clock.now)
       const afterSpin = held && !s.busy && started !== undefined && s.spunSince(started)
-      const click: HeldTouch = { detected, repeating: true, touched: false, released: false, dueAt, ...(s.busy && { pressedBusy: this.clock.now }), ...(afterSpin && { afterSpin }), ...(s.handlerEvent !== undefined && { pressedInHandler: true }), ...(again && { again }) }
+      const click: HeldTouch = { detected, repeating: true, touched: false, released: false, dueAt, ...(s.busy && { pressedBusy: this.clock.now }), ...(afterSpin && { afterSpin }), ...(s.handlerEvent !== undefined && { pressedInHandler: true }), ...(again && { again: started! }) }
       s.heldClicks.set(by, click)
       clicks.set(s, click)
       repeater(this.clock).scripts.add(s)
@@ -1290,9 +1296,9 @@ export class Linkset {
       }
       if (s.heldClicks.get(by) === click) s.heldClicks.delete(by)
       // Every click emits at least one `touch` unless touch_start changed state or `touch` was already running.
-      const again = click.again ? { again: true as const } : undefined
+      const again = inNewClick(s, click) ? { again: true as const } : undefined
       // A click let go in a touch_start sleep while another avatar's touch waits raises none, as held ones don't.
-      const joins = s.handlerEvent === 'touch_start' && !click.again && !s.spunSince(s.handlerStartedAt!) && waitingTouches(s, 'touch', by).other !== undefined
+      const joins = s.handlerEvent === 'touch_start' && !again && !s.spunSince(s.handlerStartedAt!) && waitingTouches(s, 'touch', by).other !== undefined
       if (!click.touched && click.repeating && s.handlerEvent !== 'touch' && !joins) scheduleTouch(s, 'touch', click.detected, again)
       const ends = now(click.detected)
       if (click.pressedInHandler) {
