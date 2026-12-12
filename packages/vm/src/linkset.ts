@@ -497,8 +497,8 @@ const CHAT_RANGE: Partial<Record<ChatType, number>> = { whisper: 10, say: 20, sh
 // frame timing; the model has it cross after the call, as every other setter does.
 const CROSSING_DELAY_MS = 50
 
-// In-world: crossing, a script's llGetTime fell about 75 ms behind the clock in 15 of 24 runs (98 ms
-// in 8, 119 ms in one), in LSL and SLua, idle, asleep or busy. Its timer ticks, sensor sweeps and
+// In-world: crossing, a script's llGetTime fell about 75 ms behind the clock in 15 of 28 runs (98 ms
+// in 8, 89 or 119 ms in one each, 131-134 ms in three), in LSL and SLua, idle, asleep or busy. Its timer ticks, sensor sweeps and
 // sleep kept to script time, and no event ran in the gap.
 const CROSSING_PAUSE_MS = 75
 
