@@ -1071,11 +1071,21 @@ export class Script {
   }
 
   /**
-   * Override an `ll*` function for the lifetime of this Script. Replaces
-   * any built-in or stub of the same name.
+   * Override an `ll*` function until `unmock`. Replaces any built-in or stub of
+   * the same name, which the mock can still run with `ctx.callOriginal`.
+   * Returns a function that removes this mock, and leaves a newer one in place.
    */
-  mock(name: string, impl: BuiltinImpl): void {
-    this.mocks[name] = impl
+  mock(name: string, impl: BuiltinImpl) {
+    const mock: BuiltinImpl = (ctx, args) => impl(ctx, args)
+    this.mocks[name] = mock
+    return () => {
+      if (this.mocks[name] === mock) delete this.mocks[name]
+    }
+  }
+
+  /** Remove the mock of an `ll*` function, so calls reach the built-in or stub again. */
+  unmock(name: string): void {
+    delete this.mocks[name]
   }
 
   /** Internal: called by the dispatcher when the script calls a stubbed function. */
@@ -1989,14 +1999,15 @@ export class Script {
     if (name === 'llGetTime' && !this.mocks[name]) return { value: toMicroseconds(this.clockView.elapsedSeconds()), delayMs: null, busyMs: null }
     // SLua passes floats to LSL functions as 32-bit floats.
     const lslArgs = args.map((a, i) => (spec.params[i]?.type === 'float' ? toFloat32Value(a, 'float') : a))
-    let mocks = this.mocks
     // Memory is the VM's own count, answered through the usual dispatch (logging, llDie, removal).
-    const vmMemory = this.sluaMemoryBuiltin(name, lslArgs)
-    if (!mocks[name] && vmMemory) mocks = { ...mocks, [name]: vmMemory }
+    const vmMemory = this.sluaMemoryBuiltin(name)
+    const originals = name === 'llGetTime'
+      ? { llGetTime: () => toMicroseconds(this.clockView.elapsedSeconds()) }
+      : vmMemory ? { [name]: vmMemory } : undefined
     const logged = this.state.calls.length
     let invoked: ReturnType<typeof invokeBuiltin>
     try {
-      invoked = invokeBuiltin({ state: this.state, mocks, script: this }, name, lslArgs)
+      invoked = invokeBuiltin({ state: this.state, mocks: this.mocks, script: this, originals }, name, lslArgs)
     } finally {
       // The log keeps the script's own 1-based indexes; the builtin or mock got LSL's.
       const calls = this.state.calls
@@ -2012,7 +2023,7 @@ export class Script {
   }
 
   /** The VM-backed implementation of a memory builtin, or undefined for the rest. */
-  private sluaMemoryBuiltin(name: string, args: LslValue[]): (() => LslValue | undefined) | undefined {
+  private sluaMemoryBuiltin(name: string): BuiltinImpl | undefined {
     const engine = this.slua!
     switch (name) {
       case 'llGetUsedMemory':
@@ -2020,7 +2031,7 @@ export class Script {
       case 'llGetFreeMemory':
         return () => Math.max(0, this.state.memory.limit - engine.usedMemory())
       case 'llSetMemoryLimit':
-        return () => {
+        return (_ctx, args) => {
           const limit = args[0] as number
           if (limit < engine.usedMemory() || limit > SLUA_MEMORY_LIMIT) return 0
           this.state.memory.limit = limit
@@ -2028,7 +2039,7 @@ export class Script {
           return 1
         }
       case 'llScriptProfiler':
-        return () => {
+        return (_ctx, args) => {
           engine.profileMemory(args[0] === PROFILE_SCRIPT_MEMORY)
           return undefined
         }

@@ -167,6 +167,7 @@ s.sendGameControl(agent, { mode?, buttons?, axes?, modeButtons?, modeAxes? }) //
 s.setCamera({ pos?, rot?, fov?, aspect? })      // set the camera llGetCameraPos / Rot / FOV / Aspect report
 s.setAnimationState(avatar, "Standing")          // register an avatar in this region and set its locomotion state
 s.mock(name, impl)                              // override any ll* function (real or stubbed) per-test
+s.unmock(name)                                  // remove the mock, so calls reach the real function or stub again
 s.reset()                                       // the owner's Reset: re-init globals, default state, state_entry; a handler still running stops at its next call; a crashed script runs again if it is set running, a stopped one waits for its start
 
 // Inspect
@@ -249,6 +250,19 @@ const s = await loadScript({ source: 'xpcall(function() ll.OwnerSay(ll.GetRegion
 s.mock('llGetRegionName', () => { throw new ScriptError('no region') })
 s.start()
 s.printed // ['handled lua_script:1: no region']
+```
+
+`s.mock` returns a function that removes that mock, as `s.unmock` does; if the function has been mocked again since, the newer mock stays. Inside a mock, `ctx.callOriginal()` runs the function the mock replaced, with the same arguments, or with the ones you pass, and returns its result. Its delays and its effect on the script are the same as when the script calls it.
+
+```ts
+let failed = false
+s.mock('llGetRegionTimeDilation', (ctx) => {
+  if (failed) return ctx.callOriginal()
+  failed = true
+  throw new ScriptError('stalled') // fails once, then answers as the region does
+})
+const restore = s.mock('llOwnerSay', (ctx) => { ctx.busy(1000); return ctx.callOriginal() })
+restore()
 ```
 
 ### `loadLinkset(input)` → `Promise<LoadedLinkset>`

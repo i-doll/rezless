@@ -162,4 +162,10 @@ export interface CallContext {
   sleep(ms: number): void
   /** Keep the calling script busy in its handler for `ms` virtual milliseconds once the builtin returns, as a loop that never sleeps does. */
   busy(ms: number): void
+  /**
+   * In a mock: run the builtin or stub the mock replaced and return its result, with these
+   * arguments, or the current call's when none are given. Its delays, busy time and errors
+   * count as the script's own call.
+   */
+  callOriginal(...args: LslValue[]): LslValue | undefined
 }
