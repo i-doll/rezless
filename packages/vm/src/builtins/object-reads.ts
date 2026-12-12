@@ -287,10 +287,16 @@ export const llGetGeometricCenter: BuiltinImpl = (ctx) => {
 
 type Entry = readonly [LslValue, LslType]
 
-/** The object's own base, owner, group, everyone and next-owner masks. */
-function objectPerms(prim: Prim): number[] {
+/**
+ * The object's base, owner, group, everyone and next-owner masks. In-world, base and owner were the
+ * AND over every prim of the linkset, read from any prim, and everyone and next owner the root's.
+ * The group mask comes from `groupFrom`: the root for llGetObjectPermMask, the prim itself for
+ * OBJECT_PERMS.
+ */
+function objectPerms(prim: Prim, groupFrom = rootOf(prim)): number[] {
   const m = rootOf(prim).permMask
-  return [m.base, m.owner, m.group, m.everyone, m.next]
+  const [base, owner] = primsOf(prim).reduce(([b, o], { permMask: p }) => [b & p.base, o & p.owner], [m.base, m.owner])
+  return [base, owner, groupFrom.permMask.group, m.everyone, m.next]
 }
 
 /** The object's masks ANDed with those of every item in every prim's inventory. */
@@ -420,7 +426,7 @@ function detail(prim: Prim, flag: number): Entry[] | undefined {
     case OBJECT_SCALE:
       return [[prim.params.size, 'vector']]
     case OBJECT_PERMS:
-      return objectPerms(prim).map((m) => [m, 'integer'])
+      return objectPerms(prim, prim).map((m) => [m, 'integer'])
     case OBJECT_PERMS_COMBINED:
       return combinedPerms(prim).map((m) => [m, 'integer'])
     default:
@@ -533,8 +539,9 @@ function avatarDetail(ctx: CallContext, avatar: WorldAvatar, flag: number, left?
 
 /**
  * llGetObjectPermMask(integer category) — one of the object's five masks,
- * ANDed with its contents' masks when MASK_COMBINED is set. Only the low five
- * bits of the category count.
+ * ANDed with its contents' masks when MASK_COMBINED is set. Base and owner
+ * cover every prim of the linkset; group, everyone and next owner are the
+ * root's. Only the low five bits of the category count.
  */
 export const llGetObjectPermMask: BuiltinImpl = (ctx, args) => {
   const category = (typeof args[0] === 'number' ? args[0] : 0) & 0x1f

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { loadLinkset, loadScript, makeInventoryItem, InventoryType, DEBUG_CHANNEL } from '../src/index.js'
+import type { PermMask } from '../src/index.js'
 
 // https://wiki.secondlife.com/wiki/LlGetLinkNumberOfSides
 // https://wiki.secondlife.com/wiki/LlGetObjectPermMask
@@ -10,6 +11,7 @@ import { loadLinkset, loadScript, makeInventoryItem, InventoryType, DEBUG_CHANNE
 // Results went to the object description, and a third prim listened on DEBUG_CHANNEL.
 
 const MAT = 'f35823e6-40dc-d992-f4cc-85a4cb5464c0'
+const PERM_ALL = 2147483647
 
 const HELPERS = `
 string MAT = "${MAT}";
@@ -120,6 +122,111 @@ describe('llGetObjectPermMask', () => {
     expect(s.global('out')).toEqual([
       ALL, ALL, 0, 0, 532480, ALL, 524288, ALL, 532480, 532480, ALL, 524288, 532480, 532480, 0, 0, 0, 0, 0, 0, 0,
     ])
+  })
+})
+
+describe('llGetObjectPermMask in a linkset', () => {
+  // In-world (Aditi, SLua Tideland, 2026-12-12, two runs each, LSL and SLua): fivebot was given a
+  // box with next-owner copy off, so its base and owner masks lacked copy (548864), and linked it
+  // with a new copyable box. An LSL and an SLua script in each prim read the five masks, with and
+  // without MASK_COMBINED. While linked, every script in either prim read the AND of both prims'
+  // base and owner masks, whichever prim was the root. After the child was unlinked, each prim
+  // read its own masks again: the copyable box 2147483647, the given box 548864. Group and next
+  // owner read the root's masks: a child linked under a root with group share read it, and after
+  // unlinking it read its own group mask again. Linking also gave the child the root's next-owner
+  // mask, so the fixtures here start with matching next-owner masks.
+  // Not measured: the everyone mask. Every script read 0 for it after the viewer set everyone copy
+  // on one prim, linked or not, and there is no other way to set it from this setup.
+  const NO_COPY = 548864
+  const GROUP = 573440
+  const LSL_READ = `list read;
+    default { link_message(integer s, integer n, string m, key id) {
+      read = []; integer c;
+      for (c = 0; c <= 4; ++c) read += [llGetObjectPermMask(c), llGetObjectPermMask(c | MASK_COMBINED)];
+    } }`
+  const SLUA_READ = `LLEvents:on("link_message", function(s, n, m, id)
+      local o = {}
+      for c = 0, 4 do
+        table.insert(o, ll.GetObjectPermMask(c))
+        table.insert(o, ll.GetObjectPermMask(bit32.bor(c, MASK_COMBINED)))
+      end
+      ll.OwnerSay(table.concat(o, ","))
+    end)`
+  const readers = (prim: string) => [
+    { name: `${prim}-lsl`, source: { source: LSL_READ } },
+    { name: `${prim}-slua`, language: 'slua' as const, source: { source: SLUA_READ } },
+  ]
+
+  async function linked(masks: [Partial<PermMask>, Partial<PermMask>], contents: ReturnType<typeof makeInventoryItem>[] = []) {
+    const o = await loadLinkset({ prims: [{ scripts: readers('root') }, { scripts: readers('child'), inventory: contents }] })
+    o.linkset.prims.forEach((prim, i) => { prim.permMask = { ...prim.permMask, ...masks[i] } })
+    for (const script of Object.values(o.scripts)) script.start()
+    const read = (name: string) => {
+      const script = o.scripts[name]!
+      script.fire('link_message', { sender_num: 0, num: 0, str: '', id: '' })
+      script.linkset.advanceTime(1)
+      return script.language === 'slua' ? script.chat.at(-1)!.text.split(',').map(Number) : script.global('read')
+    }
+    return { o, read: () => ['root-lsl', 'root-slua', 'child-lsl', 'child-slua'].map(read) }
+  }
+  // MASK_GROUP | MASK_COMBINED reads 0: the reader scripts have no group rights.
+  const row = (base: number, owner: number, group = 0) => [base, base, owner, owner, group, 0, 0, 0, 532480, 532480]
+
+  it.each([
+    ['a copyable root linked to a no-copy child', 1],
+    ['a no-copy root linked to a copyable child', 0],
+  ])('reads the AND of every prim\'s base and owner masks from %s, and each prim\'s own after unlinking', async (_, noCopy) => {
+    const masks: [Partial<PermMask>, Partial<PermMask>] = [{}, {}]
+    masks[noCopy] = { base: NO_COPY, owner: NO_COPY }
+    const { o, read } = await linked(masks)
+    expect(read()).toEqual(Array(4).fill(row(NO_COPY, NO_COPY)))
+    o.linkset.breakOff(o.linkset.prims[1]!)
+    const own = [0, 1].map(i => (i === noCopy ? row(NO_COPY, NO_COPY) : row(PERM_ALL, PERM_ALL)))
+    expect(read()).toEqual([own[0], own[0], own[1], own[1]])
+  })
+
+  it.each([
+    ['a root with group share and a child without', [{ group: GROUP }, {}], GROUP, [GROUP, 0]],
+    ['a root without group share and a child with it', [{}, { group: GROUP }], 0, [0, GROUP]],
+  ] as const)("reads the root's group mask from %s, and each prim's own after unlinking", async (_, masks, linkedGroup, own) => {
+    const { o, read } = await linked([masks[0], masks[1]])
+    expect(read()).toEqual(Array(4).fill(row(PERM_ALL, PERM_ALL, linkedGroup)))
+    o.linkset.breakOff(o.linkset.prims[1]!)
+    expect(read()).toEqual([own[0], own[0], own[1], own[1]].map(g => row(PERM_ALL, PERM_ALL, g)))
+  })
+
+  // In-world (LSL, two runs): llGetObjectDetails(llGetKey(), [OBJECT_PERMS]) in each prim read the
+  // same AND of base and owner as llGetObjectPermMask, but its own group mask: under a root with
+  // group share, a child without it read 0 there while llGetObjectPermMask(MASK_GROUP) read 573440.
+  // OBJECT_PERMS_COMBINED in both prims of the no-copy linkset read 548864, 548864, 0, 0, 532480.
+  it.each([
+    ['a copyable root and a no-copy child', [{}, { base: NO_COPY, owner: NO_COPY }], [[NO_COPY, NO_COPY, 0], [NO_COPY, NO_COPY, 0]]],
+    ['a root with group share and a child without', [{ group: GROUP }, {}], [[PERM_ALL, PERM_ALL, GROUP], [PERM_ALL, PERM_ALL, 0]]],
+    ['a root without group share and a child with it', [{}, { group: GROUP }], [[PERM_ALL, PERM_ALL, 0], [PERM_ALL, PERM_ALL, GROUP]]],
+  ] as const)("reads OBJECT_PERMS in each prim of %s with the linkset's base and owner and the prim's own group", async (_, masks, reads) => {
+    const o = await loadLinkset({ prims: [{}, {}] })
+    o.linkset.prims.forEach((prim, i) => { prim.permMask = { ...prim.permMask, ...masks[i] } })
+    const perms = await Promise.all(o.linkset.prims.map(async (host, i) => {
+      const s = await loadScript({ host, scriptName: `perms${i}`,
+        source: 'list out; default { state_entry() { out = llGetObjectDetails(llGetKey(), [OBJECT_PERMS, OBJECT_PERMS_COMBINED]); } }' })
+      s.start()
+      return s.global('out')
+    }))
+    // The combined group mask reads 0 because the reading script has no group rights.
+    expect(perms).toEqual(reads.map(([base, owner, group]) => [base, owner, group, 0, 532480, base, owner, 0, 0, 532480]))
+  })
+
+  // In-world: two copyable boxes linked, with a no-copy notecard in the child. Every script read
+  // MASK_OWNER 2147483647 and MASK_OWNER | MASK_COMBINED 548864. After unlinking, the root read
+  // 2147483647 for both and the child still read 548864 combined.
+  it("ANDs in every prim's contents with MASK_COMBINED, and only the prim's own after unlinking", async () => {
+    const card = makeInventoryItem({ name: 'card', type: InventoryType.NOTECARD,
+      permMask: { base: NO_COPY, owner: NO_COPY, group: 0, everyone: 0, next: NO_COPY } })
+    const { o, read } = await linked([{}, {}], [card])
+    const linkedRow = [PERM_ALL, NO_COPY, PERM_ALL, NO_COPY, 0, 0, 0, 0, 532480, 532480]
+    expect(read()).toEqual(Array(4).fill(linkedRow))
+    o.linkset.breakOff(o.linkset.prims[1]!)
+    expect(read()).toEqual([row(PERM_ALL, PERM_ALL), row(PERM_ALL, PERM_ALL), linkedRow, linkedRow])
   })
 })
 

@@ -143,6 +143,19 @@ describe('rezzing a no-copy object from inventory', () => {
     expect(f.world.attemptAvatarDuplicate(f.buyer, rezzed.prims[0]!)).toMatchObject({ status: 'unsupported', reason: 'no-copy' })
   })
 
+  // In-world (Aditi, SLua Tideland, 2026-12-12, two runs, LSL and SLua): i doll gave fivebot a
+  // two-prim linkset with next-owner copy off. Rezzed by fivebot, both prims read base and owner
+  // 548864, without copy, and so did each prim after the child was unlinked.
+  it('turns copy off in the base and owner masks of every prim of a linkset rezzed from a no-copy item', async () => {
+    const f = await furniture()
+    const saved = await twoPrims(f)
+    seed(f.buyer, saved, makeInventoryItem({ name: 'furniture', type: InventoryType.OBJECT, object: saved, permMask: { owner: PERM_MODIFY | PERM_TRANSFER } }))
+    const rezzed = rezOnce(f, saved)
+    const child = rezzed.prims[1]!
+    rezzed.breakOff(child)
+    expect([rezzed.prims[0]!, child].map(prim => [prim.permMask.base & PERM_COPY, prim.permMask.owner & PERM_COPY])).toEqual([[0, 0], [0, 0]])
+  })
+
   it('takes a linkset with a no-copy child prim out of inventory when it is rezzed', async () => {
     const f = await furniture()
     const saved = await twoPrims(f)
@@ -157,7 +170,10 @@ describe('rezzing a no-copy object from inventory', () => {
     const saved = await twoPrims(f)
     saved.prims[1]!.inventory.push(makeInventoryItem({ name: 'card', type: InventoryType.NOTECARD, permMask: { owner: PERM_MODIFY | PERM_TRANSFER } }))
     seed(f.buyer, saved)
-    rezOnce(f, saved)
+    const rezzed = rezOnce(f, saved)
+    // In-world (two runs, LSL and SLua): both prims of the rezzed linkset still read MASK_OWNER
+    // 2147483647, and only MASK_OWNER | MASK_COMBINED lacked copy.
+    expect(rezzed.prims.map(prim => [prim.permMask.base & PERM_COPY, prim.permMask.owner & PERM_COPY])).toEqual([[PERM_COPY, PERM_COPY], [PERM_COPY, PERM_COPY]])
   })
 
   it('keeps a copyable linkset in inventory and rezzes it again', async () => {
