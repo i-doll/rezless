@@ -225,6 +225,16 @@ describe('taking a copy of a no-copy object', () => {
     refused(f, object)
   })
 
+  // The viewer's Take Copy menu checks copy permission before anything about the seat.
+  it('refuses Take Copy of a no-copy seat and leaves the avatar sitting', async () => {
+    const f = await furniture()
+    const object = await twoPrimsInWorld(f)
+    noCopy(object.prims[1]!)
+    f.buyer.sittingOn = object.prims[0]!
+    expect(f.world.attemptAvatarTake(f.buyer, object.prims[0]!, { copy: true })).toMatchObject({ status: 'unsupported', reason: 'no-copy' })
+    expect(f.buyer.sittingOn).toBe(object.prims[0])
+  })
+
   it('still takes a copy of a copyable object and leaves the original', async () => {
     const f = await furniture()
     const object = await twoPrimsInWorld(f)

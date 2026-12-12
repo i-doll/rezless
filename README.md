@@ -1523,8 +1523,7 @@ inventory, or a copy of it, as the avatar's viewer allows; the fixture exposes `
 `takeActions`. The result's `object` is the saved object. Take Copy of an object the owner
 can't copy, because a prim of it or anything in a prim's contents is no-copy, returns
 `unsupported` with reason `no-copy` and leaves the object in place; a plain Take still takes it.
-Another avatar may take a copy of
-an object whose prims and contents everyone may copy; the copy is theirs, with next-owner
+Another avatar may take a copy of an object whose prims and contents everyone may copy; the copy is theirs, with next-owner
 permissions, and the original's scripts get `changed(CHANGED_OWNER)`, or one
 `changed(CHANGED_LINK | CHANGED_OWNER)` when the copy stood up an avatar sitting on it. No
 viewer offers Take for the object its avatar sits on. Firestorm RLVa offers neither Take nor
