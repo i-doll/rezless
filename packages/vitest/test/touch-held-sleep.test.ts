@@ -390,31 +390,39 @@ describe('two avatars clicking while a handler sleeps', () => {
   // time; i doll and fivebot clicked it, LSL (Mono) and SLua alike, each case 2 runs of 2 unless
   // given. A quick click is a press and an immediate release, both before its touch_start ran.
   describe('clicks while a touch_start runs for a click that ended before it began', () => {
-    /** o, y: a quick click by i doll or fivebot; i, f: press; I, F: release; V: detach; W: wear again; X: a timer that sleeps 3 s. */
-    type Click = 'o' | 'y' | 'i' | 'I' | 'f' | 'F' | 'V' | 'W' | 'X'
-    const lsl = (sleep: number, twice: boolean, end: boolean) => `list got; integer n;
+    /** o, y: a quick click by i doll or fivebot; i, f: press; I, F: release; V: detach; W: wear again; K: take and rez again; X: a timer that sleeps 3 s. */
+    type Click = 'o' | 'y' | 'i' | 'I' | 'f' | 'F' | 'V' | 'W' | 'K' | 'X'
+    const lsl = (sleep: number, twice: boolean, end: boolean, spin = false, pre = 0) => `list got; integer n;
       string who(integer k) { string w; integer i; for (i = 0; i < k; ++i) w += llGetSubString(llDetectedName(i), 0, 0); return w; }
       default {
         attach(key k) { if (k) got += "A"; else got += "a"; }
         timer() { got += "X"; llSleep(3); }
-        touch_start(integer k) { got += "S" + who(k); if (++n == 1) { llSleep(${sleep});${twice ? ` llSleep(${sleep});` : ''} } }
+        touch_start(integer k) { got += "S" + who(k); if (++n == 1) { ${pre ? `llSleep(${pre}); ` : ''}${spin ? 'llOwnerSay("spin"); ' : ''}llSleep(${sleep});${twice ? ` llSleep(${sleep});` : ''} } }
         touch(integer k) { if (llList2String(got, -1) != "T" + who(k)) got += "T" + who(k); }
         ${end ? 'touch_end(integer k) { got += "E" + who(k); }' : ''}
       }`
-    const slua = (sleep: number, twice: boolean, end: boolean) => `got = {}
+    const slua = (sleep: number, twice: boolean, end: boolean, spin = false, pre = 0) => `got = {}
       local n = 0
       local function who(d) local w = "" for i = 1, #d do w = w .. string.sub(d[i]:getName(), 1, 1) end return w end
       LLEvents:on("attach", function(k) table.insert(got, if k ~= uuid("") then "A" else "a") end)
       LLEvents:on("timer", function() table.insert(got, "X"); ll.Sleep(3) end)
-      LLEvents:on("touch_start", function(d) table.insert(got, "S" .. who(d)); n += 1; if n == 1 then ll.Sleep(${sleep})${twice ? `; ll.Sleep(${sleep})` : ''} end end)
+      LLEvents:on("touch_start", function(d) table.insert(got, "S" .. who(d)); n += 1; if n == 1 then ${pre ? `ll.Sleep(${pre}); ` : ''}${spin ? 'll.OwnerSay("spin"); ' : ''}ll.Sleep(${sleep})${twice ? `; ll.Sleep(${sleep})` : ''} end end)
       LLEvents:on("touch", function(d) if got[#got] ~= "T" .. who(d) then table.insert(got, "T" .. who(d)) end end)
       ${end ? 'LLEvents:on("touch_end", function(d) table.insert(got, "E" .. who(d)) end)' : ''}`
 
-    /** With `end` false the script has no touch_end handler. */
-    async function clicks(lang: 'lsl' | 'slua', sleep: number, steps: Record<number, Click>, twice = false, end = true) {
-      const source = lang === 'lsl' ? lsl(sleep, twice, end) : slua(sleep, twice, end)
-      const { linkset, scripts } = await loadLinkset({ owner: IDOLL.key, prims: [{ scripts: [{ name: 's', source: { source, filename: `s.${lang === 'slua' ? 'luau' : 'lsl'}` } }] }] })
-      const s = scripts.s!
+    /**
+     * With `end` false the script has no touch_end handler; with `spin` the first touch_start spins
+     * that many ms before its sleep, after sleeping `pre` seconds.
+     */
+    async function clicks(lang: 'lsl' | 'slua', sleep: number, steps: Record<number, Click>, twice = false, end = true, spin = 0, pre = 0) {
+      const source = lang === 'lsl' ? lsl(sleep, twice, end, !!spin, pre) : slua(sleep, twice, end, !!spin, pre)
+      const world = Object.values(steps).includes('K') ? new World() : undefined
+      world?.addRegion('home', { x: 0, y: 0 })
+      const owner = world?.addAvatar({ region: 'home', key: IDOLL.key, username: 'i.doll' })
+      const loaded = await loadLinkset({ owner: IDOLL.key, ...(world && { world, region: 'home' }), prims: [{ scripts: [{ name: 's', source: { source, filename: `s.${lang === 'slua' ? 'luau' : 'lsl'}` } }] }] })
+      let linkset = loaded.linkset
+      let s = loaded.scripts.s!
+      s.mock('llOwnerSay', (ctx) => { ctx.busy(spin); return undefined })
       s.start()
       if (Object.values(steps).includes('V')) linkset.attachToAvatar(linkset.owner, 1)
       linkset.advanceTime(100)
@@ -428,7 +436,13 @@ describe('two avatars clicking while a handler sleeps', () => {
           linkset.drainQueue()
         } else if (step === 'V') linkset.detachFromAvatar()
         else if (step === 'W') linkset.attachToAvatar(linkset.owner, 1)
-        else if (step === 'o' || step === 'y') {
+        else if (step === 'K') {
+          const taken = linkset.copy()
+          linkset.remove()
+          seedRlvInventory(owner!, { sharedRootId: null, entries: [{ id: 'taken', kind: 'item', parentId: null, name: 'probe', object: taken, assetType: 'object' }] })
+          linkset = world!.attemptAvatarRez(owner!, 'taken', { x: 1, y: 2, z: 3 }).object!
+          s = linkset.allScripts()[0]!
+        } else if (step === 'o' || step === 'y') {
           linkset.press(0, { avatar })
           linkset.release(avatar)
         } else if (step === 'i' || step === 'f') linkset.press(0, { avatar })
@@ -628,6 +642,121 @@ describe('two avatars clicking while a handler sleeps', () => {
       it('runs the first click in order after two detaches and wears', async () => {
         expect(await clicks('lsl', 10, { 0: 'o', 1000: 'o', 2500: 'V', 3500: 'W', 6000: 'V', 7000: 'W' })).toBe('Si Ti Ei a A a A Si Ti Ei')
         expect(await clicks('slua', 10, { 0: 'o', 1000: 'o', 2500: 'V', 3500: 'W', 6000: 'V', 7000: 'W' })).toBe('Si a A Ti Ei a A Si Ti Ei')
+      })
+    })
+
+    // In-world (Aditi, SLua Tideland, 2026-12-12): i doll wore the probe and held a click 2.1 s;
+    // its first touch_start spun 3 s and slept 10.5 s, and fivebot clicked 5.5 s in -> i doll's
+    // click, then fivebot's touch_start, touch and touch_end, LSL and SLua 2 runs of 2 each; with
+    // i doll holding 3.4 s, into the sleep -> the same, 1 run each. The probe detaching itself
+    // 3.5 s in, worn again about 0.5 s or 8.5 s later, and fivebot clicking 1 s after the wear ->
+    // LSL i doll's click, both attach events, then fivebot's click; SLua the detach's attach, i
+    // doll's touch_end and touch, the wear's attach, then fivebot's touch_start and touch_end
+    // with no touch. Each pause 2 runs of 2 in each language, the short one 1 more with i doll
+    // holding 3.4 s.
+    describe('a click held as the touch_start began, which then spun', () => {
+      it('keeps another avatar\'s click in the sleep after the spin a click of its own', async () => {
+        for (const lang of ['lsl', 'slua'] as const) {
+          for (const hold of [2100, 3400]) {
+            expect(await clicks(lang, 10.5, { 0: 'i', [hold]: 'I', 5500: 'y' }, false, true, 3000)).toBe('Si Ti Ei Sf Tf Ef')
+          }
+        }
+      })
+
+      it('gives another avatar\'s click on the worn object the same events, however long the object was in inventory', async () => {
+        for (const pause of [500, 8500]) {
+          for (const hold of [2100, 3400]) {
+            const steps: Record<number, Click> = { 0: 'i', [hold]: 'I', 3500: 'V', [3500 + pause]: 'W', [4500 + pause]: 'y' }
+            expect(await clicks('lsl', 10.5, steps, false, true, 3000)).toBe('Si Ti Ei a A Sf Tf Ef')
+            expect(await clicks('slua', 10.5, steps, false, true, 3000)).toBe('Si a Ei Ti A Sf Ef')
+          }
+        }
+      })
+
+      // In-world (Aditi, SLua Tideland, 2026-12-12): the same probe with no detach. fivebot held a
+      // click from 5.5 s to 7.1 s in and i doll clicked 6 s in -> LSL fivebot's touch_start, then a
+      // touch and touch_end listing both; SLua all three listing both, 2 runs of 2 each. fivebot
+      // clicking 5.5 s and 7 s in -> one click for fivebot; fivebot 5.5 s in and i doll 7 s in ->
+      // one click listing both; a probe with no touch_end handler and fivebot 5.5 s in -> its
+      // touch_start and no touch. LSL and SLua 1 run each.
+      it('takes every later click in the sleep into the other avatar\'s click', async () => {
+        expect(await clicks('lsl', 10.5, { 0: 'i', 2100: 'I', 5500: 'f', 6000: 'o', 7100: 'F' }, false, true, 3000)).toBe('Si Ti Ei Sf Tfi Eif')
+        expect(await clicks('slua', 10.5, { 0: 'i', 2100: 'I', 5500: 'f', 6000: 'o', 7100: 'F' }, false, true, 3000)).toBe('Si Ti Ei Sfi Tfi Eif')
+        for (const lang of ['lsl', 'slua'] as const) {
+          expect(await clicks(lang, 10.5, { 0: 'i', 2100: 'I', 5500: 'y', 7000: 'y' }, false, true, 3000)).toBe('Si Ti Ei Sf Tf Ef')
+          expect(await clicks(lang, 10.5, { 0: 'i', 2100: 'I', 5500: 'y', 7000: 'o' }, false, true, 3000)).toBe('Si Ti Ei Sfi Tfi Efi')
+          expect(await clicks(lang, 10.5, { 0: 'i', 2100: 'I', 5500: 'y' }, false, false, 3000)).toBe('Si Ti Sf')
+        }
+      })
+
+      // In-world (Aditi, SLua Tideland, 2026-12-12): fivebot held a click from 4 s to 5.6 s in, i
+      // doll clicked 4.5 s in, the probe detached itself 6 s in and was worn again about 0.5 s
+      // later -> LSL i doll's first click, both attach events, then fivebot's touch_start and a
+      // touch and touch_end listing both; SLua the detach's attach, i doll's first click last to
+      // first, the wear's attach, then a touch_start and touch_end listing both, 2 runs of 2 each.
+      // In-world (Aditi, SLua Tideland, 2026-12-12): i doll held the first click 1 s and clicked
+      // again 2 s in, in the spin, and fivebot clicked 6 s in -> the first click, then one click
+      // listing i doll, then fivebot; fivebot clicking in the spin and i doll 5 s in -> one click
+      // listing fivebot, then i doll. i doll holding 4 s, into the sleep, and clicking again 5.5 s
+      // in -> the first click alone. LSL and SLua 2 runs of 2 each.
+      it('takes a click in the spin into the new click, but loses a second click by the avatar that held into the sleep', async () => {
+        for (const lang of ['lsl', 'slua'] as const) {
+          expect(await clicks(lang, 10.5, { 0: 'i', 1000: 'I', 2000: 'o', 6000: 'y' }, false, true, 3000)).toBe('Si Ti Ei Sif Tif Eif')
+          expect(await clicks(lang, 10.5, { 0: 'i', 1000: 'I', 2000: 'y', 5000: 'o' }, false, true, 3000)).toBe('Si Ti Ei Sfi Tfi Efi')
+          expect(await clicks(lang, 10.5, { 0: 'i', 4000: 'I', 5500: 'o' }, false, true, 3000)).toBe('Si Ti Ei')
+        }
+      })
+
+      // In-world (Aditi, SLua Tideland, 2026-12-12): i doll held the first click into the detach 3.5 s
+      // in, the probe was worn again about 0.5 s later and fivebot clicked 1 s after the wear ->
+      // LSL i doll's touch, both attach events, fivebot's touch_end before its touch_start, then
+      // i doll's stuck click went on raising touch; SLua the same with i doll's touch between the
+      // attach events. 2 runs of 2 each.
+      it('runs another avatar\'s click touch_end first while the first click is stuck', async () => {
+        const steps: Record<number, Click> = { 0: 'i', 3500: 'V', 3600: 'I', 4000: 'W', 5000: 'y' }
+        expect(await clicks('lsl', 10.5, steps, false, true, 3000)).toBe('Si Ti a A Ef Sf Ti')
+        expect(await clicks('slua', 10.5, steps, false, true, 3000)).toBe('Si a Ti A Ef Sf Ti')
+      })
+
+      // In-world (Aditi, SLua Tideland, 2026-12-12): i doll held the first click 1 s, the probe
+      // detached itself 1.5 s into the 3 s spin and was worn again about 0.5 s later, and fivebot
+      // clicked 1 s after the wear -> the same events as a detach after the spin, 2 runs of 2 each.
+      // A 0.5 s spin, i doll letting go 0.7 s in: fivebot 5.5 s in -> fivebot's click apart; the
+      // probe detaching itself 1 s in and worn again 0.5 s later, fivebot 1 s after the wear -> the
+      // events of a detach after the 3 s spin. A 3 s spin after a 2 s sleep, i doll letting go 1 s
+      // in: fivebot 7 s in -> fivebot's click apart, also with i doll letting go 3 s in, in the
+      // spin (1 run each); the probe detaching itself 5.5 s in -> the events of a detach after the
+      // spin. 2 runs of 2 each unless given.
+      it('gives the same events for a detach in the spin, a short spin, and a spin after a sleep', async () => {
+        const detach = { lsl: 'Si Ti Ei a A Sf Tf Ef', slua: 'Si a Ei Ti A Sf Ef' }
+        for (const lang of ['lsl', 'slua'] as const) {
+          expect(await clicks(lang, 10.5, { 0: 'i', 1000: 'I', 1500: 'V', 2000: 'W', 3000: 'y' }, false, true, 3000)).toBe(detach[lang])
+          expect(await clicks(lang, 10.5, { 0: 'i', 700: 'I', 5500: 'y' }, false, true, 500)).toBe('Si Ti Ei Sf Tf Ef')
+          expect(await clicks(lang, 10.5, { 0: 'i', 700: 'I', 1000: 'V', 1500: 'W', 2500: 'y' }, false, true, 500)).toBe(detach[lang])
+          for (const hold of [1000, 3000]) {
+            expect(await clicks(lang, 10.5, { 0: 'i', [hold]: 'I', 7000: 'y' }, false, true, 3000, 2)).toBe('Si Ti Ei Sf Tf Ef')
+          }
+          expect(await clicks(lang, 10.5, { 0: 'i', 1000: 'I', 5500: 'V', 6000: 'W', 7000: 'y' }, false, true, 3000, 2)).toBe(detach[lang])
+        }
+      })
+
+      // In-world (Aditi, SLua Tideland, 2026-12-12): the probe rezzed rather than worn, i doll
+      // letting go 2.1 s in and fivebot clicking 5.5 s in -> the same events as worn, 1 run each.
+      // i doll took the probe 3.5 s in and rezzed it in place, and fivebot clicked 1 s after the
+      // rez -> on_rez, then LSL i doll's touch and touch_end and fivebot's click; SLua i doll's
+      // touch_end and touch, then fivebot's touch_start and touch_end with no touch, 2 runs of 2.
+      it('runs i doll\'s click, then fivebot\'s, after a take and rez in the sleep', async () => {
+        for (const lang of ['lsl', 'slua'] as const) {
+          expect(await clicks(lang, 10.5, { 0: 'i', 2100: 'I', 5500: 'y' }, false, true, 3000)).toBe('Si Ti Ei Sf Tf Ef')
+        }
+        expect(await clicks('lsl', 10.5, { 0: 'i', 2100: 'I', 3500: 'K', 4500: 'y' }, false, true, 3000)).toBe('Si Ti Ei Sf Tf Ef')
+        expect(await clicks('slua', 10.5, { 0: 'i', 2100: 'I', 3500: 'K', 4500: 'y' }, false, true, 3000)).toBe('Si Ei Ti Sf Ef')
+      })
+
+      it('carries only the first click through a detach, and runs the later clicks after the wear', async () => {
+        const steps: Record<number, Click> = { 0: 'i', 2100: 'I', 4000: 'f', 4500: 'o', 5600: 'F', 6000: 'V', 6500: 'W' }
+        expect(await clicks('lsl', 10.5, steps, false, true, 3000)).toBe('Si Ti Ei a A Sf Tfi Eif')
+        expect(await clicks('slua', 10.5, steps, false, true, 3000)).toBe('Si a Ei Ti A Sfi Eif')
       })
     })
 

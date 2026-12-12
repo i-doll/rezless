@@ -629,7 +629,7 @@ export class LinksetClock {
   }
 
   /** Queue a touch event, merging waiting clicks under `llMinEventDelay` (touch_start keeps first face, touch/touch_end take last). */
-  scheduleTouch(target: Script, event: string, payload: Record<string, unknown>, held?: false): void {
+  scheduleTouch(target: Script, event: string, payload: Record<string, unknown>, held?: boolean): void {
     // A sleeping script's events go through the sleep's own merge in schedule().
     if (target.clockView.minEventDelayMs > 0 && target.running && target.wakeAt === undefined) {
       const before = this.queue.filter((e) => e.target === target && !e.held && TOUCH_EVENTS.has(e.event))
