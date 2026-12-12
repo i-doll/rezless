@@ -254,3 +254,49 @@ it('reports the RLVa menu refusal before no-copy for Take Copy', async () => {
   expect(f.take(noCopy, { copy: true })).toMatchObject({ status: 'unsupported', reason: 'no-copy' })
   expect(noCopy.linkset!.dead).toBe(false)
 })
+
+// RLVa opens no pie menu under @interact, or past the reach of @fartouch and its synonym
+// @touchfar, so those refusals come before the owner, seat and copy checks. On the avatar's own
+// seat under @unsit, the menu's Take Copy check reads the object's copy permission before @unsit
+// (llviewermenu.cpp, enable_object_take_copy).
+// In-world (Aditi, SLua Tideland, 2026-12-12, Firestorm with RLVa 2.4.2, two runs; the other probe
+// avatar gave a box with next-owner copy off, and a prim said each restriction with llOwnerSay;
+// each was listed as active before the attempt and gone after @clear):
+// - @interact: Take Copy of the other avatar's box (everyone copy off) was off and refused for
+//   @interact; with no restriction it was off because the avatar can't copy it.
+// - @interact while seated on the avatar's own box: Take was off and refused for @interact; with no
+//   restriction it was off because the avatar sits on it.
+// - @touchfar, no-copy box 3.5 m away: Take Copy off and refused for @fartouch, as for a copyable
+//   control box; after @clear it was off for no-copy.
+// - @unsit while seated on the no-copy box: the menu's Take Copy was off for no-copy; on a copyable
+//   seat (control) it was off for @unsit; after @clear the no-copy seat was off for no-copy.
+it('reports the RLVa menu refusal before the owner, seat and no-copy refusals', async () => {
+  const f = (await loadRlvPair({ source })).rlva
+  f.script.start()
+  f.avatar.position = { x: 10, y: 10, z: 10 }
+  const box = async (at: { x: number, y: number, z: number }, copyable: boolean, owner = f.avatar.key) => {
+    const { linkset } = await loadLinkset({ world: f.world, owner, region: f.avatar.region, position: at, prims: [{}] })
+    if (!copyable) linkset.prims[0]!.permMask = { ...linkset.prims[0]!.permMask, owner: linkset.prims[0]!.permMask.owner & ~0x8000 }
+    return linkset.prims[0]!
+  }
+  const theirs = await box({ x: 10, y: 11, z: 10 }, true, '5748decc-f629-461c-9a36-a35a221fe21f')
+  const seat = await box({ x: 11, y: 10, z: 10 }, true), noCopySeat = await box({ x: 9, y: 10, z: 10 }, false)
+  const far = await box({ x: 10, y: 13.5, z: 10 }, false)
+  f.world.sitAvatar(f.avatar, seat)
+  command(f, '@interact=n')
+  expect(f.take(theirs, { copy: true })).toMatchObject({ status: 'blocked', reason: 'interact' })
+  expect(f.take(seat)).toMatchObject({ status: 'blocked', reason: 'interact' })
+  command(f, '@clear')
+  expect(f.take(theirs, { copy: true })).toMatchObject({ status: 'unsupported', reason: 'owner' })
+  expect(f.take(seat)).toMatchObject({ status: 'unsupported', reason: 'seated' })
+  f.world.standAvatar(f.avatar)
+  command(f, '@touchfar=n')
+  expect(f.take(far, { copy: true })).toMatchObject({ status: 'blocked', reason: 'touchfar' })
+  command(f, '@clear')
+  expect(f.take(far, { copy: true })).toMatchObject({ status: 'unsupported', reason: 'no-copy' })
+  f.world.sitAvatar(f.avatar, noCopySeat)
+  command(f, '@unsit=n')
+  expect(f.take(noCopySeat, { copy: true })).toMatchObject({ status: 'unsupported', reason: 'no-copy' })
+  command(f, '@clear')
+  expect(f.take(noCopySeat, { copy: true })).toMatchObject({ status: 'unsupported', reason: 'no-copy' })
+})
