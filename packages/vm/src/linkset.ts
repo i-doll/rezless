@@ -287,6 +287,20 @@ function raiseHeldTouches(clock: LinksetClock): void {
   }
 }
 
+/**
+ * Leave stuck the clicks whose waiting `touch_end` an SLua script dropped by removing its last
+ * handler: it gets `touch` for them until the avatar's next click, whose release ends it.
+ */
+export function stickDroppedClicks(s: Script, ends: ReadonlyArray<QueuedEvent>): void {
+  for (const d of ends.flatMap(detectedIn)) {
+    const by = d.key?.toLowerCase()
+    if (by === undefined || s.heldClicks.has(by)) continue
+    s.heldClicks.set(by, { detected: [d], repeating: true, touched: true, lastTouch: [d], released: true, dueAt: s.linkset.clock.now + repeatMs(s) })
+    repeater(s.linkset.clock).scripts.add(s)
+  }
+  armTouches(s.linkset.clock)
+}
+
 /** Schedule next held `touch` repeat after handler exit (~0.044-0.045 s in LSL, ~0.022-0.023 s in SLua). */
 export function touchHandlerEnded(s: Script): void {
   if (!s.heldClicks.size) return
