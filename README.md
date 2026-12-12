@@ -210,6 +210,8 @@ s.text                                          // current llSetText: { text, co
 s.objectDesc                                    // current llSetObjectDesc value
 s.touchText, s.sitText                          // llSetTouchText / llSetSitText text, first 9 bytes, "" if unset
 s.payPrice                                      // { price, buttons } the Pay dialog gets (four buttons), or null
+s.memoryLimit                                   // memory limit in bytes, as llGetMemoryLimit reads it
+s.usedMemory                                    // bytes in use now, as llGetUsedMemory would read them; reading it changes nothing
 s.dead                                          // true once llDie has run
 s.wakeAt                                        // virtual ms a sleeping handler wakes at, or undefined when idle
 
