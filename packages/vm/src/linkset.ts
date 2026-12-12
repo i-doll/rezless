@@ -101,6 +101,10 @@ export interface HeldTouch {
   pressedBusy?: number
   /** Whether it was pressed while a handler was running. */
   pressedInHandler?: boolean
+  /** When it was pressed. */
+  pressedAt?: number
+  /** When it was let go. */
+  releasedAt?: number
   /** When the touch_start began that it was pressed in, if that ran for a click that ended before it began. */
   again?: number
   /** Whether it was pressed in the sleep after the running handler spun, while another avatar held a click. */
@@ -206,8 +210,8 @@ function armTouches(clock: LinksetClock): void {
   })
 }
 
-/** When clicks on each script were let go since its last handler ended. */
-const releases = new WeakMap<Script, number[]>()
+/** The clicks on each script that were held or let go since its last handler ended. */
+const recentClicks = new WeakMap<Script, HeldTouch[]>()
 
 /** Whether `click` belongs to the new click of the touch_start running now. */
 const inNewClick = (s: Script, click: HeldTouch) =>
@@ -1258,10 +1262,12 @@ export class Linkset {
         (s.language === 'slua' && first && started !== undefined && !s.handlerEvent?.startsWith('touch') && s.spunSince(started) ? 'merged' : false)
       // Clicks pressed while a touch_start runs for a click that ended before it began make one
       // new click, which waits behind that click's touch_end.
-      const pressedAt = (k: string) => Math.max(idlePresses.get(s)?.get(k) ?? -Infinity, busyPresses.get(s)?.get(k) ?? -Infinity)
+      const since = s.clockView.lastEndedAt - 1e-6
+      const recent = (recentClicks.get(s) ?? []).filter((c) => c.releasedAt === undefined || c.releasedAt >= since)
+      recentClicks.set(s, recent)
       const again = s.handlerEvent === 'touch_start' &&
-        ![...s.heldClicks].some(([k, c]) => !c.released && !c.cut && pressedAt(k) <= started!) &&
-        (releases.get(s) ?? []).some((t) => t <= started! + 1e-6 && t >= s.clockView.lastEndedAt - 1e-6)
+        recent.some((c) => c.releasedAt !== undefined && c.releasedAt <= started! + 1e-6) &&
+        !recent.some((c) => (c.pressedAt ?? -Infinity) <= started! + 1e-6 && (c.releasedAt === undefined || c.releasedAt > started! + 1e-6))
       if (!s.heldClicks.has(by) && !crowded) {
         scheduleTouch(s, 'touch_start', detected, again ? { again } : late ? { late } : undefined)
       }
@@ -1272,8 +1278,9 @@ export class Linkset {
       if (!presses.has(s)) presses.set(s, new Map())
       presses.get(s)!.set(by, this.clock.now)
       const afterSpin = held && !s.busy && started !== undefined && s.spunSince(started)
-      const click: HeldTouch = { detected, repeating: true, touched: false, released: false, dueAt, ...(s.busy && { pressedBusy: this.clock.now }), ...(afterSpin && { afterSpin }), ...(s.handlerEvent !== undefined && { pressedInHandler: true }), ...(again && { again: started! }) }
+      const click: HeldTouch = { detected, repeating: true, touched: false, released: false, dueAt, pressedAt: this.clock.now, ...(s.busy && { pressedBusy: this.clock.now }), ...(afterSpin && { afterSpin }), ...(s.handlerEvent !== undefined && { pressedInHandler: true }), ...(again && { again: started! }) }
       s.heldClicks.set(by, click)
+      recentClicks.get(s)!.push(click)
       clicks.set(s, click)
       repeater(this.clock).scripts.add(s)
     }
@@ -1299,8 +1306,7 @@ export class Linkset {
         continue
       }
       if (s.heldClicks.get(by) === click) s.heldClicks.delete(by)
-      const letGo = releases.get(s) ?? []
-      releases.set(s, [...letGo.filter((t) => t >= s.clockView.lastEndedAt - 1e-6), this.clock.now])
+      click.releasedAt = this.clock.now
       // Every click emits at least one `touch` unless touch_start changed state or `touch` was already running.
       const again = inNewClick(s, click) ? { again: true as const } : undefined
       // A click let go in a touch_start sleep while another avatar's touch waits raises none, as held ones don't.
