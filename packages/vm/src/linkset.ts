@@ -30,6 +30,7 @@ import {
   PASS_ALWAYS,
   PASS_NEVER,
   CHANGED_LINK,
+  CHANGED_REGION,
   KFM_CMD_STOP,
   PERM_COPY,
   REGION_FLAG_ALLOW_DAMAGE,
@@ -491,6 +492,13 @@ export const TOUCH_REPEAT_MS = 2000 / 45
 
 const CHAT_RANGE: Partial<Record<ChatType, number>> = { whisper: 10, say: 20, shout: 100 }
 
+// In-world: a root moved past the edge by llSetLinkPrimitiveParamsFast crossed 30-70 ms of script
+// time after the call (llSetRegionPos did so in four of nine runs), so a read right after the call
+// still gives the old region.
+const CROSSING_DELAY_MS = 50
+
+const outsideRegion = (p: Vector) => p.x < 0 || p.x >= 256 || p.y < 0 || p.y >= 256
+
 /**
  * A linkset owns the shared world state for its prims and scripts: the
  * single virtual clock, the LSD store, the cross-script link_message
@@ -550,6 +558,8 @@ export class Linkset {
   rezCounter = 0
   readonly world?: World
   private rezRegion: string | undefined
+  /** Whether a root position past the region's edge has set off a crossing that hasn't happened yet. */
+  private crossing = false
   readonly startParameter: number
   readonly startString: string
   readonly animesh: boolean
@@ -821,6 +831,55 @@ export class Linkset {
     for (const script of this.allScripts()) script.droppedFromAvatar()
     this.recountScripts()
     this.broadcastAttach(NULL_KEY)
+  }
+
+  /**
+   * Move this rezzed object into region `name` of its world, with its root at `position` in that
+   * region's coordinates, as crossing a border does. The crossing takes no time. Its scripts carry
+   * their state over, lose every URL with no event, and get changed(CHANGED_REGION) after the
+   * events already queued.
+   */
+  moveToRegion(name: string, position: Vector): void {
+    if (this.dead) throw new Error('moveToRegion: the object has been removed')
+    if (this.attachment) throw new Error('moveToRegion: a worn object goes where its wearer goes')
+    if (!this.world) throw new Error('moveToRegion: the object is not in a world')
+    if (!this.peers.includes(this)) throw new Error('moveToRegion: the object is not rezzed')
+    if (this.prims[0]!.keyframedMotion?.playing) throw new Error('moveToRegion: stop the keyframed motion first')
+    this.world.region(name)
+    if (name === this.region) throw new Error(`moveToRegion: the object is already in '${name}'`)
+    if (!(position.x >= 0 && position.x < 256 && position.y >= 0 && position.y < 256)) {
+      throw new Error('moveToRegion: position must be inside the region, from 0 up to 256 on x and y')
+    }
+    this.crossInto(name, position)
+  }
+
+  private crossInto(name: string, position: Vector): void {
+    this.rezRegion = name
+    this.prims[0]!.params.position = { ...position }
+    for (const script of this.allScripts()) {
+      script.releaseUrls()
+      if (script.running) this.clock.schedule(script, this.clock.now, 'changed', { changes: CHANGED_REGION })
+    }
+  }
+
+  /**
+   * @internal The root was placed past its region's edge. Shortly after, the object crosses into
+   * the world's region there, or goes off-world and leaves the world when it has none.
+   */
+  placedPastEdge(): void {
+    const world = this.world
+    if (!world || this.attachment || this.crossing || this.dead || !outsideRegion(this.prims[0]!.params.position)) return
+    this.crossing = true
+    this.clock.scheduleTask(this, this.clock.now + CROSSING_DELAY_MS, () => {
+      this.crossing = false
+      const local = this.prims[0]?.params.position
+      if (!local || this.attachment || !this.peers.includes(this) || !outsideRegion(local)) return
+      const corner = world.corner(this.region)
+      const global = { x: corner.x + local.x, y: corner.y + local.y, z: local.z }
+      const region = world.regionAt(global.x, global.y)
+      if (region) this.crossInto(region.name, { x: global.x - region.corner.x, y: global.y - region.corner.y, z: global.z })
+      else this.remove()
+    })
   }
 
   private fill(copy: Linkset, copyScript: (script: Script, prim: Prim) => Script): void {
