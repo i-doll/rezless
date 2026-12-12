@@ -3,15 +3,25 @@ import type { Linkset } from './linkset.js'
 /** Which rezzes a hold takes: an inventory item name, or a test on it. Every rez when left out. */
 export type RezFilter = string | ((item: string) => boolean)
 
+export interface RezHoldOptions {
+  /** Let the object turn up and its rezzer hear object_rez as usual, and hold only the object's scripts. */
+  scriptsOnly?: boolean
+}
+
 /**
  * A hold on the rezzes of one object, from `Linkset.holdRezzes`. A held rez stops before the
  * object turns up: the rez call returns as usual, but the object, its rezzer's object_rez and
- * its own state_entry and on_rez wait for `release`.
+ * its own state_entry and on_rez wait for `release`. With `scriptsOnly`, the object turns up and
+ * object_rez comes as usual, and only the object's state_entry and on_rez wait; events that reach
+ * its scripts meanwhile wait behind them.
  */
 export class RezHold {
   private readonly waiting: Array<() => void> = []
+  readonly scriptsOnly: boolean
 
-  constructor(private readonly rezzer: Linkset, private readonly filter: RezFilter | undefined) {}
+  constructor(private readonly rezzer: Linkset, private readonly filter: RezFilter | undefined, { scriptsOnly = false }: RezHoldOptions = {}) {
+    this.scriptsOnly = scriptsOnly
+  }
 
   /** How many rezzes wait for `release`. */
   get held(): number {
@@ -24,14 +34,14 @@ export class RezHold {
     return typeof this.filter === 'string' ? this.filter === item : this.filter(item)
   }
 
-  /** Keep a rez until release; `place` lets it go through. */
+  /** Keep a rez, or its object's scripts, until release; `place` lets it go through. */
   keep(place: () => void): void {
     this.waiting.push(place)
   }
 
   /**
    * End the hold and let the held rezzes go through now, in the order they were called: each
-   * object turns up, and its events and object_rez come as time moves on.
+   * object turns up, or its scripts start, and their events come as time moves on.
    */
   release(): void {
     const list = holds.get(this.rezzer)
@@ -42,8 +52,8 @@ export class RezHold {
 
 const holds = new WeakMap<Linkset, RezHold[]>()
 
-export function holdRezzes(rezzer: Linkset, filter?: RezFilter): RezHold {
-  const hold = new RezHold(rezzer, filter)
+export function holdRezzes(rezzer: Linkset, filter?: RezFilter, options?: RezHoldOptions): RezHold {
+  const hold = new RezHold(rezzer, filter, options)
   const list = holds.get(rezzer) ?? []
   list.push(hold)
   holds.set(rezzer, list)

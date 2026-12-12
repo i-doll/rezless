@@ -1,7 +1,7 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
 import { rezzedMoving } from './motion.js'
 import type { Linkset, LinksetOptions } from '../linkset.js'
-import { rezHoldFor } from '../rez-hold.js'
+import { rezHoldFor, type RezHold } from '../rez-hold.js'
 import type { LslType, LslValue, Rotation, Vector } from '../values/types.js'
 import { NULL_KEY, ZERO_ROTATION, ZERO_VECTOR, isVector, isRotation } from '../values/types.js'
 import { rotateVector, mulRotation } from '../values/ops.js'
@@ -176,8 +176,8 @@ function rez(ctx: CallContext, name: string, o: Options): string {
     inherited: o.inherit ? { ...ctx.linkset.rez?.velocity ?? ctx.linkset.world?.sensorProperties.get(ctx.linkset)?.velocity ?? ZERO_VECTOR } : undefined,
   }
   const hold = rezHoldFor(ctx.linkset, item.name)
-  if (hold) hold.keep(() => place(ctx, call, o))
-  else place(ctx, call, o)
+  if (hold && !hold.scriptsOnly) hold.keep(() => place(ctx, call, o))
+  else place(ctx, call, o, hold)
   return key
 }
 
@@ -192,8 +192,8 @@ interface Call {
   inherited: Vector | undefined
 }
 
-/** Make the object a rez call asked for, start it and tell the rezzer's scripts. */
-function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey, inherited }: Call, o: Options): void {
+/** Make the object a rez call asked for, start it, or let `hold` start it, and tell the rezzer's scripts. */
+function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey, inherited }: Call, o: Options, hold?: RezHold): void {
   const object = stored.copy(copy, ctx.linkset)
   const root = object.prims[0]!
   root.key = key
@@ -230,7 +230,25 @@ function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey,
   if (o.sound) root.sound.current = { ...o.sound, volume: Math.max(0, Math.min(1, o.sound.volume)), sync: 'none' }
   object.setTemporary(root.params.tempOnRez)
   object.world?.sensorProperties.set(object, { velocity })
-  for (const script of object.allScripts()) script.queueRez()
+  const scripts = object.allScripts()
+  if (hold) {
+    const heldAt = object.clock.now
+    for (const script of scripts) script.rezHeld = true
+    hold.keep(() => {
+      // A script's own time starts at the release: its timer runs from then.
+      const heldFor = object.clock.now - heldAt
+      for (const script of scripts) {
+        script.rezHeld = false
+        if (object.dead) continue
+        const view = script.clockView
+        if (view.timerIntervalMs > 0) {
+          view.timerNextFireMs += heldFor
+          view.timerFramesFromMs += heldFor
+        }
+        script.queueRez(true)
+      }
+    })
+  } else for (const script of scripts) script.queueRez()
   rezzedMoving(object, true)
   object.applyStoppedPastWearChanges()
   for (const script of ctx.prim.scripts) {

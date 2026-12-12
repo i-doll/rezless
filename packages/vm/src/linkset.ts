@@ -20,7 +20,7 @@ import type { World, WorldAvatar } from './world.js'
 import { NULL_KEY, ZERO_VECTOR, type Rotation, type Vector } from './values/types.js'
 import { conjugate, mulRotation, rotateVector } from './values/ops.js'
 import type { InventoryItem } from './inventory.js'
-import { holdRezzes, type RezFilter, type RezHold } from './rez-hold.js'
+import { holdRezzes, type RezFilter, type RezHold, type RezHoldOptions } from './rez-hold.js'
 import {
   LINK_ROOT,
   LINK_SET,
@@ -501,7 +501,7 @@ export class Linkset {
   /** Add a prim to the linkset; assigns a 1-based linkNumber. */
   addPrim(prim: Prim): Prim {
     prim.linkset = this
-    prim.createdAt = this.clock.now
+    prim.createdAt = prim.rezzedAt = this.clock.now
     this.prims.push(prim)
     this.recomputeLinkNumbers()
     return prim
@@ -654,10 +654,12 @@ export class Linkset {
    * no-copy item leaves inventory, but the object, object_rez and the object's state_entry and
    * on_rez wait for `release()`. They then come as for a rez that wasn't held, except that the
    * rez call's forced delay is over, so the calling script takes object_rez as its other
-   * scripts do: after the object's state_entry, ahead of its on_rez.
+   * scripts do: after the object's state_entry, ahead of its on_rez. With `scriptsOnly`, the
+   * object turns up and object_rez comes at the rez call as usual, and only the object's scripts
+   * wait: their state_entry and on_rez, and the events that reach them before `release()`.
    */
-  holdRezzes(filter?: RezFilter): RezHold {
-    return holdRezzes(this, filter)
+  holdRezzes(filter?: RezFilter, options?: RezHoldOptions): RezHold {
+    return holdRezzes(this, filter, options)
   }
 
   /**
@@ -723,9 +725,10 @@ export class Linkset {
     for (const source of this.prims) {
       const prim = copy.addPrim(new Prim({ name: source.name }))
       for (const [name, value] of Object.entries(source)) {
-        if (['key', 'linkset', 'linkNumber', 'createdAt', 'scripts', 'inventory', 'keyframedMotion', 'scriptedCameras'].includes(name)) continue
+        if (['key', 'linkset', 'linkNumber', 'createdAt', 'rezzedAt', 'scripts', 'inventory', 'keyframedMotion', 'scriptedCameras'].includes(name)) continue
         Object.assign(prim, { [name]: structuredClone(value) })
       }
+      prim.createdAt = source.createdAt + (this.clock.startUnixTime - copy.clock.startUnixTime) * 1000
       // A prim keeps its maker when another avatar gets the copy; an object in a prim's contents has no owner yet.
       if (this.owner !== NULL_KEY && copy.owner !== this.owner) prim.madeBy ??= source.creator
       // Copy KFM state only (never live clock subscriptions), retaining frames for scripted derez.
@@ -1205,7 +1208,7 @@ export class Linkset {
         : this.prims.find((p) => p.linkNumber === link)
     if (!prim) throw new Error(`touch: no prim with link number ${link}`)
     const root = this.prims[0]!
-    for (const s of new Set([...prim.scripts, ...root.scripts])) if (s.running && !s.waitsToStart) s.start()
+    for (const s of new Set([...prim.scripts, ...root.scripts])) if (s.running && !s.waitsToStart && !s.rezHeld) s.start()
     const avatar = opts.avatar ?? { key: this.owner, name: '' }
     const by = avatar.key.toLowerCase()
     const detected: DetectedEntry[] = [
@@ -1335,7 +1338,8 @@ export class Linkset {
   settle(scripts: ReadonlyArray<Script>): void {
     const pending = this.clock.pendingEvents()
     // An event a handler raised waits for a later frame: the call doesn't wait for it.
-    const goals = scripts.map(script => ({
+    // A script a rez hold keeps from starting runs nothing until the release.
+    const goals = scripts.filter(script => !script.rezHeld).map(script => ({
       script,
       completed: script.clockView.completedHandlers + Number(script.wakeAt !== undefined) +
         pending.filter(e => e.target === script && e.at <= this.clock.now && script.handles(e.event)).length,
