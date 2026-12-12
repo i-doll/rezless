@@ -289,8 +289,8 @@ function raiseHeldTouches(clock: LinksetClock): void {
   }
 }
 
-/** The `touch_end` entries of clicks pressed while a handler was running. */
-const endsOfClicksInHandler = new WeakSet<DetectedEntry>()
+/** Each script's `touch_end` entries of clicks pressed while one of its handlers was running. */
+const endsOfClicksInHandler = new WeakMap<Script, WeakSet<DetectedEntry>>()
 
 /**
  * Leave stuck the clicks pressed while a handler was running whose waiting `touch_end` an SLua
@@ -300,7 +300,7 @@ const endsOfClicksInHandler = new WeakSet<DetectedEntry>()
 export function stickDroppedClicks(s: Script, ends: ReadonlyArray<QueuedEvent>): void {
   for (const d of ends.flatMap(detectedIn)) {
     const by = d.key?.toLowerCase()
-    if (by === undefined || !endsOfClicksInHandler.has(d) || s.heldClicks.has(by)) continue
+    if (by === undefined || !endsOfClicksInHandler.get(s)?.has(d) || s.heldClicks.has(by)) continue
     s.heldClicks.set(by, { detected: [d], repeating: true, touched: true, lastTouch: [d], released: true, dueAt: s.linkset.clock.now + repeatMs(s) })
     repeater(s.linkset.clock).scripts.add(s)
   }
@@ -1278,7 +1278,10 @@ export class Linkset {
       // Every click emits at least one `touch` unless touch_start changed state or `touch` was already running.
       if (!click.touched && click.repeating && s.handlerEvent !== 'touch') scheduleTouch(s, 'touch', click.detected)
       const ends = now(click.detected)
-      if (click.pressedInHandler) for (const d of ends) endsOfClicksInHandler.add(d)
+      if (click.pressedInHandler) {
+        if (!endsOfClicksInHandler.has(s)) endsOfClicksInHandler.set(s, new WeakSet())
+        for (const d of ends) endsOfClicksInHandler.get(s)!.add(d)
+      }
       scheduleTouch(s, 'touch_end', ends)
     }
     armTouches(this.clock)

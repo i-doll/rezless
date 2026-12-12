@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { loadScript } from '../src/index.js'
+import { loadLinkset, loadScript } from '../src/index.js'
 
 // Measured on Aditi, SLua Tideland, 2026-12-11. Each probe was a box holding one script (LSL
 // compiled to Mono, or SLua). Touching it ran the probe; a timer reported the counts a few
@@ -391,3 +391,27 @@ end)`
 })
 
 const te = (s: { global(name: string): unknown }) => s.global('te')
+
+it("one script's sleep does not stick a click for another script that drops its touch_end", async () => {
+  // Follows from the measured rule above: a click sticks only for a script whose handler was
+  // running when it was pressed. Here the second click comes while a sibling script sleeps.
+  const { linkset, scripts } = await loadLinkset({ prims: [{ scripts: [
+    { name: 'sleeper', source: { source: 'n = 0\nLLEvents:on("touch_start", function(d) n += 1 if n == 1 then ll.Sleep(5) end end)', filename: 'sleeper.luau' } },
+    { name: 'idle', source: { source: `ts, tt = 0, 0
+local function hEnd(d) end
+LLEvents:on("touch_end", hEnd)
+LLEvents:on("touch", function(d) tt += 1 end)
+LLEvents:on("touch_start", function(d)
+  ts += 1
+  if ts == 2 then LLEvents:off("touch_end", hEnd) LLEvents:on("touch_end", hEnd) end
+end)`, filename: 'idle.luau' } },
+  ] }] })
+  linkset.startAll()
+  linkset.advanceTime(500)
+  linkset.press(1)
+  linkset.release()
+  linkset.advanceTime(1_000)
+  linkset.touch(1)
+  linkset.advanceTime(10_000)
+  expect([scripts.idle!.global('ts'), scripts.idle!.global('tt')]).toEqual([2, 2])
+})
