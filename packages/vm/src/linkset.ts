@@ -238,10 +238,28 @@ function makesNewClick(s: Script, started: number): boolean {
   return makes
 }
 
+/** When each script's touch_start began, if it spun before a detach: the wear forgets the spin itself. */
+const spunTouchStarts = new WeakMap<Script, number>()
+
+/** Note that the touch_start on `s` that began at `started` spun before a detach. */
+export function touchStartSpun(s: Script, started: number): void {
+  spunTouchStarts.set(s, started)
+}
+
+/** Whether the touch_start on `s` that began at `started` has spun. */
+const touchStartHasSpun = (s: Script, started: number) => s.spunSince(started) || spunTouchStarts.get(s) === started
+
+/** The avatars whose clicks on `s` were held as its handler began at `started`. */
+export function heldAsBegan(s: Script, started: number): Set<string> {
+  return new Set(keptClicks(s).filter((c) => (c.pressedAt ?? Infinity) <= started + 1e-6 && (c.releasedAt === undefined || c.releasedAt > started + 1e-6))
+    .flatMap((c) => c.detected.map((d) => d.key.toLowerCase())))
+}
+
 /** Keep the new click of the touch_start on `s` that began at `from` once a wear moves its start to `to`. */
 export function handlerMoved(s: Script, from: number, to: number): void {
   const known = newClickHandlers.get(s)
   if (known?.at === from) newClickHandlers.set(s, { ...known, at: to })
+  if (spunTouchStarts.get(s) === from) spunTouchStarts.set(s, to)
   for (const click of recentClicks.get(s) ?? []) if (click.again === from) click.again = to
 }
 
@@ -1301,7 +1319,9 @@ export class Linkset {
         (s.language === 'slua' && first && started !== undefined && !s.handlerEvent?.startsWith('touch') && s.spunSince(started) ? 'merged' : false)
       // Clicks pressed while a touch_start runs for a click that ended before it began make one
       // new click, which waits behind that click's touch_end.
-      const again = s.handlerEvent === 'touch_start' && makesNewClick(s, started!)
+      // So do clicks pressed in the sleep after a touch_start spun, while no click outside the new click is held.
+      const heldApart = [...s.heldClicks].some(([k, c]) => k !== by && !c.released && !c.cut && c.again !== started)
+      const again = s.handlerEvent === 'touch_start' && (makesNewClick(s, started!) || !heldApart && !s.busy && touchStartHasSpun(s, started!))
       if (!s.heldClicks.has(by) && !crowded) {
         scheduleTouch(s, 'touch_start', detected, again ? { again } : late ? { late } : undefined)
       }
