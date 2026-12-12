@@ -2032,7 +2032,10 @@ export class Script {
   private sluaOwnBuiltin(name: string, callArgs: LslValue[]): BuiltinImpl | undefined {
     if (name === 'llGetTime') return () => toMicroseconds(this.clockView.elapsedSeconds())
     // Called with the call's own arguments, SLua's function reads them as the script passed them.
-    if (WRAPPED.has(name)) return (_ctx, args) => this.slua!.callNative(args === callArgs ? undefined : args)
+    if (WRAPPED.has(name)) {
+      const native = this.slua!.nativeCaller()
+      return (_ctx, args) => native(args === callArgs ? undefined : args)
+    }
     // Memory is the VM's own count, answered through the usual dispatch (logging, llDie, removal).
     return this.sluaMemoryBuiltin(name)
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { loadLinkset, ScriptError, SluaRuntimeError, World } from '../src/index.js'
-import type { CallContext } from '../src/index.js'
+import type { CallContext, LslValue, Vector } from '../src/index.js'
 
 type Language = 'lsl' | 'slua'
 
@@ -275,6 +275,36 @@ describe('callOriginal for SLua\'s own list functions', () => {
     s.mock('llGetListEntryType', (ctx) => (ctx.callOriginal() as number) + 1)
     s.start()
     expect(s.global('out')).toBe('number:3')
+  })
+
+  it('answers with SLua\'s answer as the mock changed it', async () => {
+    const list = await listCall('ll.List2List({2.1, 3}, 1, 2)')
+    list.mock('llList2List', (ctx) => {
+      const answer = ctx.callOriginal() as LslValue[]
+      answer.push('x')
+      return answer
+    })
+    list.start()
+    expect(list.global('out')).toBe('{number:2.1,number:3,string:x}')
+    const vector = await listCall('ll.List2Vector({vector(1, 2, 3)}, 1)')
+    vector.mock('llList2Vector', (ctx) => {
+      const answer = ctx.callOriginal() as Vector
+      answer.x = 9
+      return answer
+    })
+    vector.start()
+    expect(vector.global('out')).toBe('vector:<9, 2, 3>')
+  })
+
+  it('raises an error when a mock runs another call\'s original', async () => {
+    const s = await listCall('ll.List2String({"a"}, ll.GetListLength({1}))')
+    let saved: CallContext | undefined
+    s.mock('llGetListLength', (ctx) => {
+      saved = ctx
+      return 1
+    })
+    s.mock('llList2String', () => saved!.callOriginal())
+    expect(() => s.start()).toThrow(/only run SLua's own function while its mock answers the call/)
   })
 
   it('raises the error SLua\'s own function raises, which the script can catch', async () => {

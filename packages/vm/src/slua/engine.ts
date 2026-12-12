@@ -12,6 +12,7 @@
  * asset a list result names by key is a uuid there too.
  */
 import { readFileSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
 import type { LslType, LslValue, Rotation, Vector } from '../values/types.js'
 import { isRotation, toFloat32Value, toInt32 } from '../values/types.js'
 import { listElementTypes, luaResultKind, markLuaList, typedList } from '../values/list-types.js'
@@ -251,8 +252,15 @@ interface WrappedCall {
   readonly spec: BuiltinSpec
   readonly compat: boolean
   readonly nargs: number
-  answer?: { readonly value: LslValue | undefined; readonly slot: number } | undefined
+  /** SLua's answer as the mock got it, a copy to tell whether the mock changed it, and its stack slot. */
+  answer?: { readonly value: LslValue | undefined; readonly copy: LslValue | undefined; readonly slot: number } | undefined
   error?: SluaFunctionError | undefined
+}
+
+/** Whether a mock's answer is SLua's own, unchanged. */
+function ownAnswer(call: WrappedCall, value: LslValue | undefined): boolean {
+  const answer = call.answer
+  return answer !== undefined && answer.value === value && isDeepStrictEqual(value, answer.copy)
 }
 
 const utf8 = new TextEncoder()
@@ -572,9 +580,8 @@ export class SluaEngine {
     if (result.delayMs !== null) this.sleepMs = (this.sleepMs ?? 0) + result.delayMs
     if (result.delayMs !== null || result.busyMs !== null) this.x.rz_request_break(this.s)
     // A mock that returns SLua's own answer returns it as SLua gave it.
-    const answer = wrappedCall?.answer
-    if (answer && answer.value === result.value) {
-      this.x.rz_pushvalue(L, answer.slot)
+    if (wrappedCall && ownAnswer(wrappedCall, result.value)) {
+      this.x.rz_pushvalue(L, wrappedCall.answer!.slot)
       return 1
     }
     return this.pushResult(L, spec, compat, args, result.value)
@@ -582,17 +589,21 @@ export class SluaEngine {
 
   /** Whether `value` is the answer SLua's own function last gave the wrapped call the host is answering. */
   isOwnAnswer(value: LslValue | undefined): boolean {
-    const answer = this.wrappedCall?.answer
-    return answer !== undefined && answer.value === value
+    return this.wrappedCall !== null && ownAnswer(this.wrappedCall, value)
   }
 
   /**
-   * In a mock of one of SLua's own list functions: run SLua's function with
-   * the call's own arguments, or with `given` as a script would pass them.
+   * In a mock of one of SLua's own list functions: what runs SLua's function
+   * for this call, with the call's own arguments, or with `given` as a script
+   * would pass them.
    */
-  callNative(given?: ReadonlyArray<LslValue>): LslValue | undefined {
+  nativeCaller(): (given?: ReadonlyArray<LslValue>) => LslValue | undefined {
     const call = this.wrappedCall
-    if (!call) throw new Error("ctx.callOriginal can only run SLua's own function while its mock answers the call")
+    return (given) => this.callNative(call, given)
+  }
+
+  private callNative(call: WrappedCall | null, given?: ReadonlyArray<LslValue>): LslValue | undefined {
+    if (!call || call !== this.wrappedCall) throw new Error("ctx.callOriginal can only run SLua's own function while its mock answers the call")
     const { L, spec, compat } = call
     const x = this.x
     // Only the last answer or error is kept.
@@ -611,7 +622,7 @@ export class SluaEngine {
     }
     if (x.rz_call_native(this.s, L, given ? Math.min(given.length, wanted) : wanted) !== Status.Ok) throw (call.error = new SluaFunctionError(this.scratch()))
     const value = this.read(L, -1)?.value
-    call.answer = { value, slot: x.rz_gettop(L) }
+    call.answer = { value, copy: this.read(L, -1)?.value, slot: x.rz_gettop(L) }
     return value
   }
 
