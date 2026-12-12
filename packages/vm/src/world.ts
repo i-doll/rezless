@@ -195,7 +195,7 @@ export interface RegionSettings {
   readonly flags?: number
   /** llGetRegionAgentCount and SIM_STAT_AGENT_COUNT. Default 1. */
   readonly agentCount?: number
-  /** llGetRegionFPS and SIM_STAT_PHYSICS_FPS. Default 45. */
+  /** llGetRegionFPS and SIM_STAT_PHYSICS_FPS, a finite number from 0. Default 45. */
   readonly fps?: number
   /**
    * llGetRegionTimeDilation, from 0.0 (full dilation) to 1.0 (none). Default 1.0.
@@ -284,6 +284,10 @@ export const newEnvironmentChanges = (): EnvironmentChanges => ({ tracks: new Ma
 export function frameCount(region: Pick<Region, 'fps' | 'frames'>, now: number): number {
   const { at, count } = region.frames ?? { at: 0, count: 0 }
   return count + ((now - at) * (region.fps ?? 45)) / 1000
+}
+
+function checkFps(region: string, fps: number) {
+  if (!(Number.isFinite(fps) && fps >= 0)) throw new Error(`World: region '${region}' fps must be a finite number from 0, got ${fps}`)
 }
 
 function checkTimeDilation(region: string, timeDilation: number): void {
@@ -1153,6 +1157,7 @@ export class World {
 
   addRegion(name: string, corner: RegionCorner, settings: RegionSettings = {}): void {
     if (settings.timeDilation !== undefined) checkTimeDilation(name, settings.timeDilation)
+    if (settings.fps !== undefined) checkFps(name, settings.fps)
     this.regions.set(name, { ...settings, name, corner, environmentChanges: newEnvironmentChanges(),
       terrainEdits: new Map(), groundTextures: new Map(), groundTextureCalls: [] })
   }
@@ -1167,7 +1172,7 @@ export class World {
   /** Change what llGetRegionFPS and SIM_STAT_PHYSICS_FPS report in region `name` from now on. */
   setRegionFps(name: string, fps: number): void {
     const region: { fps?: number } & Pick<Region, 'frames'> = this.region(name)
-    if (!(Number.isFinite(fps) && fps >= 0)) throw new Error(`World: region '${name}' fps must be a finite number from 0, got ${fps}`)
+    checkFps(name, fps)
     region.frames = { at: this.clock.now, count: frameCount(this.region(name), this.clock.now) }
     region.fps = fps
   }
