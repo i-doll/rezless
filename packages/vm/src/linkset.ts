@@ -210,7 +210,7 @@ function armTouches(clock: LinksetClock): void {
   })
 }
 
-/** The clicks on each script that were held or let go since its last handler ended. */
+/** The clicks on each script still held, and the last ones let go. */
 const recentClicks = new WeakMap<Script, HeldTouch[]>()
 
 /** Whether `click` belongs to the new click of the touch_start running now. */
@@ -1262,9 +1262,10 @@ export class Linkset {
         (s.language === 'slua' && first && started !== undefined && !s.handlerEvent?.startsWith('touch') && s.spunSince(started) ? 'merged' : false)
       // Clicks pressed while a touch_start runs for a click that ended before it began make one
       // new click, which waits behind that click's touch_end.
-      const since = s.clockView.lastEndedAt - 1e-6
       const holds = new Set(s.heldClicks.values())
-      const recent = (recentClicks.get(s) ?? []).filter((c) => c.releasedAt === undefined ? holds.has(c) : c.releasedAt >= since)
+      const known = recentClicks.get(s) ?? []
+      // Clicks still held, and the last few let go: enough to tell whether one was held as the handler began.
+      const recent = [...known.filter((c) => c.releasedAt === undefined && holds.has(c)), ...known.filter((c) => c.releasedAt !== undefined).slice(-8)]
       recentClicks.set(s, recent)
       const again = s.handlerEvent === 'touch_start' &&
         recent.some((c) => c.releasedAt !== undefined && c.releasedAt <= started! + 1e-6) &&

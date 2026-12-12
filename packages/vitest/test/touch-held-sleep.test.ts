@@ -390,12 +390,13 @@ describe('two avatars clicking while a handler sleeps', () => {
   // time; i doll and fivebot clicked it, LSL (Mono) and SLua alike, each case 2 runs of 2 unless
   // given. A quick click is a press and an immediate release, both before its touch_start ran.
   describe('clicks while a touch_start runs for a click that ended before it began', () => {
-    /** o, y: a quick click by i doll or fivebot; i, f: press; I, F: release; V: detach and wear. */
-    type Click = 'o' | 'y' | 'i' | 'I' | 'f' | 'F' | 'V'
+    /** o, y: a quick click by i doll or fivebot; i, f: press; I, F: release; V: detach and wear; X: a timer that sleeps 3 s. */
+    type Click = 'o' | 'y' | 'i' | 'I' | 'f' | 'F' | 'V' | 'X'
     const lsl = (sleep: number, twice: boolean, end: boolean) => `list got; integer n;
       string who(integer k) { string w; integer i; for (i = 0; i < k; ++i) w += llGetSubString(llDetectedName(i), 0, 0); return w; }
       default {
         attach(key k) { if (k) got += "A"; else got += "a"; }
+        timer() { got += "X"; llSleep(3); }
         touch_start(integer k) { got += "S" + who(k); if (++n == 1) { llSleep(${sleep});${twice ? ` llSleep(${sleep});` : ''} } }
         touch(integer k) { if (llList2String(got, -1) != "T" + who(k)) got += "T" + who(k); }
         ${end ? 'touch_end(integer k) { got += "E" + who(k); }' : ''}
@@ -404,6 +405,7 @@ describe('two avatars clicking while a handler sleeps', () => {
       local n = 0
       local function who(d) local w = "" for i = 1, #d do w = w .. string.sub(d[i]:getName(), 1, 1) end return w end
       LLEvents:on("attach", function(k) table.insert(got, if k ~= uuid("") then "A" else "a") end)
+      LLEvents:on("timer", function() table.insert(got, "X"); ll.Sleep(3) end)
       LLEvents:on("touch_start", function(d) table.insert(got, "S" .. who(d)); n += 1; if n == 1 then ll.Sleep(${sleep})${twice ? `; ll.Sleep(${sleep})` : ''} end end)
       LLEvents:on("touch", function(d) if got[#got] ~= "T" .. who(d) then table.insert(got, "T" .. who(d)) end end)
       ${end ? 'LLEvents:on("touch_end", function(d) table.insert(got, "E" .. who(d)) end)' : ''}`
@@ -421,7 +423,10 @@ describe('two avatars clicking while a handler sleeps', () => {
         linkset.advanceTime(at - now)
         now = at
         const avatar = 'oiI'.includes(step) ? IDOLL : FIVEBOT
-        if (step === 'V') {
+        if (step === 'X') {
+          linkset.clock.schedule(s, linkset.clock.now, 'timer')
+          linkset.drainQueue()
+        } else if (step === 'V') {
           linkset.detachFromAvatar()
           linkset.attachToAvatar(linkset.owner, 1)
         } else if (step === 'o' || step === 'y') {
@@ -499,6 +504,19 @@ describe('two avatars clicking while a handler sleeps', () => {
         for (const steps of [{ 1000: 'o', 4000: 'o' }, { 1000: 'o' }, { 4000: 'o' }] as const) {
           expect(await clicks(lang, 3, { 0: 'o', ...steps }, true, false)).toBe('Si Ti Si')
         }
+      }
+    })
+
+    it('makes the new click for a click let go while another handler slept', async () => {
+      // In-world: a timer handler slept 3 s; i doll clicked 1 s in; its touch_start then slept 3 s
+      // twice, i doll clicked in the first of those sleeps and fivebot in the second -> the timer,
+      // the first click, then one touch_start, touch and touch_end listing i doll, then fivebot;
+      // i doll alone clicking in the first sleep -> one more click for i doll; neither -> only the
+      // first click, 1 run. The SLua probe's timer was an LLTimers:once callback.
+      for (const lang of ['lsl', 'slua'] as const) {
+        expect(await clicks(lang, 3, { 0: 'X', 1000: 'o', 4500: 'o', 7500: 'y' }, true)).toBe('X Si Ti Ei Sif Tif Eif')
+        expect(await clicks(lang, 3, { 0: 'X', 1000: 'o', 4500: 'o' }, true)).toBe('X Si Ti Ei Si Ti Ei')
+        expect(await clicks(lang, 3, { 0: 'X', 1000: 'o' }, true)).toBe('X Si Ti Ei')
       }
     })
 
