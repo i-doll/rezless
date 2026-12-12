@@ -73,10 +73,10 @@ export function stringify(r: EvalResult): string {
   }
 }
 
-/** LSL `(integer)float`: truncate; out of range, NaN and infinity give -2147483648. */
+/** LSL `(integer)float`: truncate, never to -0; out of range, NaN and infinity give -2147483648. */
 export function floatToInteger(n: number): number {
   const t = Math.trunc(n)
-  return t >= -2147483648 && t <= 2147483647 ? t : -2147483648
+  return t >= -2147483648 && t <= 2147483647 ? t + 0 : -2147483648
 }
 
 /**
