@@ -93,6 +93,7 @@ import { listElementType } from './values/list-types.js'
 import type { InventoryItem } from './inventory.js'
 import { InventoryType, isEmptyNotecard } from './inventory.js'
 import { truncateUtf8 } from './values/utf8.js'
+import { floatToInteger } from './values/coerce.js'
 import type { Prim } from './prim.js'
 import { physicsSwitched } from './builtins/motion.js'
 
@@ -851,14 +852,11 @@ const f32 = Math.fround
 /** Second Life's range limit. An invalid value passes through it unchanged. */
 const limit = (v: number, min: number, max: number) => (v < min ? min : v > max ? max : v)
 
-/** A float cast to a 32-bit integer, so never -0; an invalid value and anything out of range give the lowest one. */
-const toInt32 = (v: number) => (v > -2147483649 && v < 2147483648 ? Math.trunc(v) + 0 : -2147483648)
-
 /** Profile cuts and hollow are kept in steps of 0.00001, cut off toward zero. */
-const toHundredThousandths = (v: number) => f32(toInt32(f32(v * 100000)) / 100000)
+const toHundredThousandths = (v: number) => f32(floatToInteger(f32(v * 100000)) / 100000)
 
 /** Normal and specular map repeats, offsets and rotation are kept in steps of 0.0001, cut off toward zero. */
-const toTenThousandths = (v: number) => f32(toInt32(f32(v * 10000)) / 10000)
+const toTenThousandths = (v: number) => f32(floatToInteger(f32(v * 10000)) / 10000)
 
 /** A normal or specular map's repeats are -100 to 100, its offsets 0 to 1 and its rotation 0 to two pi. */
 function storedMap(rules: ReadonlyArray<LslValue>, cursor: number) {
