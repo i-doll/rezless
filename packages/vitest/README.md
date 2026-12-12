@@ -907,6 +907,10 @@ again: each script gets `on_rez(0)` and then `attach`, with its variables and
 permissions kept, and every prim has a new key. Each returns `false` when the
 avatar is already logged off or on. `linkset.attachToAvatar` throws for an
 avatar that is logged off.
+`world.avatars` lists only the avatars that are logged on, and
+`world.loggedOffAvatars` the others, in the order they logged off.
+`world.avatarByKey(key)` finds an avatar in either list, ignoring the case of
+the key, and returns `undefined` for a key it does not know.
 
 Sitting plays `sit`, or `sit_ground_constrained` on the ground. On a sit
 target the avatar's local position is the target offset plus `<0, 0, 0.4>`,

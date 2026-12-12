@@ -397,3 +397,44 @@ describe('asking whether a logged-off avatar is online', () => {
     expect(ask.global('answers')).toEqual(['1'])
   })
 })
+
+describe('finding logged-off avatars', () => {
+  it('lists an avatar under loggedOffAvatars while it is logged off, in logoff order', async () => {
+    const f = await fixture()
+    const owner = f.world.avatarByKey(OWNER)!
+    expect(f.world.loggedOffAvatars).toEqual([])
+    f.world.logOffAvatar(f.captive)
+    f.world.logOffAvatar(owner)
+    expect(f.world.loggedOffAvatars).toEqual([f.captive, owner])
+    expect(f.world.avatars).not.toContain(f.captive)
+    f.world.logOnAvatar(f.captive)
+    expect(f.world.loggedOffAvatars).toEqual([owner])
+    expect(f.world.avatars).toContain(f.captive)
+  })
+
+  it('finds an avatar by key whether it is logged on or off, in any case', async () => {
+    const f = await fixture()
+    expect(f.world.avatarByKey(CAPTIVE)).toBe(f.captive)
+    f.world.logOffAvatar(f.captive)
+    expect(f.world.avatarByKey(CAPTIVE)).toBe(f.captive)
+    expect(f.world.avatarByKey(CAPTIVE.toUpperCase())).toBe(f.captive)
+    expect(f.world.avatarByKey('cccccccc-cccc-4ccc-8ccc-cccccccccccc')).toBeUndefined()
+  })
+
+  it('logs on the avatar avatarByKey finds, with its outfit', async () => {
+    const f = await fixture()
+    f.world.logOffAvatar(f.captive)
+    f.advance(30_000)
+    expect(f.world.logOnAvatar(f.world.avatarByKey(CAPTIVE)!)).toBe(true)
+    f.advance(2200)
+    expect(f.wornSeen()).toEqual(['on_rez', 0, PERMISSION_ATTACH, SIZE, 'attach', CAPTIVE])
+    expect(f.world.loggedOffAvatars).toEqual([])
+  })
+
+  it('does not hand out a copy that changes the world', async () => {
+    const f = await fixture()
+    f.world.logOffAvatar(f.captive)
+    ;(f.world.loggedOffAvatars as unknown[]).length = 0
+    expect(f.world.loggedOffAvatars).toEqual([f.captive])
+  })
+})
