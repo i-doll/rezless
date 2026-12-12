@@ -391,7 +391,7 @@ describe('two avatars clicking while a handler sleeps', () => {
   // given. A quick click is a press and an immediate release, both before its touch_start ran.
   describe('clicks while a touch_start runs for a click that ended before it began', () => {
     /** o, y: a quick click by i doll or fivebot; i, f: press; I, F: release; V: detach; W: wear again; K: take and rez again; X: a timer that sleeps 3 s. */
-    type Click = 'o' | 'y' | 'i' | 'I' | 'f' | 'F' | 'V' | 'W' | 'K' | 'J' | 'X'
+    type Click = 'o' | 'y' | 'i' | 'I' | 'f' | 'F' | 'V' | 'W' | 'K' | 'J' | 'k' | 'X'
     const lsl = (sleep: number, twice: boolean, end: boolean, spin = false, pre = 0) => `list got; integer n;
       string who(integer k) { string w; integer i; for (i = 0; i < k; ++i) w += llGetSubString(llDetectedName(i), 0, 0); return w; }
       default {
@@ -416,7 +416,7 @@ describe('two avatars clicking while a handler sleeps', () => {
      */
     async function clicks(lang: 'lsl' | 'slua', sleep: number, steps: Record<number, Click>, twice = false, end = true, spin = 0, pre = 0) {
       const source = lang === 'lsl' ? lsl(sleep, twice, end, !!spin, pre) : slua(sleep, twice, end, !!spin, pre)
-      const world = Object.values(steps).some((step) => step === 'K' || step === 'J') ? new World() : undefined
+      const world = Object.values(steps).some((step) => step === 'K' || step === 'J' || step === 'k') ? new World() : undefined
       world?.addRegion('home', { x: 0, y: 0 })
       const owner = world?.addAvatar({ region: 'home', key: IDOLL.key, username: 'i.doll' })
       const loaded = await loadLinkset({ owner: IDOLL.key, ...(world && { world, region: 'home' }), prims: [{ scripts: [{ name: 's', source: { source, filename: `s.${lang === 'slua' ? 'luau' : 'lsl'}` } }] }] })
@@ -436,12 +436,13 @@ describe('two avatars clicking while a handler sleeps', () => {
           linkset.drainQueue()
         } else if (step === 'V') linkset.detachFromAvatar()
         else if (step === 'W') linkset.attachToAvatar(linkset.owner, 1)
-        else if (step === 'K' || step === 'J') {
-          // J copies the saved object once more before the rez, as giving it to another owner does.
+        else if (step === 'K' || step === 'J' || step === 'k') {
+          // J copies the saved object once more before the rez, as giving it to another owner does; k wears it.
           const taken = step === 'J' ? linkset.copy().copy() : linkset.copy()
           linkset.remove()
           seedRlvInventory(owner!, { sharedRootId: null, entries: [{ id: 'taken', kind: 'item', parentId: null, name: 'probe', object: taken, assetType: 'object' }] })
           linkset = world!.attemptAvatarRez(owner!, 'taken', { x: 1, y: 2, z: 3 }).object!
+          if (step === 'k') linkset.attachToAvatar(linkset.owner, 1)
           s = linkset.allScripts()[0]!
         } else if (step === 'o' || step === 'y') {
           linkset.press(0, { avatar })
@@ -815,6 +816,17 @@ describe('two avatars clicking while a handler sleeps', () => {
       it('runs i doll\'s click, then fivebot\'s, after a take and rez of a touch_start that only slept', async () => {
         expect(await clicks('lsl', 10.5, { 0: 'i', 2100: 'I', 3500: 'K', 4500: 'y' })).toBe('Si Ti Ei Sf Tf Ef')
         expect(await clicks('slua', 10.5, { 0: 'i', 2100: 'I', 3500: 'K', 4500: 'y' })).toBe('Si Ei Ti Sf Ef')
+      })
+
+      // In-world (Aditi, SLua Tideland, 2026-12-12): the probe rezzed, its first touch_start spun
+      // 3 s, i doll held its click 2.1 s, took the probe about 4 s in and wore it, the probe
+      // detached itself about 3.5 s later and was worn again 0.5 s after, and fivebot clicked 1 s
+      // after that -> the orders below; in SLua fivebot's click keeps its touch, as after two
+      // detaches. 2 runs of 2 each.
+      it('counts a take and a detach as two carries', async () => {
+        const steps: Record<number, Click> = { 0: 'i', 2100: 'I', 3500: 'k', 7500: 'V', 8000: 'W', 9000: 'y' }
+        expect(await clicks('lsl', 14, steps, false, true, 3000)).toBe('Si Ti Ei A a A Sf Tf Ef')
+        expect(await clicks('slua', 14, steps, false, true, 3000)).toBe('Si a A Ti Ei A Sf Tf Ef')
       })
 
       it('counts a copy of the taken object as no further take', async () => {
