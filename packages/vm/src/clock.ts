@@ -289,14 +289,13 @@ function lateIn(events: ReadonlyArray<QueuedEvent>): (e: QueuedEvent) => boolean
 function touchGroup(parts: ReadonlyArray<TouchPart>, first: QueuedEvent): QueuedEvent[] {
   type Clicks = Map<string, Partial<Record<TouchKind, TouchPart>>>
   const clicks: Clicks = new Map()
-  // A click pressed again while its avatar's own touch_start runs waits as a click of its own,
-  // behind the first; later clicks by that avatar merge into it.
+  // Clicks pressed while a touch_start runs for a click that ended before it began wait as one
+  // click behind it.
   const again: Clicks = new Map()
   // The rules follow the order the events are in; the times only order each merged event's list.
   for (const part of parts) {
     const by = part.entry.key!.toLowerCase()
-    if (part.again && clicks.has(by) && !again.has(by)) again.set(by, {})
-    const into = again.has(by) ? again : clicks
+    const into = part.again ? again : clicks
     const click = into.get(by) ?? {}
     into.set(by, click)
     if (part.kind === 'touch_start') {
@@ -319,7 +318,7 @@ function touchGroup(parts: ReadonlyArray<TouchPart>, first: QueuedEvent): Queued
 const TOUCH_EVENTS: ReadonlySet<string> = new Set(TOUCH_KINDS)
 /** Marks a touch_start waiting behind another avatar's touch_end. */
 export const LATE_TOUCH_START = '__late'
-/** Marks the touch events of a click pressed again while its avatar's own touch_start runs. */
+/** Marks the touch events of a click pressed while a touch_start runs for a click that ended before it began. */
 export const TOUCH_AGAIN = '__again'
 /** Marks a touch moved ahead of an earlier touch_start: it keeps that place. */
 const TOUCH_AHEAD = '__ahead'
@@ -1090,7 +1089,8 @@ export class LinksetClock {
     const contact = (e: QueuedEvent) => e.busy === true && COLLISION_EVENTS.has(e.event) && this.heldBack(e, since)
     const contactStays = waited.some((e) => contact(e) && waiting.has(kind(e)))
     // Clicks held back behind a carried click stay behind later wake events.
-    const held = waited.filter((e) => this.heldBack(e, since) && !waiting.has(kind(e)) && !(contactStays && contact(e)) && !e.carried?.behind)
+    // A click made in a touch_start that runs for an ended click stays held to the handler's end.
+    const held = waited.filter((e) => this.heldBack(e, since) && !waiting.has(kind(e)) && !(contactStays && contact(e)) && !e.carried?.behind && !e.payload[TOUCH_AGAIN])
     const isRaised = (e: QueuedEvent) => queued !== undefined && e.target === script && !queued.has(e)
     const raised = this.queue.filter(isRaised)
     if (!held.length && !raised.length) return
