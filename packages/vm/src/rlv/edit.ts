@@ -294,9 +294,14 @@ export function attemptAvatarRez(world: World, avatar: WorldAvatar, itemId: stri
   const object = definition.copy({ world, region: avatar.region, owner: avatar.key })
   // In-world: every prim of a linkset rezzed from a gift read the item's base and owner masks,
   // copyable or not (no-copy, full, no-modify and no-transfer gifts), and kept them after unlinking.
+  // Rezzed by the owner who took it, each prim kept its own base and owner masks, even from a
+  // no-copy or no-transfer item. Either way every prim read the item's next-owner mask.
   if (item.content) {
-    const { base, owner } = item.content.permMask
-    for (const prim of object.prims) prim.permMask = { ...prim.permMask, base: prim.permMask.base & base, owner: prim.permMask.owner & owner }
+    const { base, owner, next } = item.content.permMask
+    const gift = definition.owner.toLowerCase() !== avatar.key.toLowerCase()
+    for (const prim of object.prims) prim.permMask = gift
+      ? { ...prim.permMask, base: prim.permMask.base & base, owner: prim.permMask.owner & owner, next }
+      : { ...prim.permMask, next }
   }
   object.prims[0]!.params.position = { ...position }
   object.setTemporary(object.prims[0]!.params.tempOnRez)
