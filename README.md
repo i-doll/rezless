@@ -1115,8 +1115,9 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   SLua doesn't deliver are refused, as in SLua. Removing the last handler for
   `linkset_data`, `link_message`, `touch_start`, `touch` or `touch_end`, with
   `LLEvents:off` or by a `LLEvents:once` handler running, drops those events
-  already queued. A click whose `touch_end` is dropped stays stuck: the script
-  gets `touch` every frame until the avatar clicks again. `ll.GetTime`, `os.clock`
+  already queued. When the dropped `touch_end` belongs to a click
+  pressed while a handler was running, that click stays stuck: the script gets
+  `touch` every frame until the avatar clicks again. `ll.GetTime`, `os.clock`
   and `LLTimers` share one clock, which restarts on a reset. A mock of
   `llGetTime` answers `ll.GetTime` and `llcompat.GetTime`, as it answers
   `llGetTime` in LSL; `os.clock` and `LLTimers` keep the script's

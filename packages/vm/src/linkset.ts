@@ -99,6 +99,8 @@ export interface HeldTouch {
   repeating: boolean
   /** When it was pressed, if the handler was busy then. */
   pressedBusy?: number
+  /** Whether it was pressed while a handler was running. */
+  pressedInHandler?: boolean
   /** Whether it was pressed in the sleep after the running handler spun, while another avatar held a click. */
   afterSpin?: boolean
   /** Whether it has raised a `touch` yet. */
@@ -287,14 +289,18 @@ function raiseHeldTouches(clock: LinksetClock): void {
   }
 }
 
+/** The `touch_end` entries of clicks pressed while a handler was running. */
+const endsOfClicksInHandler = new WeakSet<DetectedEntry>()
+
 /**
- * Leave stuck the clicks whose waiting `touch_end` an SLua script dropped by removing its last
- * handler: it gets `touch` for them until the avatar's next click, whose release ends it.
+ * Leave stuck the clicks pressed while a handler was running whose waiting `touch_end` an SLua
+ * script dropped by removing its last handler: it gets `touch` for them until the avatar's next
+ * click, whose release ends it.
  */
 export function stickDroppedClicks(s: Script, ends: ReadonlyArray<QueuedEvent>): void {
   for (const d of ends.flatMap(detectedIn)) {
     const by = d.key?.toLowerCase()
-    if (by === undefined || s.heldClicks.has(by)) continue
+    if (by === undefined || !endsOfClicksInHandler.has(d) || s.heldClicks.has(by)) continue
     s.heldClicks.set(by, { detected: [d], repeating: true, touched: true, lastTouch: [d], released: true, dueAt: s.linkset.clock.now + repeatMs(s) })
     repeater(s.linkset.clock).scripts.add(s)
   }
@@ -1242,7 +1248,7 @@ export class Linkset {
       if (!presses.has(s)) presses.set(s, new Map())
       presses.get(s)!.set(by, this.clock.now)
       const afterSpin = held && !s.busy && started !== undefined && s.spunSince(started)
-      const click: HeldTouch = { detected, repeating: true, touched: false, released: false, dueAt, ...(s.busy && { pressedBusy: this.clock.now }), ...(afterSpin && { afterSpin }) }
+      const click: HeldTouch = { detected, repeating: true, touched: false, released: false, dueAt, ...(s.busy && { pressedBusy: this.clock.now }), ...(afterSpin && { afterSpin }), ...(s.handlerEvent !== undefined && { pressedInHandler: true }) }
       s.heldClicks.set(by, click)
       clicks.set(s, click)
       repeater(this.clock).scripts.add(s)
@@ -1271,7 +1277,9 @@ export class Linkset {
       if (s.heldClicks.get(by) === click) s.heldClicks.delete(by)
       // Every click emits at least one `touch` unless touch_start changed state or `touch` was already running.
       if (!click.touched && click.repeating && s.handlerEvent !== 'touch') scheduleTouch(s, 'touch', click.detected)
-      scheduleTouch(s, 'touch_end', now(click.detected))
+      const ends = now(click.detected)
+      if (click.pressedInHandler) for (const d of ends) endsOfClicksInHandler.add(d)
+      scheduleTouch(s, 'touch_end', ends)
     }
     armTouches(this.clock)
     return [...receivers, ...late]
