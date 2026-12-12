@@ -1495,8 +1495,9 @@ and simulator actions remain independent.
 ### Giving an object to another owner
 
 A test can give an object away, or sell a copy of it, with the avatar calls alone: the owner
-takes it into inventory, the saved object goes into the new owner's inventory, and the new
-owner rezzes it.
+takes the object or a copy, the test puts the saved object it returns into the new owner's
+inventory, and the new owner rezzes it. `attemptAvatarTake` returns the saved object as
+`take.object` and adds no item to the owner's inventory.
 
 ```ts
 const take = world.attemptAvatarTake(owner, linkset.prims[0]!) // { copy: true } for a copy sale
@@ -1507,15 +1508,18 @@ const rezzed = world.attemptAvatarRez(buyer, 'item', { x: 10, y: 10, z: 20 }).ob
 rezzed.advanceTime(100)
 ```
 
-A take removes the object from the world. With `{ copy: true }` the original stays, and its
-scripts get no event. The rezzed object has new keys and belongs to the buyer: its scripts get
-`on_rez(0)`, then `changed(CHANGED_OWNER)`, and hold no permissions. When the owner rezzes the
-saved object themselves, its scripts keep their permissions and get no `changed`.
+A take removes the object from the world; with `{ copy: true }` the original stays. The rezzed
+object has new keys and belongs to the buyer: its scripts get `on_rez(0)`, then a `changed` event
+with `CHANGED_OWNER` set, and hold no permissions. When the owner rezzes the saved object
+themselves, its scripts keep their permissions and no `changed` event carries `CHANGED_OWNER`.
+Other events come as they do for any take and rez. A seat someone sat on when it was taken gets
+`changed` with `CHANGED_LINK` after `on_rez`, in the same event as `CHANGED_OWNER` for the buyer,
+and a Take Copy of a physical object that is still settling can give the original a `moving_end`.
 
 `seedRlvInventory` replaces the avatar's whole inventory fixture, so if the test seeded the buyer
 before, pass that configuration again with the item added to its entries. Giving the item this
-way applies no next-owner permissions: set the saved object's `permMask` to what the buyer should
-get. The take and the rez go through the avatars' viewers, so RLV restrictions can refuse them
+way applies no next-owner permissions: set `take.object!.prims[0]!.permMask` to the masks the
+buyer should get. The take and the rez go through the avatars' viewers, so RLV restrictions can refuse them
 (the rez under `rez` or `interact`); the result's `status` is then `blocked`.
 
 ### Avatar movement restrictions
