@@ -492,12 +492,18 @@ export const TOUCH_REPEAT_MS = 2000 / 45
 
 const CHAT_RANGE: Partial<Record<ChatType, number>> = { whisper: 10, say: 20, shout: 100 }
 
-// In-world: a root moved past the edge by llSetLinkPrimitiveParamsFast crossed 30-70 ms of script
-// time after the call (llSetRegionPos did so in four of nine runs), so a read right after the call
-// still gives the old region.
+// In-world: a root moved past the edge crossed 30-70 ms of script time after the call. llSetRegionPos
+// crossed inside the call in half of 192 hops, with no link to distance, direction, language or
+// frame timing; the model has it cross after the call, as every other setter does.
 const CROSSING_DELAY_MS = 50
 
-const outsideRegion = (p: Vector) => p.x < 0 || p.x >= 256 || p.y < 0 || p.y >= 256
+// In-world: crossing, a script's llGetTime fell about 75 ms behind the clock in 15 of 24 runs (98 ms
+// in 8, 119 ms in one), in LSL and SLua, idle, asleep or busy. Its timer ticks and sleep kept to
+// script time, and no event ran in the gap.
+const CROSSING_PAUSE_MS = 75
+
+// In-world: a root at -1.0 or 257.0 stayed in its region; at -1.01 or 257.01 it crossed or went off-world.
+const pastEdge = (p: Vector) => p.x < -1 || p.x > 257 || p.y < -1 || p.y > 257
 
 /**
  * A linkset owns the shared world state for its prims and scripts: the
@@ -558,8 +564,8 @@ export class Linkset {
   rezCounter = 0
   readonly world?: World
   private rezRegion: string | undefined
-  /** Whether a root position past the region's edge has set off a crossing that hasn't happened yet. */
-  private crossing = false
+  /** Cancels the crossing a root placed past the region's edge has set off, until it happens. */
+  private crossing: (() => void) | undefined
   readonly startParameter: number
   readonly startString: string
   readonly animesh: boolean
@@ -835,9 +841,10 @@ export class Linkset {
 
   /**
    * Move this rezzed object into region `name` of its world, with its root at `position` in that
-   * region's coordinates, as crossing a border does. The crossing takes no time. Its scripts carry
-   * their state over, lose every URL with no event, and get changed(CHANGED_REGION) after the
-   * events already queued.
+   * region's coordinates, as crossing a border does. The object moves at once and its scripts
+   * pause for 75 ms: llGetTime, timers and sleeps stand still and events wait. They carry their
+   * state over, lose every URL with no event, and get changed(CHANGED_REGION) after the events
+   * already queued.
    */
   moveToRegion(name: string, position: Vector): void {
     if (this.dead) throw new Error('moveToRegion: the object has been removed')
@@ -854,26 +861,36 @@ export class Linkset {
   }
 
   private crossInto(name: string, position: Vector): void {
+    this.crossing?.()
+    this.crossing = undefined
     this.rezRegion = name
     this.prims[0]!.params.position = { ...position }
+    const resumeAt = this.clock.now + CROSSING_PAUSE_MS
     for (const script of this.allScripts()) {
       script.releaseUrls()
       if (script.running) this.clock.schedule(script, this.clock.now, 'changed', { changes: CHANGED_REGION })
+      script.pauseFor(CROSSING_PAUSE_MS)
+      script.clockView.busyUntilMs = Math.max(script.clockView.busyUntilMs, resumeAt)
     }
   }
 
   /**
-   * @internal The root was placed past its region's edge. Shortly after, the object crosses into
-   * the world's region there, or goes off-world and leaves the world when it has none.
+   * @internal The root was placed. More than 1 m past its region's edge, the object crosses 50 ms
+   * later into the world's region there, or goes off-world and leaves the world when it has none.
+   * Placed back within 1 m of the region before then, it stays.
    */
-  placedPastEdge(): void {
+  rootPlaced(): void {
     const world = this.world
-    if (!world || this.attachment || this.crossing || this.dead || !outsideRegion(this.prims[0]!.params.position)) return
-    this.crossing = true
-    this.clock.scheduleTask(this, this.clock.now + CROSSING_DELAY_MS, () => {
-      this.crossing = false
+    if (!world || this.attachment || this.dead) return
+    if (!pastEdge(this.prims[0]!.params.position)) {
+      this.crossing?.()
+      this.crossing = undefined
+      return
+    }
+    this.crossing ??= this.clock.scheduleTask(this, this.clock.now + CROSSING_DELAY_MS, () => {
+      this.crossing = undefined
       const local = this.prims[0]?.params.position
-      if (!local || this.attachment || !this.peers.includes(this) || !outsideRegion(local)) return
+      if (!local || this.attachment || !this.peers.includes(this)) return
       const corner = world.corner(this.region)
       const global = { x: corner.x + local.x, y: corner.y + local.y, z: local.z }
       const region = world.regionAt(global.x, global.y)

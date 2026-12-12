@@ -1722,10 +1722,19 @@ export class Script {
 
   /** Shift wake/start timestamps forward so sleeps do not tick down while worn objects sit in inventory. */
   postponeWake(since: number): void {
-    if (!this.task) return
-    const ms = this.now - Math.max(since, this.task.startedAt)
-    handlerMoved(this, this.task.startedAt, this.task.startedAt + ms)
-    this.task = { ...this.task, startedAt: this.task.startedAt + ms, wakeAt: this.task.wakeAt + ms }
+    if (this.task) this.delayTask(this.now - Math.max(since, this.task.startedAt))
+  }
+
+  /** Stand still for `ms` from now, as crossing a border does: llGetTime, the timer and a sleep all come `ms` later. */
+  pauseFor(ms: number): void {
+    this.clockView.pauseFor(ms)
+    if (this.task) this.delayTask(ms)
+  }
+
+  private delayTask(ms: number): void {
+    const task = this.task!
+    handlerMoved(this, task.startedAt, task.startedAt + ms)
+    this.task = { ...task, startedAt: task.startedAt + ms, wakeAt: task.wakeAt + ms }
   }
 
   /** Rebase handler task timing onto `copy`'s clock; sleeps and `llGetTime()` pause while in inventory while busy loops stay busy. */

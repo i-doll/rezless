@@ -1641,6 +1641,14 @@ export class ScriptClockView {
     }
   }
 
+  /** llGetTime and the timer's schedule stand still for `ms` from now. */
+  pauseFor(ms: number): void {
+    this.timeReferenceMs += ms
+    if (this.timerIntervalMs <= 0) return
+    this.timerNextFireMs += ms
+    this.timerFramesFromMs += ms
+  }
+
   /** Restore saved timer phase; lifecycle events must already be queued. */
   resumeFromInventory(): void {
     if (this.inventorySince === undefined) return

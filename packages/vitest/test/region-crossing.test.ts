@@ -18,10 +18,16 @@ import { loadLinkset, World } from '../src/index.js'
 //   the crossing ran in Mesa, ahead of changed().
 // - Right after llSetRegionPos or llSetLinkPrimitiveParamsFast the script still read Tideland and
 //   x = -2; the crossing came 30-70 ms of script time later. That held for every
-//   llSetLinkPrimitiveParamsFast call, but only four of nine llSetRegionPos calls: the other five
-//   returned after the crossing, and a second llSetRegionPos in the same handler then took
-//   Mesa's coordinates. rezless crosses 50 ms after either call. Right after llSetPos, whose call takes 0.2 s, it read Mesa.
-// - llGetTime stood still for the crossing itself, about 90 ms of wall time.
+//   llSetLinkPrimitiveParamsFast call. llSetRegionPos returned before the crossing in 96 of 192
+//   hops and after it in the other 96, whether the hop was 3, 6 or 9.5 m, west or east, LSL or
+//   SLua, and at any point of the simulator frame: a coin toss. rezless crosses 50 ms after either
+//   call, so a script reads the region it left, as it always does after llSetLinkPrimitiveParamsFast.
+//   Right after llSetPos, whose call takes 0.2 s, it read Mesa.
+// - The crossing paused the object's scripts. llGetTime fell behind the clock and stayed behind:
+//   by about 75 ms in 15 of 24 crossings, about 98 ms in 8 and 119 ms in one, in LSL and SLua,
+//   idle, asleep or busy. Timer ticks and a 1 s llSleep
+//   kept to script time, so they came that much later, and no event ran in the gap. rezless
+//   pauses scripts for 75 ms.
 
 const OWNER = '00000000-0000-0000-0000-00000000a001'
 
@@ -96,8 +102,8 @@ async function fixture(source: string, language?: 'slua') {
   world.addRegion('SLua Mesa', { x: 40704, y: 23296 })
   world.addRegion('SLua Tombolo', { x: 40960, y: 23552 })
   const avatar = world.addAvatar({ region: 'SLua Tideland', key: OWNER, username: 'owner.resident', position: { x: 6, y: 48, z: 23 } })
-  const load = async (position = { x: 3, y: 40, z: 25 }) => {
-    const { linkset, scripts } = await loadLinkset({ world, region: 'SLua Tideland', owner: OWNER, position,
+  const load = async (position = { x: 3, y: 40, z: 25 }, region = 'SLua Tideland') => {
+    const { linkset, scripts } = await loadLinkset({ world, region, owner: OWNER, position,
       prims: [{ scripts: [{ name: 'probe', source: { source }, ...(language ? { language } : {}) }] }] })
     const script = scripts['probe']!
     script.start()
@@ -159,6 +165,22 @@ describe('linkset.moveToRegion', () => {
     expect(f.linkset.region).toBe('SLua Mesa')
   })
 
+  it('starts the 50 ms again when the root goes back inside and out again', async () => {
+    const f = await fixture(LSL)
+    const place = (x: number) => f.linkset.prims[0]!.setPrimParam(PRIM_POSITION, [{ x, y: 40, z: 25 }], 0)
+    place(-2)
+    f.linkset.advanceTime(30)
+    place(3)
+    f.linkset.advanceTime(10)
+    place(-2)
+    f.linkset.advanceTime(49)
+    expect(f.linkset.region).toBe('SLua Tideland')
+    f.linkset.advanceTime(1)
+    expect(f.linkset.region).toBe('SLua Mesa')
+    f.linkset.advanceTime(100)
+    expect(f.log()).toEqual([`changed ${CHANGED_REGION} SLua Mesa 20000`])
+  })
+
   it('replaces a crossing the script set off and has not finished', async () => {
     const f = await fixture(LSL)
     f.linkset.prims[0]!.setPrimParam(PRIM_POSITION, [{ x: -2, y: 40, z: 25 }], 0)
@@ -205,6 +227,85 @@ describe('linkset.moveToRegion', () => {
   })
 })
 
+describe('the pause while crossing', () => {
+  const PAUSE = [
+    ['LSL', `list log; float t0;
+      float since() { return llGetTime() - t0; }
+      default {
+        state_entry() { llListen(5, "", NULL_KEY, ""); }
+        link_message(integer s, integer n, string m, key k) {
+          t0 = llGetTime();
+          if (m == "timer") llSetTimerEvent(1.0);
+          llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_POSITION, <-2, 40, 25>]);
+          if (m == "sleep") { llSleep(1.0); log += ["slept in " + llGetRegionName(), since()]; }
+        }
+        timer() { log += ["tick", since()]; llSetTimerEvent(0); }
+        listen(integer c, string n, key id, string m) { log += ["heard", since()]; }
+        changed(integer c) { log += ["changed", since()]; } }`, undefined],
+    ['SLua', `log = {}
+      local t0 = 0
+      local function since() return ll.GetTime() - t0 end
+      ll.Listen(5, "", NULL_KEY, "")
+      local timer
+      LLEvents:on("link_message", function(s, n, m, k)
+        t0 = ll.GetTime()
+        if m == "timer" then timer = LLTimers:every(1.0, function() table.insert(log, "tick"); table.insert(log, since()); LLTimers:off(timer) end) end
+        ll.SetLinkPrimitiveParamsFast(LINK_THIS, {PRIM_POSITION, vector(-2, 40, 25)})
+        if m == "sleep" then ll.Sleep(1.0); table.insert(log, "slept in " .. ll.GetRegionName()); table.insert(log, since()) end
+      end)
+      LLEvents:on("listen", function(c, n, id, m) table.insert(log, "heard"); table.insert(log, since()) end)
+      LLEvents:on("changed", function(c) table.insert(log, "changed"); table.insert(log, since()) end)`, 'slua' as const],
+  ] as const
+
+  async function go(source: string, language: 'slua' | undefined, command: string) {
+    const f = await fixture(source, language)
+    const { linkset, script } = await f.load()
+    f.world.clock.schedule(script, f.world.clock.now, 'link_message', { sender_num: 1, num: 0, str: command, id: '' })
+    return { ...f, linkset, script, log: () => list(script.global('log')) }
+  }
+
+  // In-world: llGetTime read about 75 ms less than the clock had moved, from the crossing on.
+  it.each(PAUSE)('%s: llGetTime stands still for 75 ms', async (_, source, language) => {
+    const f = await go(source, language, 'time')
+    const time = f.script.clockView.elapsedSeconds()
+    f.linkset.advanceTime(1000)
+    expect(f.linkset.region).toBe('SLua Mesa')
+    expect(f.script.clockView.elapsedSeconds() - time).toBeCloseTo(0.925, 6)
+  })
+
+  // In-world: a handler asleep in a 1 s llSleep across the crossing woke after 1.0-1.022 s of
+  // script time, 75-98 ms more of the clock, in Mesa.
+  it.each(PAUSE)('%s: a sleep across the crossing ends 75 ms later', async (_, source, language) => {
+    const f = await go(source, language, 'sleep')
+    f.linkset.advanceTime(1060)
+    expect(f.log()).toEqual([])
+    f.linkset.advanceTime(100)
+    expect(f.log().slice(0, 2)).toEqual(['slept in SLua Mesa', expect.closeTo(1, 1)])
+  })
+
+  // In-world: a 0.05 s timer's ticks kept their spacing in script time across the crossing, every
+  // one of them later on the clock by the pause.
+  it.each(PAUSE)('%s: the timer ticks 75 ms later', async (_, source, language) => {
+    const f = await go(source, language, 'timer')
+    f.linkset.advanceTime(1060)
+    expect(f.log()).toEqual(['changed', expect.closeTo(0.05, 1)])
+    f.linkset.advanceTime(100)
+    expect(f.log().slice(2)).toEqual(['tick', expect.closeTo(1, 1)])
+  })
+
+  // In-world: no event ran between the crossing and the end of the pause.
+  it.each(PAUSE)('%s: an event that comes during the pause waits for its end', async (_, source, language) => {
+    const f = await go(source, language, 'time')
+    f.linkset.advanceTime(60)
+    expect(f.linkset.region).toBe('SLua Mesa')
+    f.world.clock.schedule(f.script, f.world.clock.now, 'listen', { channel: 5, name: 'owner', id: OWNER, message: 'ping' })
+    f.linkset.advanceTime(50)
+    expect(f.log()).toEqual([])
+    f.linkset.advanceTime(100)
+    expect(f.log()).toEqual(['changed', expect.closeTo(0.05, 1), 'heard', expect.closeTo(0.05, 1)])
+  })
+})
+
 describe('a position past the region edge', () => {
   const move = (body: string, slua: string) => [
     ['LSL', `integer r = -1; list log;
@@ -216,9 +317,9 @@ describe('a position past the region edge', () => {
       LLEvents:on("changed", function(c) table.insert(log, "changed"); table.insert(log, c); table.insert(log, ll.GetRegionName()); table.insert(log, ll.GetPos()) end)`, 'slua' as const],
   ] as const
 
-  async function run(source: string, language: 'slua' | undefined, from = { x: 3, y: 40, z: 25 }) {
+  async function run(source: string, language: 'slua' | undefined, from = { x: 3, y: 40, z: 25 }, region?: string) {
     const f = await fixture(source, language)
-    const { linkset, script } = await f.load(from)
+    const { linkset, script } = await f.load(from, region)
     script.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
     linkset.advanceTime(1000)
     const log = list(script.global('log')).map(v => (typeof v === 'object' && v ? { ...(v as object) } : v))
@@ -254,6 +355,21 @@ describe('a position past the region edge', () => {
     expect(log).toEqual([-1, 'SLua Mesa', { x: 254, y: 40, z: 25 }, 'changed', CHANGED_REGION, 'SLua Mesa', { x: 254, y: 40, z: 25 }])
   })
 
+  // In-world (two runs each, LSL and SLua): llSetPrimitiveParams and llSetLinkPrimitiveParams to
+  // x = -2 returned 0.2-0.27 s of script time later with the object in Mesa at x = 254. A root
+  // PRIM_POS_LOCAL through llSetLinkPrimitiveParamsFast returned at once, still in Tideland at -2,
+  // and crossed after.
+  it.each([
+    ['llSetPrimitiveParams([PRIM_POSITION, <-2, 40, 25>]);', 'll.SetPrimitiveParams({PRIM_POSITION, vector(-2, 40, 25)})', 'SLua Mesa', 254],
+    ['llSetLinkPrimitiveParams(LINK_THIS, [PRIM_POSITION, <-2, 40, 25>]);', 'll.SetLinkPrimitiveParams(LINK_THIS, {PRIM_POSITION, vector(-2, 40, 25)})', 'SLua Mesa', 254],
+    ['llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_POS_LOCAL, <-2, 40, 25>]);', 'll.SetLinkPrimitiveParamsFast(LINK_THIS, {PRIM_POS_LOCAL, vector(-2, 40, 25)})', 'SLua Tideland', -2],
+  ].flatMap(([lsl, slua, region, x]) => move(lsl as string, slua as string).map(([language, source, kind]) => [`${language}: ${lsl}`, source, kind, region, x] as const)))(
+    '%s crosses into the neighbour', async (_, source, language, region, x) => {
+      const { linkset, log } = await run(source, language)
+      expect(linkset.region).toBe('SLua Mesa')
+      expect(log).toEqual([-1, region, { x, y: 40, z: 25 }, 'changed', CHANGED_REGION, 'SLua Mesa', { x: 254, y: 40, z: 25 }])
+    })
+
   // In-world: llSetPos(<-15, y, z>) from x = 3 stopped 10 m on, at x = 249 in Mesa.
   it.each(move('llSetPos(<-15, 40, 25>);', 'll.SetPos(vector(-15, 40, 25))'))('%s: llSetPos moves 10 m and crosses', async (_, source, language) => {
     const { linkset } = await run(source, language)
@@ -269,24 +385,83 @@ describe('a position past the region edge', () => {
     expect(log).toEqual([language ? -1 : 0, 'SLua Tideland', { x: 3, y: 40, z: 25 }])
   })
 
+  // In-world, SLua: ll.SetRegionPos(vector(-2, y, z)) returned true and crossed, and
+  // ll.SetRegionPos(vector(-12, y, z)) returned false (two runs each).
+  it.each([[-2, 'true', 'SLua Mesa'], [-12, 'false', 'SLua Tideland']])('SLua: ll.SetRegionPos(vector(%d, 40, 25)) returns %s', async (x, result, region) => {
+    const { linkset, script } = await run(`log = {}; r = "" LLEvents:on("link_message", function() r = tostring(ll.SetRegionPos(vector(${x}, 40, 25))) end)`, 'slua')
+    expect(script.global('r')).toBe(result)
+    expect(linkset.region).toBe(region)
+  })
+
   it.each(move('r = llSetRegionPos(<-5, 40, 25>);', 'll.SetRegionPos(vector(-5, 40, 25))'))('%s: llSetRegionPos crosses from further in', async (_, source, language) => {
     const { linkset } = await run(source, language, { x: 14, y: 40, z: 25 })
     expect(linkset.region).toBe('SLua Mesa')
     expect(linkset.prims[0]!.regionPosition()).toEqual({ x: 251, y: 40, z: 25 })
   })
 
-  // In-world (Tideland's east edge, with no region beyond): llSetPos, llSetRegionPos and
-  // llSetLinkPrimitiveParamsFast to x = 258 sent the object off-world. The region returned it to
-  // its owner's Lost and Found ("because it went off-world") and its scripts said nothing more.
+  // In-world (Tideland's east edge, with no region beyond): llSetPos, llSetRegionPos,
+  // llSetPrimitiveParams, llSetLinkPrimitiveParams, and llSetLinkPrimitiveParamsFast with
+  // PRIM_POSITION or PRIM_POS_LOCAL, to x = 258 sent the object off-world, alone in the list or
+  // between other rules (two runs each, LSL and SLua). The region returned it to its owner's Lost
+  // and Found ("because it went off-world") and its scripts said nothing more.
   // llSetRegionPos(<268, y, z>) returned FALSE and the object stayed.
   it.each([
     ['llSetPos(<258, 40, 25>);', 'll.SetPos(vector(258, 40, 25))'],
     ['llSetRegionPos(<258, 40, 25>);', 'll.SetRegionPos(vector(258, 40, 25))'],
     ['llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_POSITION, <258, 40, 25>]);', 'll.SetLinkPrimitiveParamsFast(LINK_THIS, {PRIM_POSITION, vector(258, 40, 25)})'],
+    ['llSetPrimitiveParams([PRIM_POSITION, <258, 40, 25>]);', 'll.SetPrimitiveParams({PRIM_POSITION, vector(258, 40, 25)})'],
+    ['llSetLinkPrimitiveParams(LINK_THIS, [PRIM_TEXT, "a", <1, 1, 1>, 1.0, PRIM_POSITION, <258, 40, 25>]);', 'll.SetLinkPrimitiveParams(LINK_THIS, {PRIM_TEXT, "a", vector(1, 1, 1), 1.0, PRIM_POSITION, vector(258, 40, 25)})'],
+    ['llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_POS_LOCAL, <258, 40, 25>]);', 'll.SetLinkPrimitiveParamsFast(LINK_THIS, {PRIM_POS_LOCAL, vector(258, 40, 25)})'],
   ].flatMap(([lsl, slua]) => move(lsl!, slua!).map(([language, source, kind]) => [`${language}: ${lsl}`, source, kind] as const)))('%s into no region sends the object off-world', async (_, source, language) => {
     const { linkset, log } = await run(source, language, { x: 253, y: 40, z: 25 })
     expect(linkset.dead).toBe(true)
     expect(log).not.toContain('changed')
+  })
+
+  // In-world (two runs each, LSL and SLua, llSetLinkPrimitiveParamsFast from 4 m inside): a root
+  // at x = -1.0, or y = 257.0 by Tombolo, stayed in Tideland, where it read that position. At -1.01,
+  // -1.05, -1.1, -1.25 and further it crossed into Mesa, and at y = 257.01 into Tombolo at
+  // y = 1.01. A 2 m prim kept to the same line. By the east edge, with no region beyond, 257.0
+  // stayed and 257.01 went off-world.
+  const fast = (x: number, y: number) => move(`llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_POSITION, <${x}, ${y}, 25>]);`,
+    `ll.SetLinkPrimitiveParamsFast(LINK_THIS, {PRIM_POSITION, vector(${x}, ${y}, 25)})`)
+  it.each(fast(-1, 40))('%s: a root 1 m past the edge stays in its region', async (_, source, language) => {
+    const { linkset, log } = await run(source, language)
+    expect(linkset.region).toBe('SLua Tideland')
+    expect(log).toEqual([-1, 'SLua Tideland', { x: -1, y: 40, z: 25 }])
+  })
+
+  it.each(fast(-1.01, 40))('%s: a root more than 1 m past the edge crosses', async (_, source, language) => {
+    const { linkset } = await run(source, language)
+    expect(linkset.region).toBe('SLua Mesa')
+    expect(linkset.prims[0]!.regionPosition().x).toBeCloseTo(254.99, 4)
+  })
+
+  it.each(fast(100, 257.01))('%s: a root more than 1 m past the north edge crosses into the region there', async (_, source, language) => {
+    const { linkset } = await run(source, language, { x: 100, y: 253, z: 25 })
+    expect(linkset.region).toBe('SLua Tombolo')
+    expect(linkset.prims[0]!.regionPosition().y).toBeCloseTo(1.01, 4)
+  })
+
+  it.each([...fast(257, 40), ...fast(257.01, 40)])('%s: by an edge with no region, a root goes off-world only past the 1 m', async (_, source, language) => {
+    const { linkset } = await run(source, language, { x: 253, y: 40, z: 25 })
+    expect(linkset.dead).toBe(source.includes('257.01'))
+  })
+
+  // In-world (two runs each, LSL and SLua): llSetPrimitiveParams to x = 257.0 by the east edge
+  // returned 0.2 s later with the object at 257, still in Tideland.
+  it.each(move('llSetPrimitiveParams([PRIM_POSITION, <257, 40, 25>]);', 'll.SetPrimitiveParams({PRIM_POSITION, vector(257, 40, 25)})'))('%s: llSetPrimitiveParams to 1 m past an edge with no region stays', async (_, source, language) => {
+    const { linkset, log } = await run(source, language, { x: 253, y: 40, z: 25 })
+    expect(linkset.dead).toBe(false)
+    expect(log).toEqual([-1, 'SLua Tideland', { x: 257, y: 40, z: 25 }])
+  })
+
+  // In-world (15 hops a run, two runs each, LSL and SLua): llSetRegionPos to 0.5 m past Mesa's
+  // east edge, with Tideland beyond, returned TRUE and left the object in Mesa.
+  it.each(move('r = llSetRegionPos(<256.5, 40, 25>);', 'r = ll.SetRegionPos(vector(256.5, 40, 25))'))('%s: llSetRegionPos half a metre past the edge stays', async (_, source, language) => {
+    const { linkset, log } = await run(source, language, { x: 253, y: 40, z: 25 }, 'SLua Mesa')
+    expect(linkset.region).toBe('SLua Mesa')
+    expect(log).toEqual([1, 'SLua Mesa', { x: 256.5, y: 40, z: 25 }])
   })
 
   it('llSetRegionPos more than 10 m past an edge with no region is refused', async () => {
