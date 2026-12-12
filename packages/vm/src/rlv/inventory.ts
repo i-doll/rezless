@@ -100,6 +100,13 @@ export class RlvInventory {
       entry.rootKey === previous ? Object.freeze({ ...entry, rootKey: rootKey.toLowerCase() }) : entry))
   }
 
+  /** A no-copy object rezzed from inventory takes its item with it. */
+  removeItem(itemId: string): void {
+    this.objects.delete(itemId)
+    this.attachments = Object.freeze(this.attachments.filter(entry => entry.itemId !== itemId))
+    this.entries = Object.freeze(this.entries.filter(entry => entry.id !== itemId))
+  }
+
   /** An object dropped from the avatar leaves inventory, and its item with it. */
   forgetAttachment(object: Linkset): void {
     const rootKey = object.prims[0]!.key.toLowerCase()

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { loadLinkset, loadRlvPair, seedRlvInventory, World, Prim, makeInventoryItem, InventoryType, getRlvCommands, getRlvCommandCoverage } from '../src/index.js'
+import { loadLinkset, loadRlvPair, seedRlvInventory, World, Prim, getRlvCommands, getRlvCommandCoverage } from '../src/index.js'
 
 const source = 'string command; default { touch_start(integer n) { llOwnerSay(command); } }'
 type Fixture = Awaited<ReturnType<typeof loadRlvPair>>['rlv']
@@ -149,10 +149,6 @@ it('returns unsupported outcomes for invalid action fixtures without creating ob
     expect(f.edit(new Prim()).reason).toBe('target')
     expect(f.rez('missing', { x: NaN, y: 0, z: 0 }).reason).toBe('position')
     expect(f.rez('missing', { x: 0, y: 0, z: 0 }).reason).toBe('item')
-    const saved = t.linkset.copy()
-    seedRlvInventory(f.avatar, { sharedRootId: null, entries: [{ id: 'no-copy', kind: 'item', parentId: null, name: 'No copy', object: saved, assetType: 'object',
-      content: makeInventoryItem({ name: 'No copy', type: InventoryType.OBJECT, object: saved, permMask: { owner: 0 } }) }] })
-    expect(f.rez('no-copy', { x: 0, y: 0, z: 0 }).reason).toBe('no-copy-item')
     t.linkset.remove()
     expect(f.edit(root).reason).toBe('target')
     expect(Object.isFrozen(f.editActions)).toBe(true)
