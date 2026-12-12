@@ -1203,7 +1203,7 @@ export class Script {
    * Copy inventory code; fresh copies omit saved runtime state for remote loading.
    * `unseated` marks a copy of an object taken from under a sitter.
    */
-  copyTo(host: Prim, opts: { fresh?: boolean; unseated?: boolean; waiting?: readonly QueuedEvent[] } = {}): Script {
+  copyTo(host: Prim, opts: { fresh?: boolean; unseated?: boolean; waiting?: readonly QueuedEvent[]; taken?: boolean } = {}): Script {
     const copy = this.sluaSource === undefined ? new Script(this.ast, { ...this.options, host, coverage: false, ...this.copiedMemoryLimit() }) : this.freshSluaCopy(host)
     Object.assign(copy.mocks, this.mocks)
     copy.state.permissions.autoGrant = this.state.permissions.autoGrant
@@ -1255,7 +1255,10 @@ export class Script {
     if (this.slua) copy.slua!.setMemoryLimit(copy.state.memory.limit)
     copy.started = this.started
     // A take keeps a touch_start's spin, as a detach does.
-    carrySpin(this, copy)
+    const task = opts.taken ? this.carriedTask() : this.task
+    carrySpin(this, copy, !!opts.taken, task?.spunUntil !== undefined)
+    // A take carries the click a touch_start that only slept runs for, as a detach does.
+    const ownClick = task !== this.task && task ? heldAsBegan(this, task.startedAt) : undefined
     // A saved object keeps the mark for every rez. A rezzed one has used it up.
     copy.unseated = !!opts.unseated || (this.unseated && !this.linkset.world)
     copy.crashed = this.crashed
@@ -1311,8 +1314,8 @@ export class Script {
         data['changes'] = (data['changes'] as number) & ~CHANGED_LINK
         if (!data['changes']) continue
       }
-      const carried = carriedTouch(e, this.task, false, lostInSlua(this, e, this.task))
-      copy.clockView.schedule(copy.now, stand ? 'changed' : e.event, data, !!carried || this.linkset.clock.heldBack(e, this.task?.startedAt), { carried, busy: keepsBusy(e, this.task), rezzes: e.rezzes })
+      const carried = ownTouch(e, ownClick) ? { late: false, takesIn: false, behind: false } : carriedTouch(e, task, false, lostInSlua(this, e, task))
+      copy.clockView.schedule(copy.now, stand ? 'changed' : e.event, data, !!carried || this.linkset.clock.heldBack(e, task?.startedAt), { carried, busy: keepsBusy(e, task), rezzes: e.rezzes })
     }
     if (reset) copy.resetIntoInventory()
     return copy
@@ -1369,10 +1372,7 @@ export class Script {
     // Carried events from an interrupted handler run after on_rez; if 64 already wait, on_rez itself is dropped.
     const clock = this.linkset.clock
     held ||= !!this.task || detachedInHandler
-    // The first detach carries a touch_start that only slept as if it spun until it began.
-    const sleptOnly = detached && !!this.task && this.task.spunUntil === undefined && this.handlerEvent === 'touch_start' &&
-      !runsForEndedClick(this) && !touchStartCarried(this, this.task.startedAt)
-    const before = sleptOnly ? { ...this.task!, spunUntil: this.task!.startedAt } : this.task
+    const before = detached ? this.carriedTask() : this.task
     if (detached && before && this.handlerEvent === 'touch_start' && (before.spunUntil !== undefined || touchStartCarried(this, before.startedAt))) touchStartSpun(this, before.startedAt)
     if (before?.spunUntil !== undefined) {
       const { spunUntil: _, ...task } = before
@@ -1406,9 +1406,7 @@ export class Script {
       const payload = detached && isTouch(e.event) && Array.isArray(detected)
         ? { ...e.payload, detected: throughInventory(e.event, detected) } : e.payload
       const at = Math.max(e.at, this.now)
-      const ended = endedClick !== undefined && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && cameUp(e) <= endedClick ||
-        !!ownClick && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && Array.isArray(detected) &&
-          detected.some((d: DetectedEntry) => cameUp(e) <= (ownClick.get(d.key.toLowerCase()) ?? -Infinity) + 1e-6)
+      const ended = endedClick !== undefined && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && cameUp(e) <= endedClick || ownTouch(e, ownClick)
       const carried = e.at > this.now ? undefined
         : ended ? { late: false, takesIn: false, behind: false, detached }
         : carriedTouch(e, before, detached, lostInSlua(this, e, before))
@@ -1421,6 +1419,13 @@ export class Script {
     else if (ownerChanged) this.clockView.schedule(this.now, '__ownerChanged', { changes })
     this.rezQueued = true
     this.queuePastWearChanges()
+  }
+
+  /** The running handler as the first detach or take carries it: a touch_start that only slept as if it spun until it began. */
+  private carriedTask() {
+    const task = this.task
+    const sleptOnly = !!task && task.spunUntil === undefined && this.handlerEvent === 'touch_start' && !runsForEndedClick(this) && !touchStartCarried(this, task.startedAt)
+    return sleptOnly ? { ...task, spunUntil: task.startedAt } : task
   }
 
   private queuePastWearChanges(): void {
@@ -2229,6 +2234,13 @@ function carriedTouch(e: QueuedEvent, task: Task | null | undefined, detached: b
   const late = cameUp(e) > task.spunUntil
   if (late && !e.busy) return undefined
   return { late, takesIn: !!e.held && cameUp(e) > task.startedAt, behind: !!e.held, ...(detached && { detached }), ...(lost && { lost }) }
+}
+
+/** Whether `e` belongs to the click held as a carried handler began, by the avatars and release times in `own`. */
+const ownTouch = (e: QueuedEvent, own: ReadonlyMap<string, number> | undefined) => {
+  const detected = e.payload['detected']
+  return !!own && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && Array.isArray(detected) &&
+    detected.some((d: DetectedEntry) => cameUp(e) <= (own.get(d.key.toLowerCase()) ?? -Infinity) + 1e-6)
 }
 
 /** SLua drops held-back `touch` events on odd inventory carry counts after a spin. */

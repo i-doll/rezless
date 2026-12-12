@@ -796,6 +796,26 @@ describe('two avatars clicking while a handler sleeps', () => {
         }
       })
 
+      // In-world (Aditi, SLua Tideland, 2026-12-12): the first touch_start only slept, i doll held
+      // its click 2.1 s, fivebot pressed 2.5 s in and held 2.5 s, through the detach 3.5 s in and
+      // the wear about 0.5 s later -> i doll's click as before, then fivebot's touch_start and
+      // touch, its click left stuck; the same with a 3 s spin and fivebot pressing 3.2 s in.
+      // 2 runs of 2 each, 1 run each with the spin.
+      it('runs another avatar\'s click held through the detach after the first click, touch_start first', async () => {
+        expect(await clicks('lsl', 10.5, { 0: 'i', 2100: 'I', 2500: 'f', 3500: 'V', 4000: 'W', 4500: 'F' })).toBe('Si Ti Ei a A Sf Tf')
+        expect(await clicks('slua', 10.5, { 0: 'i', 2100: 'I', 2500: 'f', 3500: 'V', 4000: 'W', 4500: 'F' })).toBe('Si a Ei Ti A Sf Tf')
+        expect(await clicks('lsl', 10.5, { 0: 'i', 2100: 'I', 3200: 'f', 3500: 'V', 4000: 'W', 4500: 'F' }, false, true, 3000)).toBe('Si Ti Ei a A Sf Tf')
+        expect(await clicks('slua', 10.5, { 0: 'i', 2100: 'I', 3200: 'f', 3500: 'V', 4000: 'W', 4500: 'F' }, false, true, 3000)).toBe('Si a Ei Ti A Sf Tf')
+      })
+
+      // In-world (Aditi, SLua Tideland, 2026-12-12): the probe rezzed, its first touch_start only
+      // slept, i doll held its click 2.1 s, took the probe 3.5 s in and rezzed it in place, and
+      // fivebot clicked 1 s after the rez -> the same events as after a spin, 2 runs of 2 each.
+      it('runs i doll\'s click, then fivebot\'s, after a take and rez of a touch_start that only slept', async () => {
+        expect(await clicks('lsl', 10.5, { 0: 'i', 2100: 'I', 3500: 'K', 4500: 'y' })).toBe('Si Ti Ei Sf Tf Ef')
+        expect(await clicks('slua', 10.5, { 0: 'i', 2100: 'I', 3500: 'K', 4500: 'y' })).toBe('Si Ei Ti Sf Ef')
+      })
+
       // In-world (Aditi, SLua Tideland, 2026-12-12): i doll held the first click 2.1 s, the first
       // touch_start spun 3 s or only slept, the probe detached itself 3.5 s in and again every
       // 3 s, each time worn again about 0.5 s later, and fivebot clicked 1 s after the last wear.

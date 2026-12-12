@@ -251,11 +251,11 @@ export function touchStartSpun(s: Script, started: number): void {
 export const touchStartCarried = (s: Script, started: number) => spunTouchStarts.get(s)?.at === started
 
 /** Give `copy` the spin of the touch_start running on `s`, which a take carries: taking it counts one carry, rezzing it none. */
-export function carrySpin(s: Script, copy: Script): void {
+export function carrySpin(s: Script, copy: Script, taken: boolean, spun: boolean): void {
   const started = s.handlerStartedAt
   const known = spunTouchStarts.get(s)
-  if (s.handlerEvent === 'touch_start' && started !== undefined && copy.handlerStartedAt !== undefined && touchStartHasSpun(s, started)) {
-    const carries = (known?.at === started ? known.carries : 0) + (s.linkset.world ? 1 : 0)
+  if (s.handlerEvent === 'touch_start' && started !== undefined && copy.handlerStartedAt !== undefined && (spun || touchStartHasSpun(s, started))) {
+    const carries = (known?.at === started ? known.carries : 0) + (taken ? 1 : 0)
     spunTouchStarts.set(copy, { at: copy.handlerStartedAt, carries: Math.max(carries, 1) })
   }
 }
@@ -734,8 +734,9 @@ export class Linkset {
     for (const avatar of sitters) this.world!.standAvatar(avatar)
     const unseated = sitters.length > 0
     const copy = new Linkset({ owner: this.owner, animesh: this.animesh, ...opts }, from)
+    const taken = !opts.world && !from
     this.fill(copy, (script, prim) => {
-      const copied = script.copyTo(prim, { unseated, waiting })
+      const copied = script.copyTo(prim, { unseated, waiting, taken })
       copyMovingState(script, copied)
       return copied
     })
