@@ -13,11 +13,15 @@ import { loadLinkset, World } from '../src/index.js'
 //   At 97 m it found nothing. llDetectedPos read the target in the sensor's region's coordinates
 //   (x = 260 seen from Mesa, x = -4.05 seen from Tideland).
 // - llSensor called every 2 s from the other side never found it.
-// - Every 4 s it found the avatar on every second sweep, every 5 s on sweeps 2, 4, 6 and 8, every
-//   1 s on sweep 2 and again on sweep 7 or 8, and every 0.5 s on sweeps 2 and 12. The sweep that
-//   finds the neighbour's targets comes one after the sweep that asks the neighbour, and a sweep
-//   asks only if it didn't just get an answer and 5 s have passed since the last ask. Asks landing
-//   at exactly 5 s went either way.
+// - The sweep that finds the neighbour's targets comes one after the sweep that asks the
+//   neighbour, and a sweep asks only if it didn't just get an answer and enough time has passed
+//   since the last ask. Each sweep's time was logged at rates of 1.6, 1.7, 2.4, 2.45, 2.5, 2.55,
+//   2.6, 3, 4 and 5 s (two runs each, 12 to 24 sweeps). A gap of 4.8 or 4.9 s since the last ask
+//   never asked again, and gaps of 5.5 s or more always did. Gaps of 5.0 to 5.22 s went either way
+//   from one ask to the next within a run: at 5.0 and 5.1 s mostly not, at 5.13 and 5.2 s about
+//   half the time. The grid isn't deterministic there, so rezless asks after more than 5.1 s and
+//   the tests below pin only rates whose gaps fall outside that band, plus 2.5 s, which in-world
+//   asked at the 5.0 s gap in 2 of 19 chances over three runs.
 // - From the corner of the estate (fivebot at Tideland 4, 252) the same held for SLua Tombolo to
 //   the north and for SLua Yardang, the diagonal neighbour north of Mesa: NSNNSNNSNNSN, with
 //   llDetectedPos at <4, -4> from Tombolo and <260, -4> from Yardang; llSensor from Yardang never found.
@@ -30,6 +34,10 @@ import { loadLinkset, World } from '../src/index.js'
 // - A sensor taken into inventory right after an asking sweep (avatar in Mesa, target prim in
 //   Tideland) and rezzed again found the target on its first two sweeps after the rez, then on
 //   every third: the copy reported the answer it was owed and asked again on the same sweep.
+// - AGENT_BY_USERNAME with the username, AGENT_BY_USERNAME with no name and AGENT_BY_LEGACY_NAME
+//   with the legacy name found the avatar across the border on sweeps 2, 5, 8 and 11, and a
+//   same-region control on every sweep. AGENT_BY_USERNAME with the legacy name and
+//   AGENT_BY_LEGACY_NAME with the username found it on neither side.
 // - Across the border the type mask matched only PASSIVE and ACTIVE: PASSIVE | ACTIVE | SCRIPTED
 //   found an unscripted prim that the same mask missed in the sensor's own region, and SCRIPTED
 //   alone missed an active scripted prim that it found in the sensor's own region. AGENT | SCRIPTED
@@ -80,7 +88,7 @@ async function fixture(language: Language, opts: { rate?: number, single?: boole
   world.addRegion('SLua Tombolo', { x: 40960, y: 23552 })
   world.addRegion('SLua Yardang', { x: 40704, y: 23552 })
   const avatar = opts.avatar ?? { region: 'SLua Tideland', x: 4 }
-  world.addAvatar({ region: avatar.region, key: AVATAR, username: 'fivebot.resident', position: { x: avatar.x, y: avatar.y ?? 48, z: 23 } })
+  world.addAvatar({ region: avatar.region, key: AVATAR, name: 'fivebot Resident', username: 'fivebot', position: { x: avatar.x, y: avatar.y ?? 48, z: 23 } })
   const sensor = opts.sensor ?? { region: 'SLua Mesa', x: 254 }
   const { linkset, scripts } = await loadLinkset({ world, region: sensor.region, owner: OWNER, position: { x: sensor.x, y: sensor.y ?? 48, z: 23 },
     prims: [{ scripts: [{ name: 'probe', source: { source: source(language, String(opts.rate ?? 2), opts.single ?? false, opts.filter, opts.name) },
@@ -132,16 +140,18 @@ describe.each(LANGUAGES)('%s: sensors across a region border', (language) => {
   })
 
   it.each([
+    [1.6, 'NSNNNSNNNSNNNSNNNSNN'],
+    [2.45, 'NSNNSNNSNNSNNSNN'],
+    [2.5, 'NSNNSNNSNNSNNSNNSNNSNNSN'],
+    [3, 'NSNSNSNSNSNS'],
     [4, 'NSNSNSNSNSNS'],
     [5, 'NSNSNSNS'],
-  ])('every %i s it finds the avatar on every second sweep', async (rate, expected) => {
-    // In-world: 4 s -> NSNSNSNSNSNS; 5 s -> found at 10, 20, 30 and 40 s.
+  ])('every %s s it finds the avatar on the sweep after each ask', async (rate, expected) => {
+    // In-world, both runs unless noted: 1.6 s -> found at 3.2, 9.6, 16.1, 22.5 and 29.0 s;
+    // 2.45 s -> every third sweep from 4.9 s; 2.5 s -> every third sweep from 5.0 s in one run,
+    // and in the other the same but once two sweeps apart; 3 s and 4 s -> every second sweep;
+    // 5 s -> found at 10, 20, 30 and 40 s.
     expect((await sweeps(language, expected.length, { rate })).seq).toBe(expected)
-  })
-
-  it('every 0.5 s it finds the avatar on sweeps 2 and 12', async () => {
-    // In-world: found at 1.02 s and 6.13 s, then 11.75 s.
-    expect((await sweeps(language, 12, { rate: 0.5 })).seq).toBe('NSNNNNNNNNNS')
   })
 
   it('matches only PASSIVE and ACTIVE across the border', async () => {
@@ -237,5 +247,18 @@ describe.each(LANGUAGES)('%s: sensors across a region border', (language) => {
     for (const script of rezzed.allScripts()) script.queueRez()
     rezzed.advanceTime(14_500)
     expect(rezzed.allScripts()[0]!.global('seq')).toBe('NSNNSSNNSNNS')
+  })
+
+  it.each([
+    ['AGENT_BY_USERNAME', 'fivebot', true],
+    ['AGENT_BY_USERNAME', '', true],
+    ['AGENT_BY_LEGACY_NAME', 'fivebot Resident', true],
+    ['AGENT_BY_USERNAME', 'fivebot Resident', false],
+    ['AGENT_BY_LEGACY_NAME', 'fivebot', false],
+  ])('%s with the name "%s" filters avatars across the border as it does in its own region', async (filter, name, found) => {
+    // In-world: from Mesa -> NSNNSNNSNNSN when the name matched, NNNNNNNNNNNN when it didn't;
+    // a Tideland control 6 m away -> SSSSSSSSSSSS or NNNNNNNNNNNN.
+    expect((await sweeps(language, 12, { filter, name })).seq).toBe(found ? 'NSNNSNNSNNSN' : 'NNNNNNNNNNNN')
+    expect((await sweeps(language, 12, { filter, name, sensor: { region: 'SLua Tideland', x: 10 } })).seq).toBe(found ? 'SSSSSSSSSSSS' : 'NNNNNNNNNNNN')
   })
 })

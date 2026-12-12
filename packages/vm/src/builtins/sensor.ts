@@ -158,8 +158,10 @@ function targets(script: Script): WorldEntity[] {
 
 /**
  * Targets in other regions, for a repeating sensor. In-world, a scan asked the other regions when it
- * hadn't just had their answer and 5 s had passed since it last asked, and the next scan reported
- * the answer: the targets as they were when it asked. llSensor never found them.
+ * hadn't just had their answer and enough time had passed since it last asked, and the next scan
+ * reported the answer: the targets as they were when it asked. llSensor never found them. Gaps of
+ * 4.9 s or less never asked and gaps of 5.5 s or more always did; gaps of 5.0 to 5.22 s went either
+ * way from one ask to the next, mostly not at 5.1 s and below, so an ask here needs more than 5.1 s.
  */
 function acrossBorder(script: Script, task: SensorTask): Found[] {
   if (task.rate <= 0 || !script.linkset.world) return []
@@ -167,7 +169,7 @@ function acrossBorder(script: Script, task: SensorTask): Found[] {
   task.answer = undefined
   const now = script.clockView.now
   // In-world, a copy rezzed from inventory reported the answer its original was owed and asked again on the same scan.
-  if (task.askedAt === undefined || (!answer && now - task.askedAt >= 5000)) {
+  if (task.askedAt === undefined || (!answer && now - task.askedAt > 5100)) {
     task.askedAt = now
     task.answer = find(script, task.q, true)
   }
