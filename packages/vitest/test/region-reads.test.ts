@@ -158,6 +158,94 @@ describe('llGetRegionTimeDilation', () => {
   })
 })
 
+describe('World.setRegionFps', () => {
+  async function clockIn(world: World, region: string) {
+    const { linkset } = await loadLinkset({ world, region, prims: [{ name: 'clock' }] })
+    return linkset
+  }
+  const frame = async (world: World, region: string) =>
+    Number((await inRegion(world, region, 'out = [llGetEnv("frame_number")];'))[0])
+
+  it('changes llGetRegionFPS and SIM_STAT_PHYSICS_FPS from then on, in LSL and SLua', async () => {
+    const world = new World()
+    world.addRegion('Laggy', { x: 256000, y: 256000 }, { timeDilation: 0.5 })
+    const { linkset, scripts } = await loadLinkset({
+      world,
+      region: 'Laggy',
+      prims: [{
+        scripts: [
+          { name: 'lsl', source: { source: `list last;
+            default { state_entry() { llSetTimerEvent(1.0); }
+              timer() { last = [llGetRegionFPS(), llGetSimStats(SIM_STAT_PHYSICS_FPS), llGetRegionTimeDilation()]; } }` } },
+          { name: 'slua', language: 'slua', source: { source: `last = {}
+            LLTimers:every(1, function()
+              last = { ll.GetRegionFPS(), ll.GetSimStats(SIM_STAT_PHYSICS_FPS), ll.GetRegionTimeDilation() }
+            end)` } },
+        ],
+      }],
+    })
+    scripts.lsl!.start()
+    scripts.slua!.start()
+    linkset.advanceTime(1000)
+    expect(scripts.lsl!.global('last')).toEqual([45, 45, 0.5])
+    world.setRegionFps('Laggy', 20)
+    linkset.advanceTime(1000)
+    expect(scripts.lsl!.global('last')).toEqual([20, 20, 0.5])
+    expect(scripts.slua!.global('last')).toEqual([20, 20, 0.5])
+  })
+
+  it('leaves time dilation alone, and setRegionTimeDilation leaves fps alone', async () => {
+    const world = new World()
+    world.addRegion('Laggy', { x: 256000, y: 256000 }, { fps: 30, timeDilation: 0.75 })
+    world.setRegionFps('Laggy', 12.5)
+    expect(await inRegion(world, 'Laggy', 'out = [llGetRegionFPS(), llGetRegionTimeDilation()];')).toEqual([12.5, 0.75])
+    world.setRegionTimeDilation('Laggy', 0.25)
+    expect(await inRegion(world, 'Laggy', 'out = [llGetRegionFPS(), llGetRegionTimeDilation()];')).toEqual([12.5, 0.25])
+  })
+
+  it('keeps counting frames from where they were when the rate changes', async () => {
+    const world = new World()
+    world.addRegion('Laggy', { x: 256000, y: 256000 })
+    const clock = await clockIn(world, 'Laggy')
+    clock.advanceTime(9999)
+    const before = await frame(world, 'Laggy')
+    clock.advanceTime(1)
+    expect(await frame(world, 'Laggy')).toBe(450)
+    world.setRegionFps('Laggy', 20)
+    const after = await frame(world, 'Laggy')
+    expect(after).toBe(450)
+    expect(after - before).toBeLessThanOrEqual(1)
+    expect(after).toBeGreaterThanOrEqual(before)
+    clock.advanceTime(10_000)
+    expect(await frame(world, 'Laggy')).toBe(650)
+  })
+
+  it('counts no frames while the rate is 0', async () => {
+    const world = new World()
+    world.addRegion('Stalled', { x: 256000, y: 256000 }, { fps: 10 })
+    const clock = await clockIn(world, 'Stalled')
+    clock.advanceTime(1000)
+    world.setRegionFps('Stalled', 0)
+    clock.advanceTime(5000)
+    expect(await frame(world, 'Stalled')).toBe(10)
+    world.setRegionFps('Stalled', 10)
+    clock.advanceTime(1000)
+    expect(await frame(world, 'Stalled')).toBe(20)
+  })
+
+  it('rejects an unknown region and a rate that is negative or not finite, and keeps the old one', async () => {
+    const world = new World()
+    world.addRegion('Laggy', { x: 256000, y: 256000 }, { fps: 30 })
+    for (const fps of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => world.setRegionFps('Laggy', fps)).toThrow(/fps/)
+    }
+    expect(() => world.setRegionFps('Nowhere', 20)).toThrow(/no region named 'Nowhere'/)
+    expect(await inRegion(world, 'Laggy', 'out = [llGetRegionFPS()];')).toEqual([30])
+    world.setRegionFps('Laggy', 0)
+    expect(await inRegion(world, 'Laggy', 'out = [llGetRegionFPS()];')).toEqual([0])
+  })
+})
+
 describe('llGetSimStats', () => {
   // In-world: SIM_STAT_PHYSICS_FPS -> 44.99768, SIM_STAT_AGENT_COUNT -> 2.0 (same as
   // llGetRegionAgentCount), SIM_STAT_SCRIPT_RUN_PCT -> 100.0, and -1 and 27..40 -> 0.0.
