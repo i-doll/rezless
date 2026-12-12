@@ -358,7 +358,7 @@ To test an object that turns up on time but whose scripts start late, pass
 The object is there at the rez call, with its `OBJECT_REZ_TIME` set then, and
 the rezzer gets `object_rez` as usual. The object's `state_entry` and `on_rez`
 wait for `release()`, and events that reach its scripts before then run after
-its `on_rez`.
+its `on_rez`. A held script's timer counts from the release.
 
 `scripts` is a flat name → `Script` lookup keyed by inventory name; duplicate
 names across prims throw to prevent silent overwrites. Each `Script` is the

@@ -232,11 +232,20 @@ function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey,
   object.world?.sensorProperties.set(object, { velocity })
   const scripts = object.allScripts()
   if (hold) {
+    const heldAt = object.clock.now
     for (const script of scripts) script.rezHeld = true
     hold.keep(() => {
+      // A script's own time starts at the release: its timer runs from then.
+      const heldFor = object.clock.now - heldAt
       for (const script of scripts) {
         script.rezHeld = false
-        if (!object.dead) script.queueRez(true)
+        if (object.dead) continue
+        const view = script.clockView
+        if (view.timerIntervalMs > 0) {
+          view.timerNextFireMs += heldFor
+          view.timerFramesFromMs += heldFor
+        }
+        script.queueRez(true)
       }
     })
   } else for (const script of scripts) script.queueRez()

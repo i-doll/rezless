@@ -1313,7 +1313,8 @@ export class Linkset {
   settle(scripts: ReadonlyArray<Script>): void {
     const pending = this.clock.pendingEvents()
     // An event a handler raised waits for a later frame: the call doesn't wait for it.
-    const goals = scripts.map(script => ({
+    // A script a rez hold keeps from starting runs nothing until the release.
+    const goals = scripts.filter(script => !script.rezHeld).map(script => ({
       script,
       completed: script.clockView.completedHandlers + Number(script.wakeAt !== undefined) +
         pending.filter(e => e.target === script && e.at <= this.clock.now && script.handles(e.event)).length,

@@ -152,6 +152,94 @@ it('keeps events that reach a held object\'s scripts until after its on_rez', as
   expect(f.listener.global('heard')).toEqual(['watcher object_rez', 'object_rez', 'prop on_rez', 'prop touched'])
 })
 
+it('keeps an event fired at a held script until after its on_rez', async () => {
+  const f = await fixture({ started: true })
+  const hold = f.linkset.holdRezzes('prop', { scriptsOnly: true })
+  f.touch()
+  f.linkset.advanceTime(1000)
+  f.world.linksets[2]!.allScripts()[0]!.fire('touch_start', { num_detected: 1 })
+  f.linkset.advanceTime(1000)
+  expect(f.listener.global('heard')).toEqual(['watcher object_rez', 'object_rez'])
+  hold.release()
+  f.linkset.advanceTime(1000)
+  expect(f.listener.global('heard')).toEqual(['watcher object_rez', 'object_rez', 'prop on_rez', 'prop touched'])
+})
+
+it('runs a held script\'s timer from the release, after its on_rez', async () => {
+  const world = new World()
+  world.addRegion('rez region', { x: 0, y: 0 })
+  const stored = await loadLinkset({ prims: [{ name: 'ticker', scripts: [{ name: 'ticker', source: { source: `
+    default {
+      state_entry() { llSetTimerEvent(2.0); }
+      on_rez(integer p) { llSay(6, "on_rez"); }
+      timer() { llSay(6, "timer"); }
+    }` } }] }] })
+  stored.linkset.startAll()
+  const item = Object.assign(makeInventoryItem({ name: 'ticker', type: InventoryType.OBJECT }), { object: stored.linkset })
+  const { linkset, scripts } = await loadLinkset({ world, region: 'rez region', position: { x: 100, y: 100, z: 30 }, prims: [{
+    name: 'rezzer', inventory: [item], scripts: [{ name: 'rezzer', source: { source: `
+      default { touch_start(integer n) { llRezObject("ticker", llGetPos() + <1,0,0>, ZERO_VECTOR, ZERO_ROTATION, 0); } }` } }],
+  }] })
+  const listener = (await loadLinkset({ world, region: 'rez region', position: { x: 100, y: 102, z: 30 }, prims: [{
+    name: 'listener', scripts: [{ name: 'listener', source: { source: `list heard;
+      default { state_entry() { llListen(6, "", NULL_KEY, ""); } listen(integer c, string n, key id, string m) { heard += m; } }` } }],
+  }] })).scripts['listener']!
+  listener.start()
+  scripts['rezzer']!.start()
+  const hold = linkset.holdRezzes(undefined, { scriptsOnly: true })
+  scripts['rezzer']!.fire('touch_start', { num_detected: 1 })
+  linkset.advanceTime(10_000)
+  expect(listener.global('heard')).toEqual([])
+  hold.release()
+  linkset.advanceTime(1000)
+  expect(listener.global('heard')).toEqual(['on_rez'])
+  linkset.advanceTime(1500)
+  expect(listener.global('heard')).toEqual(['on_rez', 'timer'])
+})
+
+it('leaves a held script asleep through a touch, and wakes it at the release', async () => {
+  const world = new World()
+  world.addRegion('rez region', { x: 0, y: 0 })
+  const stored = await loadLinkset({ prims: [{ name: 'prop', scripts: [{ name: 'prop', source: { source: `list log;
+    default {
+      state_entry() { log += "state_entry"; llSetTimerEvent(0.5); }
+      on_rez(integer p) { log += "on_rez"; }
+      timer() { llSetTimerEvent(0); log += "timer"; llSleep(5); log += "woke"; }
+      touch_start(integer n) { log += "touch"; }
+    }` } }] }] })
+  stored.scripts['prop']!.start()
+  stored.linkset.advanceTime(1000)
+  const item = Object.assign(makeInventoryItem({ name: 'prop', type: InventoryType.OBJECT }), { object: stored.linkset })
+  const { linkset, scripts } = await loadLinkset({ world, region: 'rez region', position: { x: 100, y: 100, z: 30 }, prims: [{
+    name: 'rezzer', inventory: [item], scripts: [{ name: 'rezzer', source: { source: `
+      default { touch_start(integer n) { llRezObject("prop", llGetPos() + <1,0,0>, ZERO_VECTOR, ZERO_ROTATION, 0); } }` } }],
+  }] })
+  scripts['rezzer']!.start()
+  const hold = linkset.holdRezzes(undefined, { scriptsOnly: true })
+  scripts['rezzer']!.fire('touch_start', { num_detected: 1 })
+  linkset.advanceTime(1000)
+  const prop = world.linksets[1]!
+  prop.touch(1)
+  expect(prop.allScripts()[0]!.global('log')).toEqual(['state_entry', 'timer'])
+  hold.release()
+  linkset.advanceTime(8000)
+  expect(prop.allScripts()[0]!.global('log')).toEqual(['state_entry', 'timer', 'woke', 'on_rez', 'touch'])
+}, 10_000)
+
+it('does not start a held script from start()', async () => {
+  const f = await fixture()
+  const hold = f.linkset.holdRezzes('prop', { scriptsOnly: true })
+  f.touch()
+  f.linkset.advanceTime(1000)
+  const prop = f.world.linksets[2]!.allScripts()[0]!
+  prop.start()
+  expect(prop.global('starts')).toBe(0)
+  hold.release()
+  f.linkset.advanceTime(1000)
+  expect(prop.global('starts')).toBe(1)
+  expect(prop.global('rezzes')).toBe(1)
+})
+
 it('starts nothing in an object whose scripts are never released', async () => {
   const f = await fixture()
   f.linkset.holdRezzes(undefined, { scriptsOnly: true })

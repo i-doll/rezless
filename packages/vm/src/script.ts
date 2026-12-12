@@ -1128,12 +1128,17 @@ export class Script {
    * If the current state has no handler for `eventName`, this is a no-op
    * — matches LSL behavior of silently dropping unhandled events. An event
    * fired at a stopped or crashed script is lost, as in Second Life, and so is
-   * one fired at a copy's script that waits for `startAll`.
+   * one fired at a copy's script that waits for `startAll`. One fired at a script a rez hold
+   * keeps from starting waits behind its on_rez, or is lost if the script never started.
    */
   fire(eventName: string, payload: Record<string, unknown> = {}): void {
     if (this.state.lifecycle.dead) return
     if (!this.running) return
     if (this.waitsToStart) return
+    if (this.rezHeld) {
+      if (this.started) this.linkset.clock.schedule(this, this.now, eventName, payload)
+      return
+    }
     if (!this.started && this.boot(eventName !== 'state_entry')) {
       this.linkset.settle([this])
       if (this.slua && eventName === 'state_entry') return
@@ -1156,7 +1161,7 @@ export class Script {
    */
   start(): void {
     if (this.state.lifecycle.dead) return
-    if (this.started) return
+    if (this.started || this.rezHeld) return
     // A stopped script runs state_entry once it is set running, as with startAll.
     if (!this.running) return this.queueStart()
     this.boot()
