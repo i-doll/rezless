@@ -395,14 +395,16 @@ describe('the pause while crossing', () => {
     expect(list(script.global('log'))).toEqual([expect.closeTo(0.05, 1)])
   })
 
-  it.each(PAUSE)('%s: crossings in one pause make one pause', async (_, source, language) => {
+  // In-world (LSL once, SLua twice): llSetRegionPos crossed into Mesa inside the call and a second
+  // call sent the root straight back; llGetTime lost 175-199 ms over the two crossings, and a link
+  // message queued before them ran after both, ahead of the two changed events.
+  it.each(PAUSE)('%s: a crossing during another\'s pause adds its own pause', async (_, source, language) => {
     const f = await go(source, language, 'time')
     const time = f.script.clockView.elapsedSeconds()
     f.linkset.advanceTime(60)
     f.linkset.moveToRegion('SLua Tideland', { x: 3, y: 40, z: 25 })
     f.linkset.advanceTime(940)
-    // Crossings at 50 and 60 ms pause the scripts from 50 to 135 ms.
-    expect(f.script.clockView.elapsedSeconds() - time).toBeCloseTo(0.915, 6)
+    expect(f.script.clockView.elapsedSeconds() - time).toBeCloseTo(0.85, 6)
     expect(f.log()).toEqual(['changed', expect.closeTo(0.06, 1), 'changed', expect.closeTo(0.06, 1)])
   })
 
@@ -426,27 +428,37 @@ describe('the pause while crossing', () => {
     expect(script.clockView.elapsedSeconds() - time).toBeCloseTo(0.85, 6)
   })
 
-  // In-world (two runs each, LSL and SLua): with llMinEventDelay(0.5) holding a 0.1 s timer, the
-  // ticks either side of the crossing came 266-489 ms of script time apart, against 511 ms for every
-  // other pair: the hold kept to the clock through the pause.
+  // In-world (two runs each, LSL and SLua): with llMinEventDelay(0.5) holding a 0.1 s timer or
+  // sensor, the held event ran as soon as the pause ended, 266-489 ms of script time after the one
+  // before against 511 for every other pair, and ahead of changed; the next came a hold after it.
   it.each([
-    ['LSL', `list log; default { state_entry() { llMinEventDelay(0.5); llSetTimerEvent(0.1); }
-      timer() { log += llGetTime(); } }`, undefined],
-    ['SLua', `log = {}
+    ['LSL timer', `list log; default { state_entry() { llMinEventDelay(0.5); llSetTimerEvent(0.1); }
+      timer() { log += llGetTime(); } changed(integer c) { log += "changed"; } }`, undefined],
+    ['SLua timer', `log = {}
       ll.MinEventDelay(0.5)
-      LLTimers:every(0.1, function() table.insert(log, ll.GetTime()) end)`, 'slua' as const],
-  ] as const)('%s: llMinEventDelay keeps to the clock through the pause', async (_, source, language) => {
+      LLTimers:every(0.1, function() table.insert(log, ll.GetTime()) end)
+      LLEvents:on("changed", function() table.insert(log, "changed") end)`, 'slua' as const],
+    ['LSL sensor', `list log; default { state_entry() { llMinEventDelay(0.5); llSensorRepeat("", NULL_KEY, AGENT, 60.0, PI, 0.1); }
+      sensor(integer n) { log += llGetTime(); } no_sensor() { log += llGetTime(); } changed(integer c) { log += "changed"; } }`, undefined],
+    ['SLua sensor', `log = {}
+      ll.MinEventDelay(0.5)
+      ll.SensorRepeat("", NULL_KEY, AGENT, 60.0, PI, 0.1)
+      LLEvents:on("sensor", function() table.insert(log, ll.GetTime()) end)
+      LLEvents:on("no_sensor", function() table.insert(log, ll.GetTime()) end)
+      LLEvents:on("changed", function() table.insert(log, "changed") end)`, 'slua' as const],
+  ] as const)('%s: a crossing ends the llMinEventDelay hold', async (_, source, language) => {
     const f = await fixture(source, language)
     const { linkset, script } = await f.load()
     linkset.advanceTime(2240)
+    const crossedAt = script.clockView.elapsedSeconds()
     linkset.moveToRegion('SLua Mesa', { x: 254, y: 40, z: 25 })
-    linkset.advanceTime(2000)
-    const ticks = list(script.global('log')) as number[]
-    const gaps = ticks.slice(1).map((t, i) => Math.round((t - ticks[i]!) * 1000))
-    const short = gaps.filter(gap => gap < 500)
-    expect(short).toHaveLength(1)
-    expect(short[0]).toBeGreaterThan(400)
-    expect(gaps.filter(gap => gap >= 500).every(gap => Math.abs(gap - 511) <= 1)).toBe(true)
+    linkset.advanceTime(1500)
+    const log = list(script.global('log'))
+    const at = log.indexOf('changed')
+    const [before, held, , next] = log.slice(at - 2) as number[]
+    expect(held! - crossedAt).toBeLessThan(0.05)
+    expect(held! - before!).toBeLessThan(0.45)
+    expect(Math.round((next! - held!) * 1000)).toBe(511)
   })
 
   // In-world (two runs each, LSL and SLua): a 1 m llTarget at x = -2, where the root stood just

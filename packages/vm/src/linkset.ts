@@ -497,9 +497,9 @@ const CHAT_RANGE: Partial<Record<ChatType, number>> = { whisper: 10, say: 20, sh
 // frame timing; the model has it cross after the call, as every other setter does.
 const CROSSING_DELAY_MS = 50
 
-// In-world: crossing, a script's llGetTime fell about 75 ms behind the clock in 15 of 28 runs (98 ms
-// in 8, 89 or 119 ms in one each, 131-134 ms in three), in LSL and SLua, idle, asleep or busy. Its timer ticks, sensor sweeps and
-// sleep kept to script time, and no event ran in the gap.
+// In-world: crossing, a script's llGetTime fell 75-134 ms behind the clock, most often 75; the grid
+// varies with region load. Timer ticks, sensor sweeps and sleeps kept to script time, no event ran
+// in the gap, and a crossing straight back paused again.
 const CROSSING_PAUSE_MS = 75
 
 // In-world: a root at -1.0 or 257.0 stayed in its region; at -1.01 or 257.01 it crossed or went off-world.
@@ -867,16 +867,22 @@ export class Linkset {
     this.crossing = undefined
     this.rezRegion = name
     this.prims[0]!.params.position = { ...position }
-    // A crossing during another's pause makes one pause, to 75 ms after the later crossing.
-    const resumeAt = this.clock.now + CROSSING_PAUSE_MS
-    const ms = resumeAt - Math.max(this.clock.now, this.pausedUntil)
+    const now = this.clock.now
+    const resumeAt = Math.max(now, this.pausedUntil) + CROSSING_PAUSE_MS
     this.pausedUntil = resumeAt
     for (const script of this.allScripts()) {
       script.releaseUrls()
-      if (script.running) this.clock.schedule(script, this.clock.now, 'changed', { changes: CHANGED_REGION })
-      script.pauseFor(ms)
-      delaySensors(script, ms)
-      script.clockView.busyUntilMs = Math.max(script.clockView.busyUntilMs, resumeAt)
+      const view = script.clockView
+      // A crossing ends an llMinEventDelay hold, and an event it held runs ahead of changed.
+      if (script.running && !script.busy && view.delayedUntilMs > now && view.timerIntervalMs > 0 && view.timerNextFireMs <= now) {
+        this.clock.schedule(script, now, 'timer', {})
+        view.timerFired(now)
+      }
+      view.delayedUntilMs = Math.min(view.delayedUntilMs, now)
+      if (script.running) this.clock.schedule(script, now, 'changed', { changes: CHANGED_REGION })
+      script.pauseFor(CROSSING_PAUSE_MS)
+      delaySensors(script, CROSSING_PAUSE_MS)
+      view.busyUntilMs = Math.max(view.busyUntilMs, resumeAt)
     }
   }
 
