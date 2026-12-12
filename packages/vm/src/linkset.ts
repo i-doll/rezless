@@ -206,6 +206,9 @@ function armTouches(clock: LinksetClock): void {
   })
 }
 
+/** When clicks on each script were let go since its last handler ended. */
+const releases = new WeakMap<Script, number[]>()
+
 /** Whether `click` belongs to the new click of the touch_start running now. */
 const inNewClick = (s: Script, click: HeldTouch) =>
   click.again !== undefined && s.handlerEvent === 'touch_start' && s.handlerStartedAt === click.again
@@ -230,7 +233,8 @@ function raiseHeldTouches(clock: LinksetClock): void {
       if (!s.handles('touch') || s.handlerEvent === 'touch') continue
       // A click in the new click a touch_start makes waits for one touch of its own.
       if (inNewClick(s, click)) {
-        if (!clock.pendingEvents().some((e) => e.target === s && e.event === 'touch' && e.payload[TOUCH_AGAIN] && detectedIn(e).some((d) => d.key?.toLowerCase() === by))) {
+        // Without a touch_end handler the new click raises no touch.
+        if (s.handles('touch_end') && !clock.pendingEvents().some((e) => e.target === s && e.event === 'touch' && e.payload[TOUCH_AGAIN] && detectedIn(e).some((d) => d.key?.toLowerCase() === by))) {
           scheduleTouch(s, 'touch', click.detected, { again: true })
         }
         click.touched = true
@@ -1257,7 +1261,7 @@ export class Linkset {
       const pressedAt = (k: string) => Math.max(idlePresses.get(s)?.get(k) ?? -Infinity, busyPresses.get(s)?.get(k) ?? -Infinity)
       const again = s.handlerEvent === 'touch_start' &&
         ![...s.heldClicks].some(([k, c]) => !c.released && !c.cut && pressedAt(k) <= started!) &&
-        this.clock.pendingEvents().some((e) => e.target === s && e.event === 'touch_end' && cameUp(e) <= started! + 1e-6)
+        (releases.get(s) ?? []).some((t) => t <= started! + 1e-6 && t >= s.clockView.lastEndedAt - 1e-6)
       if (!s.heldClicks.has(by) && !crowded) {
         scheduleTouch(s, 'touch_start', detected, again ? { again } : late ? { late } : undefined)
       }
@@ -1295,11 +1299,14 @@ export class Linkset {
         continue
       }
       if (s.heldClicks.get(by) === click) s.heldClicks.delete(by)
+      const letGo = releases.get(s) ?? []
+      releases.set(s, [...letGo.filter((t) => t >= s.clockView.lastEndedAt - 1e-6), this.clock.now])
       // Every click emits at least one `touch` unless touch_start changed state or `touch` was already running.
       const again = inNewClick(s, click) ? { again: true as const } : undefined
       // A click let go in a touch_start sleep while another avatar's touch waits raises none, as held ones don't.
       const joins = s.handlerEvent === 'touch_start' && !again && !s.spunSince(s.handlerStartedAt!) && waitingTouches(s, 'touch', by).other !== undefined
-      if (!click.touched && click.repeating && s.handlerEvent !== 'touch' && !joins) scheduleTouch(s, 'touch', click.detected, again)
+      const noTouch = joins || !!again && !s.handles('touch_end')
+      if (!click.touched && click.repeating && s.handlerEvent !== 'touch' && !noTouch) scheduleTouch(s, 'touch', click.detected, again)
       const ends = now(click.detected)
       if (click.pressedInHandler) {
         if (!endsOfClicksInHandler.has(s)) endsOfClicksInHandler.set(s, new WeakSet())
