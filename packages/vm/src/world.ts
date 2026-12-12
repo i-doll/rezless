@@ -256,6 +256,8 @@ export interface Region extends RegionSettings {
   readonly groundTextures: Map<number, readonly LslValue[]>
   /** Unix times of llSetGroundTexture calls counted by its throttle. */
   readonly groundTextureCalls: number[]
+  /** Frames counted up to `at` (ms on the world clock), set when setRegionFps changes the rate. */
+  frames?: { readonly at: number; readonly count: number }
 }
 
 /** The parts of a settings inventory item llReplaceEnvironment reads. Unset parts keep the region's. */
@@ -277,6 +279,12 @@ export interface EnvironmentChanges {
 }
 
 export const newEnvironmentChanges = (): EnvironmentChanges => ({ tracks: new Map(), overrides: new Map() })
+
+/** Frames a region has counted by `now`: those up to its last fps change, then the current rate since. */
+export function frameCount(region: Pick<Region, 'fps' | 'frames'>, now: number): number {
+  const { at, count } = region.frames ?? { at: 0, count: 0 }
+  return count + ((now - at) * (region.fps ?? 45)) / 1000
+}
 
 function checkTimeDilation(region: string, timeDilation: number): void {
   if (!(timeDilation >= 0 && timeDilation <= 1)) {
@@ -1139,6 +1147,14 @@ export class World {
     const region: { timeDilation?: number } = this.region(name)
     checkTimeDilation(name, timeDilation)
     region.timeDilation = timeDilation
+  }
+
+  /** Change what llGetRegionFPS and SIM_STAT_PHYSICS_FPS report in region `name` from now on. */
+  setRegionFps(name: string, fps: number): void {
+    const region: { fps?: number } & Pick<Region, 'frames'> = this.region(name)
+    if (!(Number.isFinite(fps) && fps >= 0)) throw new Error(`World: region '${name}' fps must be a finite number from 0, got ${fps}`)
+    region.frames = { at: this.clock.now, count: frameCount(this.region(name), this.clock.now) }
+    region.fps = fps
   }
 
   addParcel(opts: WorldParcelOptions): Parcel {

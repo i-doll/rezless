@@ -562,6 +562,10 @@ world.addRegion('Sandbox', { x: 256000, y: 256000 }, { flags: REGION_FLAG_SANDBO
 
 `world.setRegionTimeDilation(name, value)` changes a region's time dilation
 during a test, from 0.0 to 1.0.
+`world.setRegionFps(name, value)` changes the frame rate `llGetRegionFPS` and
+`SIM_STAT_PHYSICS_FPS` report. `llGetEnv("frame_number")` keeps the frames
+already counted and counts on at the new rate. Neither setter changes the
+other value.
 
 `environment` supplies `llGetEnvironment` result tuples by parameter number:
 
@@ -2350,7 +2354,7 @@ the rez calls and `llSetScriptState`, `llResetOtherScript` and
 * **listen**: `llListen`, `llListenRemove`, `llListenControl`
 * **dialogs**: `llDialog`, `llTextBox` — answer them with `s.answerDialog`; the answer reaches listens within 20 m of the prim that showed it, and a text box answer is cut to 254 bytes
 * **time**: `llSetTimerEvent`, `llSleep` (other scripts keep running while one sleeps; timer ticks that fall due during a sleep give one tick at the wake, and the next keeps the schedule if that is still ahead and otherwise comes an interval after the wake), `llGetTime`, `llGetAndResetTime`, `llResetTime`, `llGetUnixTime`, `llGetTimestamp`, `llGetDate`, `llGetGMTclock`, `llGetWallclock` (US Pacific time), `llGetTimeOfDay` (seconds into the region's day) (start at `startUnixTime` and move with the virtual clock), `llGetRegionTimeDilation` (the region's `timeDilation`, or the value from `world.setRegionTimeDilation`; timers, sleeps and `llGetTime` keep full speed), `llMinEventDelay` (spaces out timer, touch and sensor events in whole simulator frames, counted from the frame it last let one through; every one that came up before then runs too, the timer tick first, a frame apart; a sensor result that waits is replaced by the sensor's next scan, and a timer that waits with it runs first; a held click's first `touch` is not delayed, and the next ones come a delay, rounded up to whole frames, after `touch_start` and after each other; touch events behind a delayed one wait for it, and other events don't; touch events that wait merge as clicks held back in a sleep do: one `touch_start`, `touch` and `touch_end` each, listing every avatar once, with each avatar's first click in `touch_start` and last click in `touch` and `touch_end`)
-* **region**: `llGetRegionName`, `llGetRegionCorner`, `llGetRegionFlags`, `llGetRegionFPS`, `llGetRegionAgentCount`, `llGetSimStats`, `llGetEnv`, `llGetSimulatorHostname`, `llEdgeOfWorld`, `llScriptDanger`
+* **region**: `llGetRegionName`, `llGetRegionCorner`, `llGetRegionFlags`, `llGetRegionFPS` (the region's `fps`, or the value from `world.setRegionFps`), `llGetRegionAgentCount`, `llGetSimStats`, `llGetEnv`, `llGetSimulatorHostname`, `llEdgeOfWorld`, `llScriptDanger`
 * **parcel effects and payments**: `llSetParcelMusicURL`, the six land ban/pass list functions, `llEjectFromLand`, `llReturnObjectsByID`, `llReturnObjectsByOwner`, `llSetParcelForSale`, `llManageEstateAccess`, `llParcelMediaCommandList`, `llParcelMediaQuery`, `llGiveMoney`, `llTransferLindenDollars`, `llTransferOwnership`. See the fixture and record-only limits above.
 * **parcels**: `llGetParcelDetails`, `llGetParcelFlags`, `llGetParcelMaxPrims`, `llGetParcelPrimCount`, `llGetParcelPrimOwners`, `llGetParcelMusicURL`, `llGetLandOwnerAt`, `llOverMyLand`
 * **object reads**: `llKey2Name`, `llGetObjectDetails`, `llGetObjectLinkKey`, `llGetObjectPrimCount`, `llGetObjectMass`, `llGetBoundingBox`, `llGetGeometricCenter` (any prim in the caller's region; `llKey2Name` returns local avatar legacy names; `llGetObjectDetails` also reads local avatars, including seated roots and avatar resource totals), `llGetObjectPermMask` (the root prim's `permMask`, which a test can set to make an object no-modify or restrict its next owner)

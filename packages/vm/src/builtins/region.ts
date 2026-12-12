@@ -1,7 +1,7 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
-import type { Region, RegionSettings } from '../world.js'
+import { frameCount, type Region, type RegionSettings } from '../world.js'
 
-type RegionInfo = RegionSettings & Pick<Region, 'name' | 'corner'>
+type RegionInfo = RegionSettings & Pick<Region, 'name' | 'corner'> & Partial<Pick<Region, 'frames'>>
 import type { Vector } from '../values/types.js'
 import {
   REGION_FLAG_ALLOW_DIRECT_TELEPORT,
@@ -87,7 +87,7 @@ function env(ctx: CallContext, name: string): string {
   const region = regionOf(ctx)
   const set = region.env && Object.hasOwn(region.env, name) ? region.env[name] : undefined
   if (set !== undefined) return set
-  if (name === 'frame_number') return String(Math.floor((ctx.linkset.clock.now * fps(region)) / 1000))
+  if (name === 'frame_number') return String(Math.floor(frameCount(region, ctx.linkset.clock.now)))
   if (name === 'region_start_time') return String(Math.floor(ctx.linkset.clock.startUnixTime))
   return Object.hasOwn(ENV, name) ? ENV[name]! : ''
 }
