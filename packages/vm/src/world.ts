@@ -195,7 +195,7 @@ export interface RegionSettings {
   readonly flags?: number
   /** llGetRegionAgentCount and SIM_STAT_AGENT_COUNT. Default 1. */
   readonly agentCount?: number
-  /** llGetRegionFPS and SIM_STAT_PHYSICS_FPS. Default 45. */
+  /** llGetRegionFPS and SIM_STAT_PHYSICS_FPS, a finite number from 0. Default 45. */
   readonly fps?: number
   /**
    * llGetRegionTimeDilation, from 0.0 (full dilation) to 1.0 (none). Default 1.0.

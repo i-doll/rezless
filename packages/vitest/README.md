@@ -549,8 +549,8 @@ sender's region.
 URLs and gets `changed(CHANGED_REGION_START)`, and keeps its state.
 
 A third argument to `addRegion` sets what scripts read about the region:
-`flags`, `agentCount`, `fps` (a finite number from 0, default 45), `timeDilation` (from 0.0 to 1.0, default
-1.0), `simStats` (by `SIM_STAT_*` number), `env` (by `llGetEnv` name),
+`flags`, `agentCount`, `fps` (a finite number from 0, default 45),
+`timeDilation` (from 0.0 to 1.0, default 1.0), `simStats` (by `SIM_STAT_*` number), `env` (by `llGetEnv` name),
 `dayLength` and `dayOffset` in seconds (default a
 four-hour day offset by 57600 s), and `sunRotation` and `moonRotation`, each a
 rotation or a function of the fraction of the day gone (default a morning
@@ -566,8 +566,9 @@ world.addRegion('Sandbox', { x: 256000, y: 256000 }, { flags: REGION_FLAG_SANDBO
 
 `world.setRegionTimeDilation(name, value)` changes a region's time dilation
 during a test, from 0.0 to 1.0.
-`world.setRegionFps(name, value)` changes the frame rate `llGetRegionFPS` and
-`SIM_STAT_PHYSICS_FPS` report. `llGetEnv("frame_number")` keeps the frames
+`world.setRegionFps(name, value)` changes the frame rate (a finite number from
+0) that `llGetRegionFPS` and `SIM_STAT_PHYSICS_FPS` report.
+`llGetEnv("frame_number")` keeps the frames
 already counted and counts on at the new rate. Neither setter changes the
 other value.
 
