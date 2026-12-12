@@ -1,6 +1,7 @@
 import type { CallContext } from '../runtime.js'
 import { waitFrames } from '../clock.js'
 import { PERM_MODIFY } from '../generated/constants.js'
+import type { Linkset } from '../linkset.js'
 import type { Prim } from '../prim.js'
 import { listElementType } from '../values/list-types.js'
 import type { LslValue, Rotation, Vector } from '../values/types.js'
@@ -64,7 +65,9 @@ export function findPrimInRegion(ctx: CallContext, key: string): Prim | undefine
     .find((p) => p.key.toLowerCase() === wanted)
 }
 
-export function ownerCanModify(ctx: CallContext, prim: Prim): boolean {
+export const linksetModifiable = (linkset: Linkset) => linkset.prims.every(p => (p.permMask.owner & PERM_MODIFY) !== 0)
+
+export function ownerCanModify(ctx: CallContext, prim: Prim) {
   const linkset = prim.linkset!
-  return sameKey(linkset.owner, ctx.linkset.owner) && (linkset.prims[0]!.permMask.owner & PERM_MODIFY) !== 0
+  return sameKey(linkset.owner, ctx.linkset.owner) && linksetModifiable(linkset)
 }
