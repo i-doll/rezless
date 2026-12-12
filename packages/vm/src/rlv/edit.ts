@@ -273,7 +273,8 @@ export function attemptAvatarRez(world: World, avatar: WorldAvatar, itemId: stri
   // The viewer refuses to rez an item that is worn.
   if (retained && !retained.dead && retained.attachment) return record('unsupported', 'worn')
   if (!item || !definition?.prims.length || item.wearableType) return record('unsupported', 'item')
-  if (item.content && !(item.content.permMask.owner & PERM_COPY)) return record('unsupported', 'no-copy-item')
+  const ownerMask = item.content ? item.content.permMask.owner : definition.prims[0]!.permMask.owner
+  if (!(ownerMask & PERM_COPY)) return record('unsupported', 'no-copy-item')
   const object = definition.copy({ world, region: avatar.region, owner: avatar.key })
   object.prims[0]!.params.position = { ...position }
   object.setTemporary(object.prims[0]!.params.tempOnRez)
