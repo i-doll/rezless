@@ -57,7 +57,7 @@ import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
 import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, cameUp, toMicroseconds } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
-import { Linkset, forgetHeldTouches, resumeHeldTouches, touchDelivered, touchHandlerEnded, type HeldTouch } from './linkset.js'
+import { Linkset, forgetHeldTouches, resumeHeldTouches, stickDroppedClicks, touchDelivered, touchHandlerEnded, type HeldTouch } from './linkset.js'
 import { Prim } from './prim.js'
 import { EVENT_SPECS } from './generated/events.js'
 import type { EventSpec } from './generated/events.js'
@@ -1939,7 +1939,9 @@ export class Script {
         faceTextureIsItem: (face) => faceTextureIsItem(this.host, face),
         mocked: (name) => name in this.mocks,
         unhandled: (event) => {
-          if (DROPPED_UNHANDLED.has(event)) this.linkset.clock.purgeEvent(this, event)
+          if (!DROPPED_UNHANDLED.has(event)) return
+          if (event === 'touch_end') stickDroppedClicks(this, this.linkset.clock.pendingEvents().filter((e) => e.target === this && e.event === event))
+          this.linkset.clock.purgeEvent(this, event)
         },
       },
       this.state.filename,
@@ -2163,7 +2165,7 @@ function throughInventory(event: string, detected: ReadonlyArray<DetectedEntry>)
 }
 
 /** Events an SLua script drops from its queue when its last LLEvents handler for them is removed. */
-const DROPPED_UNHANDLED: ReadonlySet<string> = new Set(['linkset_data', 'link_message', 'touch_start'])
+const DROPPED_UNHANDLED: ReadonlySet<string> = new Set(['linkset_data', 'link_message', 'touch_start', 'touch', 'touch_end'])
 
 const isTouch = (event: string | undefined) => event === 'touch_start' || event === 'touch' || event === 'touch_end'
 

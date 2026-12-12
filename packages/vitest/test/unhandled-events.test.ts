@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { loadScript } from '../src/index.js'
+import { loadLinkset, loadScript } from '../src/index.js'
 
 // Measured on Aditi, SLua Tideland, 2026-12-11. Each probe was a box holding one script (LSL
 // compiled to Mono, or SLua). Touching it ran the probe; a timer reported the counts a few
@@ -217,4 +217,201 @@ it('an LSL touch_start held back by a sleep still runs', async () => {
   const got = await probe('LSL', `integer got;
 default { touch_start(integer n) { got++; if (got == 1) llSleep(3.0); } }`, 2)
   expect(got('got')).toBe(2)
+})
+
+describe('SLua touch and touch_end handlers removed while a click waits', () => {
+  // In-world (Aditi, SLua Tideland, 2026-12-11): a quick click ran touch_start, which slept 5 s.
+  // 0.1 s later a second click was held 1 s and let go, all during the sleep. On waking, the
+  // handler removed one handler and added it again, then counted the events that ran.
+  const source = (removed: 'touch' | 'touch_end' | '') => `ts, te, tt = 0, 0, 0
+local function hEnd(d) te += 1 end
+local function hTouch(d) tt += 1 end
+LLEvents:on("touch_end", hEnd)
+LLEvents:on("touch", hTouch)
+LLEvents:on("touch_start", function(d)
+  ts += 1
+  if ts == 1 then
+    ll.Sleep(5)
+    ${removed === 'touch' ? 'LLEvents:off("touch", hTouch) LLEvents:on("touch", hTouch)' : ''}
+    ${removed === 'touch_end' ? 'LLEvents:off("touch_end", hEnd) LLEvents:on("touch_end", hEnd)' : ''}
+  end
+end)`
+
+  async function clicked(removed: 'touch' | 'touch_end' | '') {
+    const s = await loadScript({ source: source(removed), language: 'slua', filename: 'probe.luau' })
+    s.start()
+    s.advanceTime(500)
+    // The quick click's three events were all waiting before its touch_start began.
+    const click = { num_detected: 1, detected: [{ key: s.linkset.owner, name: 'owner', touchFace: 0, linkNumber: 0 }] }
+    for (const event of ['touch_start', 'touch', 'touch_end']) s.linkset.clock.schedule(s, s.linkset.clock.now, event, click)
+    s.advanceTime(100)
+    s.linkset.press(1)
+    s.advanceTime(1100)
+    s.linkset.release()
+    const counts = () => [s.global('ts'), s.global('te'), s.global('tt')]
+    return { s, counts }
+  }
+
+  it('run every event when no handler is removed', async () => {
+    // In-world: touch_start, touch and touch_end each ran twice.
+    const { s, counts } = await clicked('')
+    s.advanceTime(10_000)
+    expect(counts()).toEqual([2, 2, 2])
+  })
+
+  it('drop the waiting touch events when the touch handler is removed', async () => {
+    // In-world: touch_start and touch_end ran twice, touch never.
+    const { s, counts } = await clicked('touch')
+    s.advanceTime(10_000)
+    expect(counts()).toEqual([2, 2, 0])
+  })
+
+  it('drop the waiting touch_end and leave the click stuck when the touch_end handler is removed', async () => {
+    // In-world: touch_end never ran, and touch kept running every frame after the wake: 178 in the
+    // 4 s after it, 133 and 268 three and six seconds after it in another run. A third click 7.7 s
+    // after the wake raised no touch_start and one touch_end, and touch stopped.
+    const { s, counts } = await clicked('touch_end')
+    s.advanceTime(6_822)
+    const [, , first] = counts() as number[]
+    expect(first).toBeGreaterThanOrEqual(131)
+    expect(first).toBeLessThanOrEqual(135)
+    s.advanceTime(3_000)
+    const [, , second] = counts() as number[]
+    expect(second).toBeGreaterThanOrEqual(266)
+    expect(second).toBeLessThanOrEqual(270)
+    expect(counts().slice(0, 2)).toEqual([2, 0])
+    s.advanceTime(1_700)
+    s.linkset.press(1)
+    s.linkset.release()
+    s.advanceTime(1_000)
+    const after = counts()
+    expect(after.slice(0, 2)).toEqual([2, 1])
+    s.advanceTime(6_000)
+    expect(counts()).toEqual(after)
+  })
+
+  // In-world (Aditi, SLua Tideland, 2026-12-11), further runs of the same probe.
+  const FIVEBOT = { key: '00000000-0000-0000-0000-00000000000f', name: 'fivebot' }
+  async function asleep(source: string, queuedClick = true) {
+    const s = await loadScript({ source, language: 'slua', filename: 'probe.luau' })
+    s.start()
+    s.advanceTime(500)
+    if (queuedClick) {
+      const click = { num_detected: 1, detected: [{ key: s.linkset.owner, name: 'owner', touchFace: 0, linkNumber: 0 }] }
+      for (const event of ['touch_start', 'touch', 'touch_end']) s.linkset.clock.schedule(s, s.linkset.clock.now, event, click)
+      s.advanceTime(100)
+    }
+    return s
+  }
+  const sleeper = (after: string) => `ts, te, tt, SI, SF, TI, TF = 0, 0, 0, 0, 0, 0, 0
+local function hEnd(d) te += 1 end
+local function mine(i) return ll.DetectedKey(i) == ll.GetOwner() end
+LLEvents:on("touch", function(d) tt += 1 for i = 1, #d do if mine(i) then TI += 1 else TF += 1 end end end)
+LLEvents:on("touch_start", function(d)
+  ts += 1
+  for i = 1, #d do if mine(i) then SI += 1 else SF += 1 end end
+  if ts == 1 then ll.Sleep(5) ${after} end
+end)`
+  const reAdd = 'LLEvents:off("touch_end", hEnd) LLEvents:on("touch_end", hEnd)'
+
+  it('a LLEvents:once touch_end handler drops the touch_end waiting behind it, leaving that click stuck', async () => {
+    // In-world: touch_end handled with LLEvents:once, the same two clicks, no removal -> touch_end
+    // ran once and touch kept running: 133 and 267 three and six seconds after the wake. A third
+    // click 7.6 s after the wake raised no touch_start, and touch stopped.
+    const s = await asleep(`${sleeper('')}\nLLEvents:once("touch_end", hEnd)`)
+    s.linkset.press(1)
+    s.advanceTime(1100)
+    s.linkset.release()
+    s.advanceTime(6_822)
+    expect(s.global('tt')).toBeGreaterThanOrEqual(131)
+    s.advanceTime(4_700)
+    s.linkset.press(1)
+    s.linkset.release()
+    s.advanceTime(1_000)
+    const after = [s.global('ts'), s.global('te'), s.global('tt')]
+    expect(after.slice(0, 2)).toEqual([2, 1])
+    s.advanceTime(6_000)
+    expect([s.global('ts'), s.global('te'), s.global('tt')]).toEqual(after)
+  })
+
+  it('a click still held at the removal ends normally with its own touch_end', async () => {
+    // In-world: the quick click, then a click held 7 s, across the wake -> 89 touch events by 3 s
+    // after the wake, the release ran touch_end once, and touch stopped at 93.
+    const s = await asleep(`${sleeper(reAdd)}\nLLEvents:on("touch_end", hEnd)`)
+    s.linkset.press(1)
+    s.advanceTime(7_000)
+    s.linkset.release()
+    s.advanceTime(1_000)
+    const after = [s.global('ts'), s.global('te'), s.global('tt')]
+    expect(after.slice(0, 2)).toEqual([2, 1])
+    s.advanceTime(6_000)
+    expect([s.global('ts'), s.global('te'), s.global('tt')]).toEqual(after)
+  })
+
+  it('a click pressed before the handler began does not stick, even if let go during the sleep', async () => {
+    // In-world: one click, held 1.5 s, ran touch_start and was let go during its sleep -> after
+    // the removal one touch ran and no touch_end; a second click 10 s later ran touch_start,
+    // touch and touch_end once each.
+    const s = await asleep(`${sleeper(reAdd)}\nLLEvents:on("touch_end", hEnd)`, false)
+    s.linkset.press(1)
+    s.advanceTime(1_500)
+    s.linkset.release()
+    s.advanceTime(10_000)
+    expect([s.global('ts'), s.global('te'), s.global('tt')]).toEqual([1, 0, 1])
+    s.linkset.press(1)
+    s.linkset.release()
+    s.advanceTime(6_000)
+    expect([s.global('ts'), s.global('te'), s.global('tt')]).toEqual([2, 1, 2])
+  })
+
+  it('only the click pressed during the sleep sticks when two avatars clicked', async () => {
+    // In-world: i doll's quick click ran touch_start, fivebot clicked during the sleep -> after the
+    // removal fivebot's click stuck (touch for fivebot 132 and 267 three and six seconds after the
+    // wake) and i doll's did not (one touch). i doll's next click ran touch_start and touch_end;
+    // fivebot's next click ran no touch_start and one touch_end, and touch stopped.
+    const s = await asleep(`${sleeper(reAdd)}\nLLEvents:on("touch_end", hEnd)`)
+    const got = (k: string) => s.global(k) as number
+    s.linkset.press(1, { avatar: FIVEBOT })
+    s.linkset.release(FIVEBOT)
+    s.advanceTime(7_900)
+    expect([got('SI'), got('SF'), got('TI'), te(s)]).toEqual([1, 1, 1, 0])
+    expect(got('TF')).toBeGreaterThanOrEqual(130)
+    s.advanceTime(4_700)
+    s.linkset.press(1)
+    s.linkset.release()
+    s.advanceTime(2_500)
+    s.linkset.press(1, { avatar: FIVEBOT })
+    s.linkset.release(FIVEBOT)
+    s.advanceTime(1_000)
+    const tf = got('TF')
+    expect([got('SI'), got('SF'), got('TI'), te(s)]).toEqual([2, 1, 2, 2])
+    s.advanceTime(6_000)
+    expect(got('TF')).toBe(tf)
+  })
+})
+
+const te = (s: { global(name: string): unknown }) => s.global('te')
+
+it("one script's sleep does not stick a click for another script that drops its touch_end", async () => {
+  // Follows from the measured rule above: a click sticks only for a script whose handler was
+  // running when it was pressed. Here the second click comes while a sibling script sleeps.
+  const { linkset, scripts } = await loadLinkset({ prims: [{ scripts: [
+    { name: 'sleeper', source: { source: 'n = 0\nLLEvents:on("touch_start", function(d) n += 1 if n == 1 then ll.Sleep(5) end end)', filename: 'sleeper.luau' } },
+    { name: 'idle', source: { source: `ts, tt = 0, 0
+local function hEnd(d) end
+LLEvents:on("touch_end", hEnd)
+LLEvents:on("touch", function(d) tt += 1 end)
+LLEvents:on("touch_start", function(d)
+  ts += 1
+  if ts == 2 then LLEvents:off("touch_end", hEnd) LLEvents:on("touch_end", hEnd) end
+end)`, filename: 'idle.luau' } },
+  ] }] })
+  linkset.startAll()
+  linkset.advanceTime(500)
+  linkset.press(1)
+  linkset.release()
+  linkset.advanceTime(1_000)
+  linkset.touch(1)
+  linkset.advanceTime(10_000)
+  expect([scripts.idle!.global('ts'), scripts.idle!.global('tt')]).toEqual([2, 2])
 })
