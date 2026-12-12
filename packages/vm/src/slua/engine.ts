@@ -137,6 +137,10 @@ const wasm = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly
 const RZ_ERROR = -2
 const RZ_KILL = -3
 const RZ_NATIVE = -4
+const RZ_RETHROW = -5
+
+/** An error SLua's own function raised under a mock's callOriginal, raised again in the script unless the mock catches it. */
+class SluaFunctionError extends Error {}
 
 interface Exports {
   memory: WasmMemory
@@ -247,7 +251,8 @@ interface WrappedCall {
   readonly spec: BuiltinSpec
   readonly compat: boolean
   readonly nargs: number
-  answer?: { readonly value: LslValue | undefined; readonly slot: number }
+  answer?: { readonly value: LslValue | undefined; readonly slot: number } | undefined
+  error?: SluaFunctionError | undefined
 }
 
 const utf8 = new TextEncoder()
@@ -550,6 +555,8 @@ export class SluaEngine {
     try {
       result = this.host.call(spec.name, args, passed)
     } catch (e) {
+      // SLua's own error goes on as SLua raised it, its text and position as in a direct call.
+      if (wrappedCall?.error && e === wrappedCall.error) return RZ_RETHROW
       if (e instanceof ScriptError) {
         this.x.rz_mark_raise(this.s, this.raised.push(e) - 1)
         this.pushString(L, e.message)
@@ -588,6 +595,10 @@ export class SluaEngine {
     if (!call) throw new Error("ctx.callOriginal can only run SLua's own function while its mock answers the call")
     const { L, spec, compat } = call
     const x = this.x
+    // Only the last answer or error is kept.
+    x.rz_settop(L, call.nargs)
+    call.answer = call.error = undefined
+    const wanted = spec.params.length
     if (given) {
       const indexParams = new Set(compat ? [] : (spec.slua?.indexParams ?? []))
       spec.params.slice(0, given.length).forEach((p, i) => {
@@ -595,9 +606,10 @@ export class SluaEngine {
         this.push(L, indexParams.has(i) && (v as number) >= 0 ? (v as number) + 1 : v, p.type, compat)
       })
     } else {
-      for (let i = 1; i <= call.nargs; i++) x.rz_pushvalue(L, i)
+      // SLua's function ignores arguments past its own.
+      for (let i = 1; i <= wanted; i++) x.rz_pushvalue(L, i)
     }
-    if (x.rz_call_native(this.s, L, given ? Math.min(given.length, spec.params.length) : call.nargs) !== Status.Ok) throw new ScriptError(this.scratch())
+    if (x.rz_call_native(this.s, L, given ? Math.min(given.length, wanted) : wanted) !== Status.Ok) throw (call.error = new SluaFunctionError(this.scratch()))
     const value = this.read(L, -1)?.value
     call.answer = { value, slot: x.rz_gettop(L) }
     return value

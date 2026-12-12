@@ -9,6 +9,7 @@
 #include "lualib.h"
 #include "luacode.h"
 #include "llsl.h"
+#include "ldo.h"
 
 #include "Luau/Ast.h"
 #include "Luau/Common.h"
@@ -33,7 +34,9 @@
 // Run ll function `fn` with `nargs` arguments on L's stack. Returns the number
 // of results it pushed, RZ_ERROR with an error message pushed, RZ_KILL to
 // stop the script (llDie, llResetScript, a crash), or RZ_NATIVE to have SLua's
-// own implementation answer (only for the functions rz_add_ll wraps). A call that sleeps returns
+// own implementation answer (only for the functions rz_add_ll wraps), or
+// RZ_RETHROW to raise again the error SLua's own function raised under
+// rz_call_native, left on top of the stack. A call that sleeps returns
 // its results and asks for a break (rz_request_break), as SLua's host does.
 extern "C" RZ_IMPORT("rz_call") int rz_host_call(lua_State* L, int fn, int compat, int nargs);
 extern "C" RZ_IMPORT("rz_clock") double rz_host_clock();
@@ -45,6 +48,7 @@ extern "C" RZ_IMPORT("rz_print") void rz_host_print(const char* text, int len);
 static const int RZ_ERROR = -2;
 static const int RZ_KILL = -3;
 static const int RZ_NATIVE = -4;
+static const int RZ_RETHROW = -5;
 
 // ---- Script instance ----
 
@@ -63,6 +67,7 @@ struct RzScript : lua_SLRuntimeState
     int lleventsRef = LUA_NOREF;
     size_t bytecodeSize = 0; // without coverage instrumentation, as SLua charges it
     bool breakPending = false;
+    int nativeStatus = LUA_OK; // how SLua's own function last failed under rz_call_native
     // llScriptProfiler(PROFILE_SCRIPT_MEMORY): the most memory the script has
     // used since profiling started, and an upper bound on its use since that
     // was last measured exactly.
@@ -112,12 +117,15 @@ static int ll_forward(lua_State* L)
         return r;
     if (r == RZ_KILL)
         lua_killerror(L, "rezless: script stopped");
+    // Out of memory stays a memory error.
+    if (r == RZ_RETHROW && rz(L)->nativeStatus == LUA_ERRMEM)
+        luaD_throw(L, LUA_ERRMEM);
     // Error message on top: prefix the caller's position, as luaL_error does.
     luaL_where(L, 1);
     lua_insert(L, -2);
     lua_concat(L, 2);
     RzScript* s = rz(L);
-    if (s->pendingRaise >= 0)
+    if (r == RZ_ERROR && s->pendingRaise >= 0)
     {
         size_t len;
         const char* text = lua_tolstring(L, -1, &len);
@@ -408,19 +416,20 @@ RZ_EXPORT void rz_add_ll(RzScript* s, const char* name, int fn, int mode)
 
 // For a mock's callOriginal, while the host answers a wrapped ll function:
 // run SLua's own function with the `nargs` values on top of L's stack. Its
-// result replaces them; an error's text goes to rz_string and its status
-// is returned.
+// result, or the error it raised, replaces them. An error's text goes to
+// rz_string and its status is returned.
 RZ_EXPORT int rz_call_native(RzScript* s, lua_State* L, int nargs)
 {
     lua_pushvalue(L, lua_upvalueindex(3));
     lua_insert(L, -nargs - 1);
     int status = lua_pcall(L, nargs, 1, 0);
+    s->nativeStatus = status;
     if (status != LUA_OK)
     {
         size_t len;
         const char* text = luaL_tolstring(L, -1, &len);
         s->scratch.assign(text, len);
-        lua_pop(L, 2);
+        lua_pop(L, 1);
     }
     return status;
 }

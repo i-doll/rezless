@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadLinkset, ScriptError, World } from '../src/index.js'
+import { loadLinkset, ScriptError, SluaRuntimeError, World } from '../src/index.js'
 import type { CallContext } from '../src/index.js'
 
 type Language = 'lsl' | 'slua'
@@ -278,14 +278,101 @@ describe('callOriginal for SLua\'s own list functions', () => {
   })
 
   it('raises the error SLua\'s own function raises, which the script can catch', async () => {
-    const source = `local ok, e = pcall(function()\n  return ll.DumpList2String({1, true}, ",")\nend) out = e`
+    const source = `local ok, e = pcall(function()
+  return ll.DumpList2String({1, true}, ",")
+end) out = e`
     const run = async (mock: boolean) => {
       const { scripts } = await loadLinkset({ prims: [{ scripts: [{ name: 's', language: 'slua', source: { source } }] }] })
       if (mock) scripts.s!.mock('llDumpList2String', (ctx) => ctx.callOriginal())
       scripts.s!.start()
       return scripts.s!.global('out')
     }
-    expect(await run(true)).toBe("lua_script:2: non-LSL value in list")
-    expect(await run(false)).toBe("lua_script:2: non-LSL value in list")
+    expect(await run(true)).toBe('lua_script:2: non-LSL value in list')
+    expect(await run(false)).toBe('lua_script:2: non-LSL value in list')
+  })
+
+  it('stops the script with SLua\'s own error when nothing catches it', async () => {
+    const run = async (mock: boolean) => {
+      const { scripts } = await loadLinkset({
+        prims: [{ scripts: [{ name: 's', language: 'slua', source: { source: 'out = ll.DumpList2String({1, true}, ",")' } }] }],
+      })
+      if (mock) scripts.s!.mock('llDumpList2String', (ctx) => ctx.callOriginal())
+      let error: unknown
+      try {
+        scripts.s!.start()
+      } catch (e) {
+        error = e
+      }
+      return { error, crashed: scripts.s!.crashed }
+    }
+    const mocked = await run(true)
+    expect(mocked.error).toBeInstanceOf(SluaRuntimeError)
+    expect((mocked.error as Error).message).toBe('lua_script:1: non-LSL value in list')
+    expect((mocked.error as Error).cause).toBeUndefined()
+    expect(mocked).toEqual(await run(false))
+  })
+
+  it('lets a mock catch SLua\'s own error and answer instead', async () => {
+    const s = await listCall('ll.DumpList2String({1, true}, ",")')
+    s.mock('llDumpList2String', (ctx) => {
+      try {
+        return ctx.callOriginal()
+      } catch {
+        return ctx.callOriginal([1], ',')
+      }
+    })
+    s.start()
+    expect(s.global('out')).toBe('string:1.000000')
+  })
+
+  it('runs out of memory as SLua\'s own function does', async () => {
+    const source = 'local r = {1} for i = 1, 30 do r = ll.ListInsertList(r, r, 1) end'
+    const run = async (mock: boolean) => {
+      const { scripts } = await loadLinkset({ prims: [{ scripts: [{ name: 's', language: 'slua', source: { source }, memoryLimit: true }] }] })
+      if (mock) scripts.s!.mock('llListInsertList', (ctx) => ctx.callOriginal())
+      try {
+        scripts.s!.start()
+      } catch (e) {
+        return e
+      }
+      return undefined
+    }
+    const mocked = await run(true)
+    expect(mocked).toBeInstanceOf(SluaRuntimeError)
+    expect(mocked).toMatchObject({ message: 'not enough memory', outOfMemory: true })
+    expect(mocked).toEqual(await run(false))
+  })
+
+  it('takes a call with more arguments than the function reads', async () => {
+    const extra = Array.from({ length: 200 }, (_, i) => i).join(', ')
+    const s = await listCall(`ll.List2String({1, 2, 3}, 1, ${extra})`)
+    s.mock('llList2String', (ctx) => {
+      for (let i = 0; i < 100; i++) ctx.callOriginal()
+      return ctx.callOriginal()
+    })
+    s.start()
+    expect(s.global('out')).toBe('string:1.000000')
+  })
+
+  it.each([
+    ['ll.List2List', [1, 2], '{number:2.5,number:3}'],
+    ['ll.List2List', [-2, -1], '{number:2.5,number:3}'],
+    ['ll.DeleteSubList', [0, -2], '{number:3}'],
+    ['ll.ListReplaceList', [1, -1], '{number:2,number:7}'],
+  ] as const)('passes both indexes it is given to %s(%j)', async (fn, [a, b], expected) => {
+    const call = fn === 'll.ListReplaceList' ? `${fn}({0}, {7}, 1, 1)` : `${fn}({0}, 1, 1)`
+    const s = await listCall(call)
+    s.mock(fnName(call), (ctx) =>
+      fn === 'll.ListReplaceList' ? ctx.callOriginal([2, 2.5, 3], [7], a, b) : ctx.callOriginal([2, 2.5, 3], a, b),
+    )
+    s.start()
+    const direct = await listCall(
+      fn === 'll.ListReplaceList'
+        ? `${fn}({2, 2.5, 3}, {7}, ${a >= 0 ? a + 1 : a}, ${b >= 0 ? b + 1 : b})`
+        : `${fn}({2, 2.5, 3}, ${a >= 0 ? a + 1 : a}, ${b >= 0 ? b + 1 : b})`,
+    )
+    direct.start()
+    expect(s.global('out')).toBe(expected)
+    expect(direct.global('out')).toBe(expected)
   })
 })
