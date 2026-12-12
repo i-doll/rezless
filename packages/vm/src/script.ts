@@ -57,7 +57,7 @@ import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
 import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, TOUCH_AGAIN, cameUp, toMicroseconds } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
-import { Linkset, forgetHeldTouches, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, carrySpin, type HeldTouch } from './linkset.js'
+import { Linkset, forgetHeldTouches, losesNewClickTouch, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, carrySpin, type HeldTouch } from './linkset.js'
 import { Prim } from './prim.js'
 import { EVENT_SPECS } from './generated/events.js'
 import type { EventSpec } from './generated/events.js'
@@ -1696,6 +1696,11 @@ export class Script {
   /** Virtual time the running handler began at, or undefined when the script is idle. */
   get handlerStartedAt(): number | undefined {
     return this.task?.startedAt
+  }
+
+  /** Whether SLua loses the touch of the new click of the touch_start that began at `started`, as it wakes. */
+  losesNewClickTouch(started: number) {
+    return losesNewClickTouch(this, started)
   }
 
   /** The event whose handler is running, or undefined when the script is idle. */

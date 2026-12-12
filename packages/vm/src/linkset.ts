@@ -264,10 +264,13 @@ export function carrySpin(s: Script, copy: Script, taken: boolean, spun: boolean
 /** Whether the touch_start on `s` that began at `started` has spun. */
 const touchStartHasSpun = (s: Script, started: number) => s.spunSince(started) || touchStartCarried(s, started)
 
-/** Whether the new click on `s` raises a touch: not without a touch_end handler, nor in SLua after an odd number of detaches or takes carried a spin. */
-const newClickTouches = (s: Script) => {
+/** Whether the new click on `s` raises a touch: not without a touch_end handler. SLua may still lose it as the handler wakes. */
+const newClickTouches = (s: Script) => s.handles('touch_end')
+
+/** Whether SLua loses the new click's touch on `s`, which began at `started`: after an odd number of detaches or takes carried a spin. */
+export function losesNewClickTouch(s: Script, started: number | undefined) {
   const spun = spunTouchStarts.get(s)
-  return s.handles('touch_end') && !(s.language === 'slua' && spun !== undefined && spun.at === s.handlerStartedAt && spun.carries % 2 === 1)
+  return s.language === 'slua' && spun !== undefined && spun.at === started && spun.carries % 2 === 1
 }
 
 /** For each avatar whose click on `s` was held as its handler began at `started`, when that click was let go. */

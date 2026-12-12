@@ -1021,8 +1021,11 @@ export class LinksetClock {
    * is when the handler's last busy part ended, if it had one.
    */
   requeue(script: Script, since: number, queued?: ReadonlySet<QueuedEvent>, spunUntil?: number): void {
-    const waited = this.queue.filter((e) => e.target === script && cameUp(e) <= this.now)
-    this.purgeWhere((e) => waited.includes(e))
+    const all = this.queue.filter((e) => e.target === script && cameUp(e) <= this.now)
+    this.purgeWhere((e) => all.includes(e))
+    // SLua loses the new click's touch if the handler wakes after an odd number of carries.
+    const loses = script.losesNewClickTouch(since)
+    const waited = loses ? all.filter((e) => !(e.event === 'touch' && e.payload[TOUCH_AGAIN])) : all
     // One that falls due later keeps its place in time and is not held back by a later handler.
     const plain = ({ at, target, event, payload }: QueuedEvent): QueuedEvent =>
       ({ at, target, event, payload, ...(at > this.now && { held: false, raisedAt: this.now }) })
