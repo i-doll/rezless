@@ -431,10 +431,20 @@ describe('finding logged-off avatars', () => {
     expect(f.world.loggedOffAvatars).toEqual([])
   })
 
-  it('does not hand out a copy that changes the world', async () => {
+  it('hands out a copy, so changing it leaves the world alone', async () => {
     const f = await fixture()
     f.world.logOffAvatar(f.captive)
     ;(f.world.loggedOffAvatars as unknown[]).length = 0
     expect(f.world.loggedOffAvatars).toEqual([f.captive])
+  })
+  it('logs on only an avatar that is logged off, leaving the others listed', async () => {
+    const f = await fixture()
+    const owner = f.world.avatarByKey(OWNER)!
+    f.world.logOffAvatar(f.captive)
+    f.world.logOnAvatar(f.captive)
+    f.world.avatars.splice(f.world.avatars.indexOf(f.captive), 1)
+    f.world.logOffAvatar(owner)
+    expect(f.world.logOnAvatar(f.captive)).toBe(false)
+    expect(f.world.loggedOffAvatars).toEqual([owner])
   })
 })
