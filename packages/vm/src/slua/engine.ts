@@ -130,6 +130,7 @@ interface WasmMemory {
   readonly buffer: ArrayBuffer
 }
 interface WasmApi {
+  Exception: abstract new (...args: never[]) => object
   Module: new (bytes: Uint8Array) => object
   Instance: new (module: object, imports: Record<string, Record<string, unknown>>) => { readonly exports: object }
 }
@@ -139,6 +140,7 @@ const RZ_ERROR = -2
 const RZ_KILL = -3
 const RZ_NATIVE = -4
 const RZ_RETHROW = -5
+const RZ_RETHROW_MEMORY = -6
 
 /** An error SLua's own function raised under a mock's callOriginal, raised again in the script unless the mock catches it. */
 class SluaFunctionError extends Error {}
@@ -252,14 +254,21 @@ interface WrappedCall {
   readonly spec: BuiltinSpec
   readonly compat: boolean
   readonly nargs: number
-  /** Each answer SLua's function gave: as the mock got it, a copy to tell whether the mock changed it, and its Lua value's index in the table at stack slot nargs + 1. */
-  readonly answers: { readonly value: LslValue | undefined; readonly copy: LslValue | undefined }[]
-  error?: SluaFunctionError | undefined
+  /**
+   * What SLua's function gave each time it ran: an answer, as the mock got it and a copy to tell
+   * whether the mock changed it, or an error. Each one's Lua value is in a table at stack slot
+   * nargs + 1, at its 1-based place here.
+   */
+  readonly results: NativeResult[]
 }
+
+type NativeResult =
+  | { readonly value: LslValue | undefined; readonly copy: LslValue | undefined }
+  | { readonly error: SluaFunctionError; readonly memory: boolean }
 
 /** Which of SLua's answers a mock returned unchanged, or -1. */
 function ownAnswer(call: WrappedCall, value: LslValue | undefined): number {
-  return call.answers.findIndex((a) => a.value === value && isDeepStrictEqual(value, a.copy))
+  return call.results.findIndex((r) => 'value' in r && r.value === value && isDeepStrictEqual(value, r.copy))
 }
 
 const utf8 = new TextEncoder()
@@ -557,13 +566,19 @@ export class SluaEngine {
     const { args, passed } = read
     let result: { value: LslValue | undefined; delayMs: number | null; busyMs: number | null }
     const outer = this.wrappedCall
-    const wrappedCall: WrappedCall | null = wrapped ? { L, spec, compat, nargs, answers: [] } : null
+    const wrappedCall: WrappedCall | null = wrapped ? { L, spec, compat, nargs, results: [] } : null
     this.wrappedCall = wrappedCall
     try {
       result = this.host.call(spec.name, args, passed)
     } catch (e) {
+      // The VM ran out of memory under callOriginal: the error unwinds the VM as it does in SLua.
+      if (e instanceof wasm.Exception) throw e
       // SLua's own error goes on as SLua raised it, its text and position as in a direct call.
-      if (wrappedCall?.error && e === wrappedCall.error) return RZ_RETHROW
+      const failed = wrappedCall?.results.findIndex((r) => 'error' in r && r.error === e) ?? -1
+      if (failed >= 0) {
+        this.x.rz_rawgeti(L, nargs + 1, failed + 1)
+        return (wrappedCall!.results[failed] as { memory: boolean }).memory ? RZ_RETHROW_MEMORY : RZ_RETHROW
+      }
       if (e instanceof ScriptError) {
         this.x.rz_mark_raise(this.s, this.raised.push(e) - 1)
         this.pushString(L, e.message)
@@ -606,14 +621,13 @@ export class SluaEngine {
     if (!call || call !== this.wrappedCall) throw new Error("ctx.callOriginal can only run SLua's own function while its mock answers the call")
     const { L, spec, compat } = call
     const x = this.x
-    // SLua's answers are kept in a table above the call's arguments; an earlier error is dropped.
-    const answers = call.nargs + 1
-    if (call.answers.length === 0) {
+    // What SLua's function gives is kept in a table above the call's arguments.
+    const store = call.nargs + 1
+    if (call.results.length === 0) {
       x.rz_settop(L, call.nargs)
       x.rz_newtable(L, 0)
     }
-    x.rz_settop(L, answers)
-    call.error = undefined
+    x.rz_settop(L, store)
     const wanted = spec.params.length
     if (given) {
       const indexParams = new Set(compat ? [] : (spec.slua?.indexParams ?? []))
@@ -625,10 +639,16 @@ export class SluaEngine {
       // SLua's function ignores arguments past its own.
       for (let i = 1; i <= wanted; i++) x.rz_pushvalue(L, i)
     }
-    if (x.rz_call_native(this.s, L, given ? Math.min(given.length, wanted) : wanted) !== Status.Ok) throw (call.error = new SluaFunctionError(this.scratch()))
+    const status = x.rz_call_native(this.s, L, given ? Math.min(given.length, wanted) : wanted)
+    if (status !== Status.Ok) {
+      const error = new SluaFunctionError(this.scratch())
+      call.results.push({ error, memory: status === Status.OutOfMemory })
+      x.rz_rawseti(L, store, call.results.length)
+      throw error
+    }
     const value = this.read(L, -1)?.value
-    call.answers.push({ value, copy: this.read(L, -1)?.value })
-    x.rz_rawseti(L, answers, call.answers.length)
+    call.results.push({ value, copy: this.read(L, -1)?.value })
+    x.rz_rawseti(L, store, call.results.length)
     return value
   }
 

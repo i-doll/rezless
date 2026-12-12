@@ -366,6 +366,41 @@ end) out = e`
     expect(s.global('out')).toBe('string:1.000000')
   })
 
+  it('raises an earlier error of SLua\'s again as SLua raised it', async () => {
+    const source = `local ok, e = pcall(function()
+  return ll.DumpList2String({1, true}, ",")
+end) out = e`
+    const { scripts } = await loadLinkset({ prims: [{ scripts: [{ name: 's', language: 'slua', source: { source } }] }] })
+    scripts.s!.mock('llDumpList2String', (ctx) => {
+      let first: unknown
+      try {
+        ctx.callOriginal()
+      } catch (e) {
+        first = e
+      }
+      ctx.callOriginal([1], ',')
+      throw first
+    })
+    scripts.s!.start()
+    expect(scripts.s!.global('out')).toBe('lua_script:2: non-LSL value in list')
+  })
+
+  it('runs out of memory while passing a mock\'s arguments as SLua does', async () => {
+    const { scripts } = await loadLinkset({
+      prims: [{ scripts: [{ name: 's', language: 'slua', source: { source: 'out = ll.GetListLength({1})' }, memoryLimit: true }] }],
+    })
+    scripts.s!.mock('llGetListLength', (ctx) => ctx.callOriginal(Array(20000).fill('x'.repeat(40))))
+    let error: unknown
+    try {
+      scripts.s!.start()
+    } catch (e) {
+      error = e
+    }
+    expect(error).toBeInstanceOf(SluaRuntimeError)
+    expect(error).toMatchObject({ message: 'not enough memory', outOfMemory: true })
+    expect(scripts.s!.crashed).toBe(true)
+  })
+
   it('runs out of memory as SLua\'s own function does', async () => {
     const source = 'local r = {1} for i = 1, 30 do r = ll.ListInsertList(r, r, 1) end'
     const run = async (mock: boolean) => {

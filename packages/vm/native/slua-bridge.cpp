@@ -34,9 +34,10 @@
 // Run ll function `fn` with `nargs` arguments on L's stack. Returns the number
 // of results it pushed, RZ_ERROR with an error message pushed, RZ_KILL to
 // stop the script (llDie, llResetScript, a crash), or RZ_NATIVE to have SLua's
-// own implementation answer (only for the functions rz_add_ll wraps), or
-// RZ_RETHROW to raise again the error SLua's own function raised under
-// rz_call_native, left on top of the stack. A call that sleeps returns
+// own implementation answer (only for the functions rz_add_ll wraps), or,
+// for an error SLua's own function raised under rz_call_native, RZ_RETHROW
+// to raise it again from the top of the stack or RZ_RETHROW_MEMORY to run
+// out of memory again. A call that sleeps returns
 // its results and asks for a break (rz_request_break), as SLua's host does.
 extern "C" RZ_IMPORT("rz_call") int rz_host_call(lua_State* L, int fn, int compat, int nargs);
 extern "C" RZ_IMPORT("rz_clock") double rz_host_clock();
@@ -49,6 +50,7 @@ static const int RZ_ERROR = -2;
 static const int RZ_KILL = -3;
 static const int RZ_NATIVE = -4;
 static const int RZ_RETHROW = -5;
+static const int RZ_RETHROW_MEMORY = -6;
 
 // ---- Script instance ----
 
@@ -67,7 +69,6 @@ struct RzScript : lua_SLRuntimeState
     int lleventsRef = LUA_NOREF;
     size_t bytecodeSize = 0; // without coverage instrumentation, as SLua charges it
     bool breakPending = false;
-    int nativeStatus = LUA_OK; // how SLua's own function last failed under rz_call_native
     // llScriptProfiler(PROFILE_SCRIPT_MEMORY): the most memory the script has
     // used since profiling started, and an upper bound on its use since that
     // was last measured exactly.
@@ -118,7 +119,7 @@ static int ll_forward(lua_State* L)
     if (r == RZ_KILL)
         lua_killerror(L, "rezless: script stopped");
     // Out of memory stays a memory error.
-    if (r == RZ_RETHROW && rz(L)->nativeStatus == LUA_ERRMEM)
+    if (r == RZ_RETHROW_MEMORY)
         luaD_throw(L, LUA_ERRMEM);
     // Error message on top: prefix the caller's position, as luaL_error does.
     luaL_where(L, 1);
@@ -423,7 +424,6 @@ RZ_EXPORT int rz_call_native(RzScript* s, lua_State* L, int nargs)
     lua_pushvalue(L, lua_upvalueindex(3));
     lua_insert(L, -nargs - 1);
     int status = lua_pcall(L, nargs, 1, 0);
-    s->nativeStatus = status;
     if (status != LUA_OK)
     {
         size_t len;
