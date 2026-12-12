@@ -385,6 +385,35 @@ describe('two avatars clicking while a handler sleeps', () => {
     })
   })
 
+  describe('one avatar clicking again while its touch_start sleeps', () => {
+    // In-world (Aditi, SLua Tideland, 2026-12-12): i doll alone clicked a prim whose first
+    // touch_start slept, and the script counted touch_start, touch and touch_end, logging each.
+    // Each click was a press and an immediate release.
+    it('keeps one more click behind the handler and loses the third', async () => {
+      // In-world: touch_start slept 4 s and i doll clicked three times about 0.7 s apart ->
+      // touch_start, touch and touch_end 2 / 2 / 2: after the wake the first click's touch and
+      // touch_end, then one touch_start, touch and touch_end, LSL (Mono) 2 runs of 2 and SLua
+      // 2 of 2.
+      for (const lang of ['lsl', 'slua'] as const) {
+        expect(await run(lang, 4, 0, { 0: 'i', 10: 'I', 700: 'i', 710: 'I', 1400: 'i', 1410: 'I' })).toBe('Si Ti Ei Si Ti Ei')
+        expect(lastGot).toHaveLength(6)
+      }
+    })
+
+    it('queues one touch for a click held through the sleep, however long the hold', async () => {
+      // In-world: touch_start slept 6 s, i doll clicked and 1 s later held a second click for 3 s,
+      // let go before the wake -> 2 / 2 / 2 in the same order as two quick clicks, LSL (Mono) 2
+      // runs of 2. touch_start slept 5 s and the second click was held 1 s -> the same, LSL and
+      // SLua 2 runs of 2 each.
+      expect(await run('lsl', 6, 0, { 0: 'i', 10: 'I', 1000: 'i', 4000: 'I' })).toBe('Si Ti Ei Si Ti Ei')
+      expect(lastGot).toHaveLength(6)
+      for (const lang of ['lsl', 'slua'] as const) {
+        expect(await run(lang, 5, 0, { 0: 'i', 10: 'I', 1000: 'i', 2000: 'I' })).toBe('Si Ti Ei Si Ti Ei')
+        expect(lastGot).toHaveLength(6)
+      }
+    })
+  })
+
   describe('no handler sleeping', () => {
     it('a click pressed while another is held raises no touch_start in LSL, and each touch lists both', async () => {
       // In-world (Aditi, SLua Tideland, 2026-11-24): nothing slept, i doll held 4 s and fivebot

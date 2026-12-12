@@ -200,7 +200,8 @@ function mergeHeld(events: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
     // When each click came up; an event merged before carries its clicks' own times.
     const arrived = e.payload['__at'] as ReadonlyArray<number> | undefined
     touches.slot ??= merged.push(e) - 1
-    detected.forEach((entry, i) => touches.parts.push({ kind: e.event as TouchKind, entry, at: arrived?.[i] ?? e.at, seq: touches.parts.length }))
+    const again = !!e.payload[TOUCH_AGAIN]
+    detected.forEach((entry, i) => touches.parts.push({ kind: e.event as TouchKind, entry, at: arrived?.[i] ?? e.at, seq: touches.parts.length, again }))
   }
   if (touches.slot !== undefined) merged.splice(touches.slot, 1, ...touchGroup(touches.parts, merged[touches.slot]!))
   return merged
@@ -271,7 +272,7 @@ function sluaCarriedOrder(held: ReadonlyArray<QueuedEvent>, carriedAs: ReadonlyM
   return out
 }
 
-type TouchPart = { kind: TouchKind; entry: DetectedTouch; at: number; seq: number }
+type TouchPart = { kind: TouchKind; entry: DetectedTouch; at: number; seq: number; again: boolean }
 
 /**
  * Which of `events` wait behind the touch_end as late touch_start events. One marked `'merged'`
@@ -286,29 +287,40 @@ function lateIn(events: ReadonlyArray<QueuedEvent>): (e: QueuedEvent) => boolean
 
 /** The touch events `parts` merge into, made from `first`. */
 function touchGroup(parts: ReadonlyArray<TouchPart>, first: QueuedEvent): QueuedEvent[] {
-  const clicks = new Map<string, Partial<Record<TouchKind, TouchPart>>>()
+  type Clicks = Map<string, Partial<Record<TouchKind, TouchPart>>>
+  const clicks: Clicks = new Map()
+  // A click pressed again while its avatar's own touch_start runs waits as a click of its own,
+  // behind the first; later clicks by that avatar merge into it.
+  const again: Clicks = new Map()
   // The rules follow the order the events are in; the times only order each merged event's list.
   for (const part of parts) {
     const by = part.entry.key!.toLowerCase()
-    const click = clicks.get(by) ?? {}
-    clicks.set(by, click)
+    if (part.again && clicks.has(by) && !again.has(by)) again.set(by, {})
+    const into = again.has(by) ? again : clicks
+    const click = into.get(by) ?? {}
+    into.set(by, click)
     if (part.kind === 'touch_start') {
       if (!click.touch_start && !click.touch && !click.touch_end) click.touch_start = part
     } else if (part.kind === 'touch_end' || click.touch || !click.touch_end) click[part.kind] = part
   }
-  const tag = {}
-  return TOUCH_KINDS.flatMap((kind): QueuedEvent[] => {
-    // Merged touch_end lists avatars in release order in both LSL and SLua.
-    const kept = [...clicks.values()].flatMap((click) => click[kind] ?? []).sort((x, y) => x.at - y.at || x.seq - y.seq)
-    if (!kept.length) return []
-    const payload = { num_detected: kept.length, detected: kept.map((p) => p.entry), __at: kept.map((p) => p.at), [TOUCH_GROUP]: tag }
-    return [{ ...first, at: Math.min(...kept.map((p) => p.at)), event: kind, payload }]
-  })
+  const group = (clicks: Clicks, marks: Record<string, unknown>) => {
+    const tag = {}
+    return TOUCH_KINDS.flatMap((kind): QueuedEvent[] => {
+      // Merged touch_end lists avatars in release order in both LSL and SLua.
+      const kept = [...clicks.values()].flatMap((click) => click[kind] ?? []).sort((x, y) => x.at - y.at || x.seq - y.seq)
+      if (!kept.length) return []
+      const payload = { num_detected: kept.length, detected: kept.map((p) => p.entry), __at: kept.map((p) => p.at), [TOUCH_GROUP]: tag, ...marks }
+      return [{ ...first, at: Math.min(...kept.map((p) => p.at)), event: kind, payload }]
+    })
+  }
+  return [...group(clicks, {}), ...group(again, { [TOUCH_AGAIN]: true })]
 }
 
 const TOUCH_EVENTS: ReadonlySet<string> = new Set(TOUCH_KINDS)
 /** Marks a touch_start waiting behind another avatar's touch_end. */
 export const LATE_TOUCH_START = '__late'
+/** Marks the touch events of a click pressed again while its avatar's own touch_start runs. */
+export const TOUCH_AGAIN = '__again'
 /** Marks a touch moved ahead of an earlier touch_start: it keeps that place. */
 const TOUCH_AHEAD = '__ahead'
 /** Marks the touch events one merge made, which keep their order when released. */
@@ -1186,6 +1198,7 @@ export class LinksetClock {
     const isLate = lateIn(held)
     const rank = (e: QueuedEvent) => e === lands[0] ? HELD_ORDER.get('changed')! + 0.5
       : e === lands[1] ? HELD_ORDER.get('game_control')! + 0.5
+      : e.payload[TOUCH_AGAIN] ? HELD_ORDER.get('touch_end')! + 0.5 + HELD_ORDER.get(e.event)! / 100
       : isLate(e) ? HELD_ORDER.get('touch_end')! + 0.5
       : e.payload[TOUCH_AHEAD] ? HELD_ORDER.get('touch_start')! - 0.5
       : carriedAs.get(e)?.behind ? HELD_ORDER.get('changed')! + 0.5 + HELD_ORDER.get(e.event)! / 100 : HELD_ORDER.get(e.event)!
@@ -1200,8 +1213,8 @@ export class LinksetClock {
     if (first.length || attach.length) held.splice(0, held.length, ...first, ...attach, ...held.filter((e) => !first.includes(e)))
     if (carriedAs.size && script.language === 'slua' && !forward) held.splice(0, held.length, ...sluaCarriedOrder(held, carriedAs))
     for (const [i, e] of held.entries()) {
-      if (!e.payload[LATE_TOUCH_START] && !e.payload[TOUCH_AHEAD]) continue
-      const { [LATE_TOUCH_START]: _, [TOUCH_AHEAD]: __, ...payload } = e.payload
+      if (!e.payload[LATE_TOUCH_START] && !e.payload[TOUCH_AHEAD] && !e.payload[TOUCH_AGAIN]) continue
+      const { [LATE_TOUCH_START]: _, [TOUCH_AHEAD]: __, [TOUCH_AGAIN]: ___, ...payload } = e.payload
       held[i] = { ...e, payload }
     }
     // Busy-held collisions reorder into collision_start, collision, collision_end.

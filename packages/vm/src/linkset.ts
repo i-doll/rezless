@@ -5,7 +5,7 @@ import { pauseTargets, resumeTargets } from './builtins/targets.js'
 import { flushDamageEvents } from './builtins/damage.js'
 import { playCollisionSounds, playLandSound } from './builtins/collision.js'
 import { copyMovingState, copyPhysicalMotion, duplicatedPhysical, queueMoving, SELECTION_MS, selectMotion, selectPhysical, setVelocity } from './builtins/motion.js'
-import { LATE_TOUCH_START, LinksetClock, SIM_FRAME_MS, cameUp, type QueuedEvent } from './clock.js'
+import { LATE_TOUCH_START, LinksetClock, TOUCH_AGAIN, SIM_FRAME_MS, cameUp, type QueuedEvent } from './clock.js'
 import { Prim } from './prim.js'
 import { deterministicKey } from './keys.js'
 import { restepRezzedShape } from './prim-params.js'
@@ -126,9 +126,9 @@ function repeater(clock: LinksetClock) {
   return found
 }
 
-function scheduleTouch(s: Script, event: string, detected: ReadonlyArray<DetectedEntry>, extra?: { held?: false; late?: true | 'merged' }): void {
+function scheduleTouch(s: Script, event: string, detected: ReadonlyArray<DetectedEntry>, extra?: { held?: false; late?: true | 'merged'; again?: true }): void {
   if (!s.handles(event)) return
-  s.linkset.clock.scheduleTouch(s, event, { num_detected: detected.length, detected, ...(extra?.late && { [LATE_TOUCH_START]: extra.late }) }, extra?.held)
+  s.linkset.clock.scheduleTouch(s, event, { num_detected: detected.length, detected, ...(extra?.late && { [LATE_TOUCH_START]: extra.late }), ...(extra?.again && { [TOUCH_AGAIN]: true }) }, extra?.held)
 }
 
 /** Whether touch events carried through take/detach await `s` and reject merges from new clicks. */
@@ -1238,8 +1238,11 @@ export class Linkset {
       const late = s.handlerEvent === 'touch_start' && (held || waitingTouches(s, 'touch_end', by).other !== undefined) ||
         s.language === 'slua' && !s.heldClicks.size && carriedOnly(s) ||
         (s.language === 'slua' && first && started !== undefined && !s.handlerEvent?.startsWith('touch') && s.spunSince(started) ? 'merged' : false)
+      // An avatar that clicks again while its own click's touch_start runs gets a click of its own.
+      const pressedAt = Math.max(idlePresses.get(s)?.get(by) ?? -Infinity, busyPresses.get(s)?.get(by) ?? -Infinity)
+      const again = s.handlerEvent === 'touch_start' && pressedAt <= started! && !!waitingTouches(s, 'touch_end', by).own
       if (!s.heldClicks.has(by) && !crowded) {
-        scheduleTouch(s, 'touch_start', detected, late ? { late } : undefined)
+        scheduleTouch(s, 'touch_start', detected, late ? { late } : again ? { again } : undefined)
       }
       // Align held-click repeat cadence with any existing live holder.
       const beat = [...s.heldClicks].find(([k, c]) => k !== by && c.repeating && !c.cut)?.[1].dueAt
