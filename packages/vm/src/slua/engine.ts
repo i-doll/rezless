@@ -252,15 +252,14 @@ interface WrappedCall {
   readonly spec: BuiltinSpec
   readonly compat: boolean
   readonly nargs: number
-  /** SLua's answer as the mock got it, a copy to tell whether the mock changed it, and its stack slot. */
-  answer?: { readonly value: LslValue | undefined; readonly copy: LslValue | undefined; readonly slot: number } | undefined
+  /** Each answer SLua's function gave: as the mock got it, a copy to tell whether the mock changed it, and its Lua value's index in the table at stack slot nargs + 1. */
+  readonly answers: { readonly value: LslValue | undefined; readonly copy: LslValue | undefined }[]
   error?: SluaFunctionError | undefined
 }
 
-/** Whether a mock's answer is SLua's own, unchanged. */
-function ownAnswer(call: WrappedCall, value: LslValue | undefined): boolean {
-  const answer = call.answer
-  return answer !== undefined && answer.value === value && isDeepStrictEqual(value, answer.copy)
+/** Which of SLua's answers a mock returned unchanged, or -1. */
+function ownAnswer(call: WrappedCall, value: LslValue | undefined): number {
+  return call.answers.findIndex((a) => a.value === value && isDeepStrictEqual(value, a.copy))
 }
 
 const utf8 = new TextEncoder()
@@ -558,7 +557,7 @@ export class SluaEngine {
     const { args, passed } = read
     let result: { value: LslValue | undefined; delayMs: number | null; busyMs: number | null }
     const outer = this.wrappedCall
-    const wrappedCall: WrappedCall | null = wrapped ? { L, spec, compat, nargs } : null
+    const wrappedCall: WrappedCall | null = wrapped ? { L, spec, compat, nargs, answers: [] } : null
     this.wrappedCall = wrappedCall
     try {
       result = this.host.call(spec.name, args, passed)
@@ -580,16 +579,17 @@ export class SluaEngine {
     if (result.delayMs !== null) this.sleepMs = (this.sleepMs ?? 0) + result.delayMs
     if (result.delayMs !== null || result.busyMs !== null) this.x.rz_request_break(this.s)
     // A mock that returns SLua's own answer returns it as SLua gave it.
-    if (wrappedCall && ownAnswer(wrappedCall, result.value)) {
-      this.x.rz_pushvalue(L, wrappedCall.answer!.slot)
+    const own = wrappedCall ? ownAnswer(wrappedCall, result.value) : -1
+    if (own >= 0) {
+      this.x.rz_rawgeti(L, nargs + 1, own + 1)
       return 1
     }
     return this.pushResult(L, spec, compat, args, result.value)
   }
 
-  /** Whether `value` is the answer SLua's own function last gave the wrapped call the host is answering. */
+  /** Whether `value` is an answer SLua's own function gave the wrapped call the host is answering, unchanged. */
   isOwnAnswer(value: LslValue | undefined): boolean {
-    return this.wrappedCall !== null && ownAnswer(this.wrappedCall, value)
+    return this.wrappedCall !== null && ownAnswer(this.wrappedCall, value) >= 0
   }
 
   /**
@@ -606,9 +606,14 @@ export class SluaEngine {
     if (!call || call !== this.wrappedCall) throw new Error("ctx.callOriginal can only run SLua's own function while its mock answers the call")
     const { L, spec, compat } = call
     const x = this.x
-    // Only the last answer or error is kept.
-    x.rz_settop(L, call.nargs)
-    call.answer = call.error = undefined
+    // SLua's answers are kept in a table above the call's arguments; an earlier error is dropped.
+    const answers = call.nargs + 1
+    if (call.answers.length === 0) {
+      x.rz_settop(L, call.nargs)
+      x.rz_newtable(L, 0)
+    }
+    x.rz_settop(L, answers)
+    call.error = undefined
     const wanted = spec.params.length
     if (given) {
       const indexParams = new Set(compat ? [] : (spec.slua?.indexParams ?? []))
@@ -622,7 +627,8 @@ export class SluaEngine {
     }
     if (x.rz_call_native(this.s, L, given ? Math.min(given.length, wanted) : wanted) !== Status.Ok) throw (call.error = new SluaFunctionError(this.scratch()))
     const value = this.read(L, -1)?.value
-    call.answer = { value, copy: this.read(L, -1)?.value, slot: x.rz_gettop(L) }
+    call.answers.push({ value, copy: this.read(L, -1)?.value })
+    x.rz_rawseti(L, answers, call.answers.length)
     return value
   }
 

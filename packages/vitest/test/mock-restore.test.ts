@@ -296,6 +296,17 @@ describe('callOriginal for SLua\'s own list functions', () => {
     expect(vector.global('out')).toBe('vector:<9, 2, 3>')
   })
 
+  it('answers with an earlier answer of SLua\'s as SLua gave it', async () => {
+    const s = await listCall('ll.List2Float({0}, 1)')
+    s.mock('llList2Float', (ctx) => {
+      const first = ctx.callOriginal([2.1], 0)
+      ctx.callOriginal([3.1], 0)
+      return first
+    })
+    s.start()
+    expect(s.global('out')).toBe('number:2.1')
+  })
+
   it('raises an error when a mock runs another call\'s original', async () => {
     const s = await listCall('ll.List2String({"a"}, ll.GetListLength({1}))')
     let saved: CallContext | undefined
