@@ -247,7 +247,7 @@ function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey,
         }
         script.queueRez(true)
       }
-    })
+    }, object)
   } else for (const script of scripts) script.queueRez()
   rezzedMoving(object, true)
   object.applyStoppedPastWearChanges()

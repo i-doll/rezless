@@ -84,7 +84,8 @@ it('holds the object, object_rez, state_entry and on_rez until release', async (
 // Without a hold, the calling script sleeps through the rez call's forced delay, so it takes
 // object_rez after the object's on_rez. At a release that delay is long over: every script in
 // the rezzer takes object_rez where a script that isn't asleep, like the watcher, takes it
-// without a hold.
+// without a hold. The prop's script has never run, so it takes state_entry ahead of on_rez,
+// which a rez in Second Life can't give; the measured order is pinned below.
 it('runs a released rez in the order a rezzer that is not asleep sees without a hold', async () => {
   const order = async (held: boolean) => {
     const f = await fixture()
@@ -103,16 +104,20 @@ it('runs a released rez in the order a rezzer that is not asleep sees without a 
   expect(without(held, 'object_rez')).toEqual(without(unheld, 'object_rez'))
 })
 
-// In-world: llRezObject from a prim with a second, watching script, three times -> the object's
-// on_rez, the watcher's object_rez, the rez call returning and then the caller's object_rez, each
-// 0.02 to 0.07 s apart (Aditi, SLua Tideland, 2026-12-12). The object's on_rez came first every
-// time: a rezzed object whose scripts start late could not be made on demand there, so a
-// scripts-only hold keeps the rez as measured and only moves the object's own start.
-it('keeps the order of an unheld rez that was measured in-world', async () => {
-  const f = await fixture()
+// In-world: llRezObject and llRezObjectWithParams, three times each in turn, from a prim with a
+// second, watching script, of an object whose script had run -> the object's on_rez, the
+// watcher's object_rez, the rez call returning about 0.18 s after it was made, then the caller's
+// object_rez, every time (Aditi, SLua Tideland, 2026-12-12). A rezzed object whose scripts start
+// late could not be made on demand there, so a scripts-only hold keeps this order and only moves
+// the object's own start.
+it.each([
+  ['llRezObject', `llRezObject("prop", llGetPos() + <1,0,0>, ZERO_VECTOR, ZERO_ROTATION, 0);`],
+  ['llRezObjectWithParams', WITH_PARAMS('prop')],
+])('keeps the order of an unheld %s that was measured in-world', async (_, call) => {
+  const f = await fixture({ started: true, call: `${call} llSay(6, "returned");` })
   f.touch()
   f.linkset.advanceTime(1000)
-  expect(f.listener.global('heard')).toEqual(['prop state_entry', 'watcher object_rez', 'prop on_rez', 'object_rez', 'rezzer heard ready'])
+  expect(f.listener.global('heard')).toEqual(['prop on_rez', 'watcher object_rez', 'returned', 'object_rez'])
 })
 
 it('rezzes the object at once and holds only its scripts with scriptsOnly', async () => {
@@ -254,7 +259,9 @@ it('starts nothing in a held object that is gone by the release', async () => {
   const hold = f.linkset.holdRezzes(undefined, { scriptsOnly: true })
   f.touch()
   f.linkset.advanceTime(1000)
+  expect(hold.held).toBe(1)
   f.world.linksets[2]!.remove()
+  expect(hold.held).toBe(0)
   hold.release()
   f.linkset.advanceTime(1000)
   expect(f.listener.global('heard')).toEqual(['watcher object_rez', 'object_rez'])
