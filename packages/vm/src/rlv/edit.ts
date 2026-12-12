@@ -121,7 +121,7 @@ function editDenials(avatar: WorldAvatar, linkset: Linkset): RlvRestriction[] {
  * The refusals are the viewers' own, read from their menu code. No viewer offers Take for the
  * object its avatar sits on. Firestorm RLVa opens no menu on the object under `interact`, or when
  * both the prim's center is past the `fartouch` reach and the clicked point (`offset` from that
- * center) is more than 1.5 m away, before any other refusal. It refuses a copy of the seat under
+ * center) is more than 1.5 m away, before the owner, seat and no-copy refusals. It refuses a copy of the seat under
  * `unsit` after no-copy, and a take under `rez`, `edit` or an edit lock on the object. Kokua RLV
  * refuses a take under `rez` and has no check on a copy.
  */

@@ -266,8 +266,13 @@ it('reports the RLVa menu refusal before no-copy for Take Copy', async () => {
 //   @interact; with no restriction it was off because the avatar can't copy it.
 // - @interact while seated on the avatar's own box: Take was off and refused for @interact; with no
 //   restriction it was off because the avatar sits on it.
-// - @touchfar, no-copy box 3.5 m away: Take Copy off and refused for @fartouch, as for a copyable
+// - @touchfar, no-copy box 3.5 m away: Take Copy off and refused for @fartouch (the viewer names
+//   the behaviour @touchfar is a synonym of; rezless reports it as issued), as for a copyable
 //   control box; after @clear it was off for no-copy.
+// - @touchfar, the other avatar's box 3.5 m away: Take Copy off and refused for @fartouch; with no
+//   restriction it was off because the avatar can't copy it.
+// - @touchfar while seated 3 m above the avatar's own box (a sit target): Take off and refused for
+//   @fartouch; with no restriction it was off because the avatar sits on it.
 // - @unsit while seated on the no-copy box: the menu's Take Copy was off for no-copy; on a copyable
 //   seat (control) it was off for @unsit; after @clear the no-copy seat was off for no-copy.
 it('reports the RLVa menu refusal before the owner, seat and no-copy refusals', async () => {
@@ -282,6 +287,8 @@ it('reports the RLVa menu refusal before the owner, seat and no-copy refusals', 
   const theirs = await box({ x: 10, y: 11, z: 10 }, true, '5748decc-f629-461c-9a36-a35a221fe21f')
   const seat = await box({ x: 11, y: 10, z: 10 }, true), noCopySeat = await box({ x: 9, y: 10, z: 10 }, false)
   const far = await box({ x: 10, y: 13.5, z: 10 }, false)
+  const theirsFar = await box({ x: 6.5, y: 10, z: 10 }, true, '5748decc-f629-461c-9a36-a35a221fe21f')
+  const farSeat = await box({ x: 10, y: 6.5, z: 10 }, true)
   f.world.sitAvatar(f.avatar, seat)
   command(f, '@interact=n')
   expect(f.take(theirs, { copy: true })).toMatchObject({ status: 'blocked', reason: 'interact' })
@@ -292,7 +299,15 @@ it('reports the RLVa menu refusal before the owner, seat and no-copy refusals', 
   f.world.standAvatar(f.avatar)
   command(f, '@touchfar=n')
   expect(f.take(far, { copy: true })).toMatchObject({ status: 'blocked', reason: 'touchfar' })
+  expect(f.take(theirsFar, { copy: true })).toMatchObject({ status: 'blocked', reason: 'touchfar' })
+  farSeat.params.sitTarget = { enabled: true, offset: { x: 0, y: 0, z: 3 }, rotation: { x: 0, y: 0, z: 0, s: 1 } }
+  f.world.sitAvatar(f.avatar, farSeat)
+  expect(f.take(farSeat)).toMatchObject({ status: 'blocked', reason: 'touchfar' })
   command(f, '@clear')
+  expect(f.take(farSeat)).toMatchObject({ status: 'unsupported', reason: 'seated' })
+  expect(f.take(theirsFar, { copy: true })).toMatchObject({ status: 'unsupported', reason: 'owner' })
+  f.world.standAvatar(f.avatar)
+  f.avatar.position = { x: 10, y: 10, z: 10 }
   expect(f.take(far, { copy: true })).toMatchObject({ status: 'unsupported', reason: 'no-copy' })
   f.world.sitAvatar(f.avatar, noCopySeat)
   command(f, '@unsit=n')

@@ -1462,12 +1462,11 @@ next-owner permissions, and the original's scripts get `changed(CHANGED_OWNER)`,
 `changed(CHANGED_LINK | CHANGED_OWNER)` when the copy stood up an avatar sitting on it. The
 refusals follow the viewers' menu code. Firestorm RLVa 2.4.2 blocks both under `interact`, and
 under `fartouch` when the prim's center is past the reach and the clicked point (`offset` from
-that center, along the region's axes) is more than 1.5 m away. Those come before
-every other refusal: another owner's object, the seat for Take, and `no-copy` for Take Copy.
-RLVa blocks a copy of the seat its avatar sits on under `unsit`, after `no-copy`, and a take
-under `rez`, under `edit` (even with an exception for the object) and under an edit lock on the
-object. Kokua RLV 2.09.35.00 blocks a take under
-`rez` and has no check on a copy. `linkset.copy()` and `llDerezObject` are the simulator's side
+that center, along the region's axes) is more than 1.5 m away. Those come before the refusals
+for another owner's object, for the seat on a Take, and for `no-copy` on a Take Copy. RLVa
+blocks a copy of the seat its avatar sits on under `unsit`, after `no-copy`, and a take under
+`rez`, under `edit` (even with an exception for the object) and under an edit lock on the
+object. Kokua RLV 2.09.35.00 blocks a take under `rez` and has no check on a copy. `linkset.copy()` and `llDerezObject` are the simulator's side
 and take no notice of the viewer's restrictions.
 
 `fixture.drop(attachment, position)` and `world.attemptAvatarDrop(avatar, linkset, position)`
