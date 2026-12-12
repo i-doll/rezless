@@ -1407,8 +1407,8 @@ export class Script {
         ? { ...e.payload, detected: throughInventory(e.event, detected) } : e.payload
       const at = Math.max(e.at, this.now)
       const ended = endedClick !== undefined && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && cameUp(e) <= endedClick ||
-        !!ownClick && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && Array.isArray(detected) && detected.length > 0 &&
-          detected.every((d: DetectedEntry) => cameUp(e) <= (ownClick.get(d.key.toLowerCase()) ?? -Infinity) + 1e-6)
+        !!ownClick && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && Array.isArray(detected) &&
+          detected.some((d: DetectedEntry) => cameUp(e) <= (ownClick.get(d.key.toLowerCase()) ?? -Infinity) + 1e-6)
       const carried = e.at > this.now ? undefined
         : ended ? { late: false, takesIn: false, behind: false, detached }
         : carriedTouch(e, before, detached, lostInSlua(this, e, before))

@@ -250,12 +250,13 @@ export function touchStartSpun(s: Script, started: number): void {
 /** Whether a detach or take already carried the touch_start on `s` that began at `started`. */
 export const touchStartCarried = (s: Script, started: number) => spunTouchStarts.get(s)?.at === started
 
-/** Give `copy` the spin of the touch_start running on `s`, which a take carries. */
+/** Give `copy` the spin of the touch_start running on `s`, which a take carries: taking it counts one carry, rezzing it none. */
 export function carrySpin(s: Script, copy: Script): void {
   const started = s.handlerStartedAt
   const known = spunTouchStarts.get(s)
   if (s.handlerEvent === 'touch_start' && started !== undefined && copy.handlerStartedAt !== undefined && touchStartHasSpun(s, started)) {
-    spunTouchStarts.set(copy, { at: copy.handlerStartedAt, carries: known?.at === started ? known.carries : 1 })
+    const carries = (known?.at === started ? known.carries : 0) + (s.linkset.world ? 1 : 0)
+    spunTouchStarts.set(copy, { at: copy.handlerStartedAt, carries: Math.max(carries, 1) })
   }
 }
 
@@ -1345,7 +1346,9 @@ export class Linkset {
       const heldApart = stuck || [...s.heldClicks].some(([k, c]) => k !== by && !c.released && !c.cut && c.again !== started)
       const ownEnd = waitingTouches(s, 'touch_end', by).own
       const again = s.handlerEvent === 'touch_start' && (makesNewClick(s, started!) || !heldApart && !(ownEnd && !ownEnd.busy && !ownEnd.payload[TOUCH_AGAIN]) && touchStartHasSpun(s, started!))
-      if (!s.heldClicks.has(by) && !crowded) {
+      // A new click by an avatar whose touch_start still waits from before a detach joins it.
+      const joinsOwnStart = again && touchStartCarried(s, started!) && !!waitingTouches(s, 'touch_start', by).own
+      if (!s.heldClicks.has(by) && !crowded && !joinsOwnStart) {
         scheduleTouch(s, 'touch_start', detected, again ? { again, ...(s.busy && { held: true as const }) } : late ? { late } : undefined)
       }
       // Align held-click repeat cadence with any existing live holder.
