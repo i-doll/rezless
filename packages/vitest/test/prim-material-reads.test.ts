@@ -197,12 +197,25 @@ describe('llGetObjectPermMask in a linkset', () => {
 
   // In-world (the same probes): linking gave the joining box the root's next-owner mask, and it
   // kept that mask after it was unlinked.
-  it("gives a joining prim the root's next-owner mask, which it keeps after unlinking", async () => {
+  // In-world (Aditi, SLua Tideland, 2026-12-12, two runs each): the root called llCreateLink from
+  // LSL and from SLua, then llBreakLink(2), with an LSL and an SLua reader in each prim. A child
+  // with next-owner copy off (548864) under a root with full next-owner rights (581632) read
+  // 581632 while linked and after unlinking; the viewer's Link gave the same. The control, a
+  // child with full rights under a root with the default mask (532480), read 532480. Linking
+  // copies the root's next-owner mask; it doesn't intersect the two.
+  const NEXT_DEFAULT = 532480
+  const NEXT_FULL = 581632
+  const NEXT_NO_COPY = 548864
+  it.each([
+    ['a wider mask than the root\'s', NEXT_DEFAULT, NEXT_FULL],
+    ['a narrower mask than the root\'s', NEXT_FULL, NEXT_NO_COPY],
+  ])("gives a joining prim with %s the root's next-owner mask, which it keeps after unlinking", async (_, rootNext, childNext) => {
     const world = new World()
     world.addRegion('home', { x: 0, y: 0 })
     const root = await loadLinkset({ world, region: 'home', prims: [{ scripts: readers('root') }] })
     const child = await loadLinkset({ world, region: 'home', prims: [{ scripts: readers('child') }] })
-    child.linkset.prims[0]!.permMask = { ...child.linkset.prims[0]!.permMask, next: PERM_ALL }
+    root.linkset.prims[0]!.permMask = { ...root.linkset.prims[0]!.permMask, next: rootNext }
+    child.linkset.prims[0]!.permMask = { ...child.linkset.prims[0]!.permMask, next: childNext }
     const scripts = { ...root.scripts, ...child.scripts }
     for (const script of Object.values(scripts)) script.start()
     const read = () => ['root-lsl', 'root-slua', 'child-lsl', 'child-slua'].map((name) => {
@@ -211,12 +224,12 @@ describe('llGetObjectPermMask in a linkset', () => {
       script.linkset.advanceTime(1)
       return script.language === 'slua' ? script.chat.at(-1)!.text.split(',').map(Number) : script.global('read')
     })
-    const ownNext = [PERM_ALL, PERM_ALL, PERM_ALL, PERM_ALL, 0, 0, 0, 0, PERM_ALL, PERM_ALL]
-    expect(read()).toEqual([row(PERM_ALL, PERM_ALL), row(PERM_ALL, PERM_ALL), ownNext, ownNext])
+    const withNext = (next: number) => [...row(PERM_ALL, PERM_ALL).slice(0, 8), next, next]
+    expect(read()).toEqual([withNext(rootNext), withNext(rootNext), withNext(childNext), withNext(childNext)])
     root.linkset.absorb(child.linkset)
-    expect(read()).toEqual(Array(4).fill(row(PERM_ALL, PERM_ALL)))
+    expect(read()).toEqual(Array(4).fill(withNext(rootNext)))
     root.linkset.breakOff(root.linkset.prims[1]!)
-    expect(read()).toEqual(Array(4).fill(row(PERM_ALL, PERM_ALL)))
+    expect(read()).toEqual(Array(4).fill(withNext(rootNext)))
   })
 
   // In-world (LSL, two runs): llGetObjectDetails(llGetKey(), [OBJECT_PERMS]) in each prim read the
