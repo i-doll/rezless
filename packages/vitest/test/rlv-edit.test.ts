@@ -238,7 +238,7 @@ it('reports the RLVa menu refusal before no-copy for Take Copy', async () => {
     return linkset.prims[0]!
   }
   const noCopy = await box({ x: 10, y: 11, z: 10 }, false), control = await box({ x: 11, y: 10, z: 10 }, true)
-  const far = await box({ x: 10, y: 14, z: 10 }, false)
+  const far = await box({ x: 10, y: 14, z: 10 }, false), farControl = await box({ x: 14, y: 10, z: 10 }, true)
   command(f, '@interact=n')
   expect(f.take(noCopy, { copy: true })).toMatchObject({ status: 'blocked', reason: 'interact' })
   expect(f.take(control, { copy: true })).toMatchObject({ status: 'blocked', reason: 'interact' })
@@ -249,6 +249,7 @@ it('reports the RLVa menu refusal before no-copy for Take Copy', async () => {
   command(f, '@clear')
   command(f, '@fartouch=n')
   expect(f.take(far, { copy: true })).toMatchObject({ status: 'blocked', reason: 'fartouch' })
+  expect(f.take(farControl, { copy: true })).toMatchObject({ status: 'blocked', reason: 'fartouch' })
   command(f, '@clear')
   expect(f.take(noCopy, { copy: true })).toMatchObject({ status: 'unsupported', reason: 'no-copy' })
   expect(noCopy.linkset!.dead).toBe(false)
