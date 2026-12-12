@@ -238,6 +238,10 @@ function makesNewClick(s: Script, started: number): boolean {
   return makes
 }
 
+/** Whether the handler running on `s` is a touch_start for a click let go before it began. */
+export const runsForEndedClick = (s: Script) =>
+  s.handlerEvent === 'touch_start' && s.handlerStartedAt !== undefined && makesNewClick(s, s.handlerStartedAt)
+
 /** Whether `click` belongs to the new click of the touch_start running now. */
 const inNewClick = (s: Script, click: HeldTouch) =>
   click.again !== undefined && s.handlerEvent === 'touch_start' && s.handlerStartedAt === click.again

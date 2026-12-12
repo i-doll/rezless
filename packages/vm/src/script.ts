@@ -55,9 +55,9 @@ import type { CoverageAs, CoverageReport } from './coverage.js'
 import type { EvalResult, LslType, LslValue } from './values/types.js'
 import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
-import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, cameUp, toMicroseconds } from './clock.js'
+import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, TOUCH_AGAIN, cameUp, toMicroseconds } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
-import { Linkset, forgetHeldTouches, resumeHeldTouches, stickDroppedClicks, touchDelivered, touchHandlerEnded, type HeldTouch } from './linkset.js'
+import { Linkset, forgetHeldTouches, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, type HeldTouch } from './linkset.js'
 import { Prim } from './prim.js'
 import { EVENT_SPECS } from './generated/events.js'
 import type { EventSpec } from './generated/events.js'
@@ -1390,13 +1390,18 @@ export class Script {
       this.startsAtRez = true
       holdOwedSensor(this)
     }
+    // A detach and wear carries the ended click a touch_start runs for as if the handler had spun.
+    const endedClick = detached && !!before && before.spunUntil === undefined && runsForEndedClick(this) ? before.startedAt : undefined
     for (const e of waiting) {
       if (e.event === 'state_entry') continue
       const detected = e.payload['detected']
       const payload = detached && isTouch(e.event) && Array.isArray(detected)
         ? { ...e.payload, detected: throughInventory(e.event, detected) } : e.payload
       const at = Math.max(e.at, this.now)
-      const carried = e.at <= this.now ? carriedTouch(e, before, detached, lostInSlua(this, e, before)) : undefined
+      const ended = endedClick !== undefined && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && cameUp(e) <= endedClick
+      const carried = e.at > this.now ? undefined
+        : ended ? { late: false, takesIn: false, behind: false, detached }
+        : carriedTouch(e, before, detached, lostInSlua(this, e, before))
       clock.schedule(this, at, e.event, payload, e.at <= this.now ? !!carried || clock.heldBack(e, this.task?.startedAt) : undefined, at, { carried, busy: keepsBusy(e, before), rezzes: before && e.at <= this.now ? (e.rezzes ?? 0) + 1 : undefined })
     }
     if (room > 0 && rezzed) this.clockView.schedule(this.now, 'on_rez', { start_param: this.startParameter })
