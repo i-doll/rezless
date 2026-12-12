@@ -218,3 +218,39 @@ it('rezzes retained prim edits and script state after a mapped attachment is det
     expect(original.prims[0]!.name).not.toBe('Edited while worn')
   }
 })
+
+// RLVa opens no pie menu on an object under @interact (llviewerwindow.cpp, the pick filter), or on
+// one past the @fartouch reach, so Take Copy is refused for that before the object's copy
+// permission matters. @rez doesn't touch Take Copy.
+// In-world (Aditi, SLua Tideland, 2026-12-12, Firestorm with RLVa 2.4.2, two runs each with the
+// restriction said from an LSL prim and two from a SLua prim; one avatar gave the other a box with
+// next-owner copy off): the menu's Take Copy on the no-copy box 3.5 m away was off for @interact
+// and for @fartouch, and the viewer's Take Copy was refused with that restriction. Under @rez, and
+// with no restriction, it was off because the object is no-copy and no item was made. A copyable
+// box (control) was refused the same way under @interact and @fartouch, and copied under @rez.
+it('reports the RLVa menu refusal before no-copy for Take Copy', async () => {
+  const f = (await loadRlvPair({ source })).rlva
+  f.script.start()
+  f.avatar.position = { x: 10, y: 10, z: 10 }
+  const box = async (at: { x: number, y: number, z: number }, copyable: boolean) => {
+    const { linkset } = await loadLinkset({ world: f.world, owner: f.avatar.key, region: f.avatar.region, position: at, prims: [{}] })
+    if (!copyable) linkset.prims[0]!.permMask = { ...linkset.prims[0]!.permMask, owner: linkset.prims[0]!.permMask.owner & ~0x8000 }
+    return linkset.prims[0]!
+  }
+  const noCopy = await box({ x: 10, y: 11, z: 10 }, false), control = await box({ x: 11, y: 10, z: 10 }, true)
+  const far = await box({ x: 10, y: 14, z: 10 }, false), farControl = await box({ x: 14, y: 10, z: 10 }, true)
+  command(f, '@interact=n')
+  expect(f.take(noCopy, { copy: true })).toMatchObject({ status: 'blocked', reason: 'interact' })
+  expect(f.take(control, { copy: true })).toMatchObject({ status: 'blocked', reason: 'interact' })
+  command(f, '@clear')
+  command(f, '@rez=n')
+  expect(f.take(noCopy, { copy: true })).toMatchObject({ status: 'unsupported', reason: 'no-copy' })
+  expect(f.take(control, { copy: true }).status).toBe('taken')
+  command(f, '@clear')
+  command(f, '@fartouch=n')
+  expect(f.take(far, { copy: true })).toMatchObject({ status: 'blocked', reason: 'fartouch' })
+  expect(f.take(farControl, { copy: true })).toMatchObject({ status: 'blocked', reason: 'fartouch' })
+  command(f, '@clear')
+  expect(f.take(noCopy, { copy: true })).toMatchObject({ status: 'unsupported', reason: 'no-copy' })
+  expect(noCopy.linkset!.dead).toBe(false)
+})

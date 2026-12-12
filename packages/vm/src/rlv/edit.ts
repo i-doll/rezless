@@ -140,16 +140,19 @@ export function attemptAvatarTake(world: World, avatar: WorldAvatar, prim: Prim,
   if (foreign && !(copy && linkset.owner !== NULL_KEY && copyableByEveryone(linkset))) return record('unsupported', 'owner')
   const seated = avatar.sittingOn?.linkset === linkset
   if (seated && !copy) return record('unsupported', 'seated')
-  // In-world: no Take Copy for a no-copy box, a linkset with a no-copy child, or a box holding a
-  // no-copy notecard; the objects stayed and no item was made.
-  if (copy && !ownerCanCopy(linkset)) return record('unsupported', 'no-copy')
   const { profile } = avatar.viewer
   const rules = profile === 'disabled' ? [] : avatar.viewer.restrictions.snapshot().filter(rule => rule.support === 'enforced')
   const named = (...behaviours: string[]) => rules.filter(rule => !rule.option && behaviours.includes(rule.behaviour))
+  // In-world: with a no-copy box, the menu's Take Copy was off for interact, and for fartouch
+  // past the reach, not for no-copy; under rez it was off for no-copy (two runs each).
+  const pieMenu = profile === 'rlva' ? rlvaPieMenuDenials(world, avatar, prim, options.offset) : []
+  if (pieMenu.length) return record('blocked', pieMenu[0]!.behaviour, pieMenu)
+  // In-world: no Take Copy for a no-copy box, a linkset with a no-copy child, or a box holding a
+  // no-copy notecard; the objects stayed and no item was made.
+  if (copy && !ownerCanCopy(linkset)) return record('unsupported', 'no-copy')
   // RLVa looks at the object only while edit, rez or unsit is set, or any object is edit-locked.
   const checked = named('edit', 'rez', 'unsit').length > 0 || rules.some(rule => rule.behaviour === 'editobj')
-  const pieMenu = profile === 'rlva' ? rlvaPieMenuDenials(world, avatar, prim, options.offset) : []
-  const denials = pieMenu.length ? pieMenu : copy
+  const denials = copy
     ? profile === 'rlva' && seated ? named('unsit') : []
     : profile !== 'rlva' ? named('rez')
       : checked ? [...new Set([...editDenials(avatar, linkset), ...named('edit', 'rez')])] : []

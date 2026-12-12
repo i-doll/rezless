@@ -1537,8 +1537,9 @@ permissions, and the original's scripts get `changed(CHANGED_OWNER)`, or one
 `changed(CHANGED_LINK | CHANGED_OWNER)` when the copy stood up an avatar sitting on it. No
 viewer offers Take for the object its avatar sits on. Firestorm RLVa offers neither Take nor
 Take Copy under `interact`, or when the prim's center is past the `fartouch` reach and the
-clicked point, `offset` from that center, is more than 1.5 m away. It refuses a copy of the
-seat under `unsit`, and a take under `rez`, `edit` or an edit lock on the object. Kokua refuses
+clicked point, `offset` from that center, is more than 1.5 m away. Those come before `no-copy`
+for a Take Copy. RLVa refuses a copy of the seat under `unsit`, and a take under `rez`, `edit`
+or an edit lock on the object. Kokua refuses
 a take under `rez`.
 
 `world.attemptAvatarDrop(avatar, linkset, position)` drops a worn object with the viewer's
