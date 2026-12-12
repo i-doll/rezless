@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { loadLinkset, loadScript, makeInventoryItem, InventoryType, DEBUG_CHANNEL } from '../src/index.js'
+import { loadLinkset, loadScript, makeInventoryItem, InventoryType, DEBUG_CHANNEL, World } from '../src/index.js'
 import type { PermMask } from '../src/index.js'
 
 // https://wiki.secondlife.com/wiki/LlGetLinkNumberOfSides
@@ -134,7 +134,7 @@ describe('llGetObjectPermMask in a linkset', () => {
   // read its own masks again: the copyable box 2147483647, the given box 548864. Group and next
   // owner read the root's masks: a child linked under a root with group share read it, and after
   // unlinking it read its own group mask again. Linking also gave the child the root's next-owner
-  // mask, so the fixtures here start with matching next-owner masks.
+  // mask, and kept it after unlinking; the test after these pins that.
   // Not measured: the everyone mask. Every script read 0 for it after the viewer set everyone copy
   // on one prim, linked or not, and there is no other way to set it from this setup.
   const NO_COPY = 548864
@@ -193,6 +193,30 @@ describe('llGetObjectPermMask in a linkset', () => {
     expect(read()).toEqual(Array(4).fill(row(PERM_ALL, PERM_ALL, linkedGroup)))
     o.linkset.breakOff(o.linkset.prims[1]!)
     expect(read()).toEqual([own[0], own[0], own[1], own[1]].map(g => row(PERM_ALL, PERM_ALL, g)))
+  })
+
+  // In-world (the same probes): linking gave the joining box the root's next-owner mask, and it
+  // kept that mask after it was unlinked.
+  it("gives a joining prim the root's next-owner mask, which it keeps after unlinking", async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    const root = await loadLinkset({ world, region: 'home', prims: [{ scripts: readers('root') }] })
+    const child = await loadLinkset({ world, region: 'home', prims: [{ scripts: readers('child') }] })
+    child.linkset.prims[0]!.permMask = { ...child.linkset.prims[0]!.permMask, next: PERM_ALL }
+    const scripts = { ...root.scripts, ...child.scripts }
+    for (const script of Object.values(scripts)) script.start()
+    const read = () => ['root-lsl', 'root-slua', 'child-lsl', 'child-slua'].map((name) => {
+      const script = scripts[name]!
+      script.fire('link_message', { sender_num: 0, num: 0, str: '', id: '' })
+      script.linkset.advanceTime(1)
+      return script.language === 'slua' ? script.chat.at(-1)!.text.split(',').map(Number) : script.global('read')
+    })
+    const ownNext = [PERM_ALL, PERM_ALL, PERM_ALL, PERM_ALL, 0, 0, 0, 0, PERM_ALL, PERM_ALL]
+    expect(read()).toEqual([row(PERM_ALL, PERM_ALL), row(PERM_ALL, PERM_ALL), ownNext, ownNext])
+    root.linkset.absorb(child.linkset)
+    expect(read()).toEqual(Array(4).fill(row(PERM_ALL, PERM_ALL)))
+    root.linkset.breakOff(root.linkset.prims[1]!)
+    expect(read()).toEqual(Array(4).fill(row(PERM_ALL, PERM_ALL)))
   })
 
   // In-world (LSL, two runs): llGetObjectDetails(llGetKey(), [OBJECT_PERMS]) in each prim read the

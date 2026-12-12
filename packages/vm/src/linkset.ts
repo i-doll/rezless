@@ -971,7 +971,8 @@ export class Linkset {
   /**
    * llCreateLink: link `other`'s prims in from link 2, behind this linkset's
    * root, each staying where it is. The root's linkset data stays and keys
-   * only `other` holds move over; `other` is left empty and leaves its world.
+   * only `other` holds move over; `other`'s prims take the root's next-owner
+   * mask, and `other` is left empty and leaves its world.
    * Every script in the result gets changed(CHANGED_LINK).
    */
   absorb(other: Linkset): void {
@@ -982,6 +983,7 @@ export class Linkset {
       if (this.prims[0]?.keyframedMotion?.playing) {
         for (const script of other.allScripts()) queueMoving(this.clock, script, 'moving_start', this.clock.now)
       }
+      for (const prim of other.prims) prim.permMask = { ...prim.permMask, next: this.prims[0]!.permMask.next }
       this.place([this.prims[0]!, ...other.prims, ...this.prims.slice(1)])
       mergeLinksetData(this.linksetData, other.linksetData)
       other.prims.length = 0
