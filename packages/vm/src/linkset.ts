@@ -566,6 +566,8 @@ export class Linkset {
   private rezRegion: string | undefined
   /** Cancels the crossing a root placed past the region's edge has set off, until it happens. */
   private crossing: (() => void) | undefined
+  /** When the scripts' pause for the last crossing ends. */
+  private pausedUntil = -Infinity
   readonly startParameter: number
   readonly startString: string
   readonly animesh: boolean
@@ -865,12 +867,15 @@ export class Linkset {
     this.crossing = undefined
     this.rezRegion = name
     this.prims[0]!.params.position = { ...position }
+    // A crossing during another's pause makes one pause, to 75 ms after the later crossing.
     const resumeAt = this.clock.now + CROSSING_PAUSE_MS
+    const ms = resumeAt - Math.max(this.clock.now, this.pausedUntil)
+    this.pausedUntil = resumeAt
     for (const script of this.allScripts()) {
       script.releaseUrls()
       if (script.running) this.clock.schedule(script, this.clock.now, 'changed', { changes: CHANGED_REGION })
-      script.pauseFor(CROSSING_PAUSE_MS)
-      delaySensors(script, CROSSING_PAUSE_MS)
+      script.pauseFor(ms)
+      delaySensors(script, ms)
       script.clockView.busyUntilMs = Math.max(script.clockView.busyUntilMs, resumeAt)
     }
   }

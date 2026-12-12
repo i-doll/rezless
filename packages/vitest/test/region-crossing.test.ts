@@ -394,6 +394,17 @@ describe('the pause while crossing', () => {
     expect(list(script.global('log'))).toEqual([expect.closeTo(0.05, 1)])
   })
 
+  it.each(PAUSE)('%s: crossings in one pause make one pause', async (_, source, language) => {
+    const f = await go(source, language, 'time')
+    const time = f.script.clockView.elapsedSeconds()
+    f.linkset.advanceTime(60)
+    f.linkset.moveToRegion('SLua Tideland', { x: 3, y: 40, z: 25 })
+    f.linkset.advanceTime(940)
+    // Crossings at 50 and 60 ms pause the scripts from 50 to 135 ms.
+    expect(f.script.clockView.elapsedSeconds() - time).toBeCloseTo(0.915, 6)
+    expect(f.log()).toEqual(['changed', expect.closeTo(0.06, 1), 'changed', expect.closeTo(0.06, 1)])
+  })
+
   // In-world: no event ran between the crossing and the end of the pause.
   it.each(PAUSE)('%s: an event that comes during the pause waits for its end', async (_, source, language) => {
     const f = await go(source, language, 'time')
