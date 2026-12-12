@@ -224,7 +224,7 @@ const enum Register {
 const REPLACED = new Set(['llPow', 'llAtan2', 'llAcos', 'llGetTime'])
 
 /** SLua's own list functions: they answer as SLua does and log no call, unless a test mocks them. */
-const WRAPPED = new Set([
+export const WRAPPED: ReadonlySet<string> = new Set([
   'llGetListLength',
   'llDumpList2String',
   'llList2String',

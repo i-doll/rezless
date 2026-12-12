@@ -77,7 +77,7 @@ import { invalidPrograms } from './typecheck.js'
 import type { Experience } from './experience.js'
 import type { ExperienceRequestEntry } from './builtins/experience.js'
 import { grantExperience } from './builtins/experience.js'
-import { SluaEngine } from './slua/engine.js'
+import { SluaEngine, WRAPPED } from './slua/engine.js'
 import { SluaCoverage, sluaCoverageAs } from './slua/coverage.js'
 import { invokeBuiltin } from './dispatch.js'
 import type { Journal } from './dispatch.js'
@@ -1999,11 +1999,8 @@ export class Script {
     if (name === 'llGetTime' && !this.mocks[name]) return { value: toMicroseconds(this.clockView.elapsedSeconds()), delayMs: null, busyMs: null }
     // SLua passes floats to LSL functions as 32-bit floats.
     const lslArgs = args.map((a, i) => (spec.params[i]?.type === 'float' ? toFloat32Value(a, 'float') : a))
-    // Memory is the VM's own count, answered through the usual dispatch (logging, llDie, removal).
-    const vmMemory = this.sluaMemoryBuiltin(name)
-    const originals = name === 'llGetTime'
-      ? { llGetTime: () => toMicroseconds(this.clockView.elapsedSeconds()) }
-      : vmMemory ? { [name]: vmMemory } : undefined
+    const sluaOwn = this.sluaOwnBuiltin(name)
+    const originals = sluaOwn && { [name]: sluaOwn }
     const logged = this.state.calls.length
     let invoked: ReturnType<typeof invokeBuiltin>
     try {
@@ -2020,6 +2017,18 @@ export class Script {
     if (name === 'llGetTime') return { value: result ?? 0, delayMs, busyMs }
     const value = spec.returnType === 'void' ? undefined : toFloat32Value(result ?? defaultEvalFor(spec.returnType as LslType).value, spec.returnType as LslType)
     return { value, delayMs, busyMs }
+  }
+
+  /** What SLua answers itself in place of rezless's builtin, for a mock's callOriginal or, for memory, any call. */
+  private sluaOwnBuiltin(name: string): BuiltinImpl | undefined {
+    if (name === 'llGetTime') return () => toMicroseconds(this.clockView.elapsedSeconds())
+    if (WRAPPED.has(name)) {
+      return () => {
+        throw new Error(`ctx.callOriginal can't run SLua's own ${name}; a mock of it must give the whole answer`)
+      }
+    }
+    // Memory is the VM's own count, answered through the usual dispatch (logging, llDie, removal).
+    return this.sluaMemoryBuiltin(name)
   }
 
   /** The VM-backed implementation of a memory builtin, or undefined for the rest. */

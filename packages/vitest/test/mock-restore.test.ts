@@ -134,22 +134,41 @@ describe('callOriginal', () => {
     expect(scripts.s!.global('n')).toBe(1)
   })
 
+  it('raises the run-time error the original raises', async () => {
+    const { scripts } = await loadLinkset({
+      prims: [{ scripts: [{ name: 's', source: { source: 'integer n; default { state_entry() { while (n < 70) { llListen(n, "", NULL_KEY, ""); ++n; } } }' } }] }],
+    })
+    scripts.s!.mock('llListen', (ctx) => ctx.callOriginal())
+    expect(() => scripts.s!.start()).toThrow(/Too Many Listens/)
+    expect(scripts.s!.global('n')).toBe(65)
+  })
+
   // SLua answers ll.GetTime and the memory functions itself; callOriginal reaches SLua's answer.
-  it('reads SLua\'s own clock for llGetTime', async () => {
-    const { scripts } = await loadLinkset({ prims: [{ scripts: [{ name: 's', language: 'slua', source: { source: 'll.Sleep(1) t = ll.GetTime()' } }] }] })
-    scripts.s!.mock('llGetTime', (ctx) => (ctx.callOriginal() as number) + 100)
+  it('reads SLua\'s own clock, to the microsecond, for llGetTime', async () => {
+    const { scripts } = await loadLinkset({ prims: [{ scripts: [{ name: 's', language: 'slua', source: { source: 'll.Sleep(0.5) t = ll.GetTime()' } }] }] })
+    scripts.s!.mock('llGetTime', (ctx) => ctx.callOriginal())
     scripts.s!.start()
-    expect(scripts.s!.global('t')).toBeCloseTo(101, 1)
+    // The sleep ends on the 23rd frame, at 23/45 s.
+    expect(scripts.s!.global('t')).toBe(0.511111)
   })
 
   it('reaches SLua\'s own memory functions with the arguments it is given', async () => {
     const { scripts } = await loadLinkset({
       prims: [{ scripts: [{ name: 's', language: 'slua', source: { source: 'set = llcompat.SetMemoryLimit(64000) limit = ll.GetMemoryLimit() used = ll.GetUsedMemory()' } }] }],
     })
-    scripts.s!.mock('llSetMemoryLimit', (ctx) => ctx.callOriginal(32000))
+    // SLua takes a limit up to 128 KiB, where LSL stops at 64 KiB.
+    scripts.s!.mock('llSetMemoryLimit', (ctx) => ctx.callOriginal(100000))
     scripts.s!.mock('llGetUsedMemory', (ctx) => ctx.callOriginal())
     scripts.s!.start()
-    expect([scripts.s!.global('set'), scripts.s!.global('limit')]).toEqual([1, 32000])
+    expect([scripts.s!.global('set'), scripts.s!.global('limit')]).toEqual([1, 100000])
     expect(scripts.s!.global('used')).toBeGreaterThan(0)
+  })
+
+  it('refuses to run SLua\'s own list functions', async () => {
+    const { scripts } = await loadLinkset({
+      prims: [{ scripts: [{ name: 's', language: 'slua', source: { source: 'n = ll.GetListLength({1, 2})' } }] }],
+    })
+    scripts.s!.mock('llGetListLength', (ctx) => ctx.callOriginal())
+    expect(() => scripts.s!.start()).toThrow(/can't run SLua's own llGetListLength/)
   })
 })
