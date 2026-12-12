@@ -19,6 +19,8 @@ export interface DispatchContext {
   readonly state: ScriptState
   readonly mocks: Readonly<Record<string, BuiltinImpl>>
   readonly script: Script
+  /** Builtins the script's language answers itself, in place of rezless's. */
+  readonly originals?: Readonly<Record<string, BuiltinImpl>> | undefined
 }
 
 /**
@@ -77,7 +79,8 @@ export function invokeBuiltin(
   args: ReadonlyArray<LslValue>,
 ): { result: LslValue | undefined; delayMs: number | null; busyMs: number | null } {
   const spec = specFor(name)
-  const impl = dctx.mocks[name] ?? own(REAL_BUILTINS, name) ?? makeStub(dctx.script, name, spec)
+  const original = dctx.originals?.[name] ?? own(REAL_BUILTINS, name) ?? makeStub(dctx.script, name, spec)
+  const impl = dctx.mocks[name] ?? original
   let sleptMs: number | null = null
   let busyMs: number | null = null
   const ctx: CallContext = {
@@ -92,6 +95,7 @@ export function invokeBuiltin(
     busy: (ms) => {
       busyMs = (busyMs ?? 0) + ms
     },
+    callOriginal: (...given) => original(ctx, given.length > 0 ? given : args),
   }
   const dying = dctx.state.lifecycle.dying
   const removed = dctx.state.lifecycle.removed
