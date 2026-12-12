@@ -24,9 +24,16 @@ import { loadLinkset, World } from '../src/index.js'
 // - A prim that moved 1 m a second showed across the border where it had been on the sweep before,
 //   2 s earlier; a same-region control showed where it was. The answer is the neighbour's targets
 //   as they were when the sensor asked.
+// - A sensor that crossed from Mesa into Yardang right after an asking sweep reported the answer
+//   on the next sweep as Mesa gave it (<260, 252>, in Mesa's coordinates), then went on asking
+//   on the same schedule and reported <260, -4> from Yardang.
+// - A sensor taken into inventory right after an asking sweep (avatar in Mesa, target prim in
+//   Tideland) and rezzed again found the target on its first two sweeps after the rez, then on
+//   every third: the copy reported the answer it was owed and asked again on the same sweep.
 // - Across the border the type mask matched only PASSIVE and ACTIVE: PASSIVE | ACTIVE | SCRIPTED
 //   found an unscripted prim that the same mask missed in the sensor's own region, and SCRIPTED
-//   alone missed an active scripted prim that it found in the sensor's own region.
+//   alone missed an active scripted prim that it found in the sensor's own region. AGENT | SCRIPTED
+//   found the avatar across the border on sweeps 2, 5, 8, 11 and never in the avatar's own region.
 
 const OWNER = '00000000-0000-0000-0000-00000000a001'
 const AVATAR = '00000000-0000-0000-0000-00000000a002'
@@ -198,5 +205,37 @@ describe.each(LANGUAGES)('%s: sensors across a region border', (language) => {
     expect(String(across.script.global('first'))).toBe(`${pos(language, 258, 30)} 4`)
     expect(control.script.global('seq')).toBe('SS')
     expect(String(control.script.global('last'))).toBe(`${pos(language, 2, 32)} 4`)
+  })
+
+  it('AGENT | SCRIPTED finds the avatar across the border but not in its own region', async () => {
+    // In-world: from Mesa -> NSNNSNNSNNSN; a Tideland control 1.5 m away -> NNNNNNNNNNNN.
+    const filter = language === 'LSL' ? 'AGENT | SCRIPTED' : 'bit32.bor(AGENT, SCRIPTED)'
+    expect((await sweeps(language, 12, { filter })).seq).toBe('NSNNSNNSNNSN')
+    expect((await sweeps(language, 12, { filter, sensor: { region: 'SLua Tideland', x: 6 } })).seq).toBe('NNNNNNNNNNNN')
+  })
+
+  it('reports an answer that comes after it crossed into another region in the coordinates of the one it asked from', async () => {
+    // In-world: crossed from Mesa <254, 250> into Yardang after sweep 4 -> NSNNSNNSNNSN, sweep 5
+    // at <260, 252>, sweeps 8 and 11 at <260, -4>.
+    const f = await fixture(language, { sensor: { region: 'SLua Mesa', x: 254, y: 250 }, avatar: { region: 'SLua Tideland', x: 4, y: 252 } })
+    f.linkset.advanceTime(8_100)
+    f.linkset.moveToRegion('SLua Yardang', { x: 254, y: 2, z: 23 })
+    f.linkset.advanceTime(2_000)
+    expect(String(f.script.global('last'))).toBe(`${pos(language, 260, 252)} 3`)
+    f.linkset.advanceTime(14_000)
+    expect(f.script.global('seq')).toBe('NSNNSNNSNNSN')
+    expect(String(f.script.global('last'))).toBe(`${pos(language, 260, -4)} 3`)
+  })
+
+  it('a copy rezzed from inventory reports the answer it was owed and asks again on the same sweep', async () => {
+    // In-world: taken 1.7 s after asking sweep 4, rezzed 1.7 s later -> NSNN, then SSNNSNNS after the rez.
+    const f = await fixture(language)
+    f.linkset.advanceTime(9_600)
+    const saved = f.linkset.copy()
+    f.linkset.remove()
+    const rezzed = saved.copy({ world: f.world, region: 'SLua Mesa', owner: OWNER })
+    for (const script of rezzed.allScripts()) script.queueRez()
+    rezzed.advanceTime(14_500)
+    expect(rezzed.allScripts()[0]!.global('seq')).toBe('NSNNSSNNSNNS')
   })
 })

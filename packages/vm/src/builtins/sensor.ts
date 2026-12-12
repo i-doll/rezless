@@ -110,7 +110,7 @@ export function runMissedSensor(script: Script): void {
 export function copySensors(from: Script, to: Script): void {
   const task = sensors.get(from)
   if (!task) return
-  const copy: SensorTask = { ...task, q: { ...task.q }, cancel: undefined, missed: false, late: false, waiting: undefined }
+  const copy: SensorTask = { ...task, q: { ...task.q }, askedAt: undefined, cancel: undefined, missed: false, late: false, waiting: undefined }
   sensors.set(to, copy)
   const left = task.cancel ? Math.max(0, task.dueAt - from.clockView.now) : task.remainingMs
   // A scan that fell due while the script was down is due at once.
@@ -164,16 +164,14 @@ function targets(script: Script): WorldEntity[] {
 function acrossBorder(script: Script, task: SensorTask): Found[] {
   if (task.rate <= 0 || !script.linkset.world) return []
   const answer = task.answer
-  if (answer) {
-    task.answer = undefined
-    return answer
-  }
+  task.answer = undefined
   const now = script.clockView.now
-  if (task.askedAt === undefined || now - task.askedAt >= 5000) {
+  // In-world, a copy rezzed from inventory reported the answer its original was owed and asked again on the same scan.
+  if (task.askedAt === undefined || (!answer && now - task.askedAt >= 5000)) {
     task.askedAt = now
     task.answer = find(script, task.q, true)
   }
-  return []
+  return answer ?? []
 }
 
 /** A target's position in the coordinates of region `here`. */
@@ -198,7 +196,8 @@ function find(script: Script, q: Scan, elsewhere: boolean): Found[] {
     const avatar = target.username !== undefined
     if (q.name && q.name !== (avatar && (q.type & 16) !== 0 ? target.username : target.name)) continue
     if (avatar) {
-      if (!(q.type & 17) || (q.type & 8)) continue
+      // In-world, AGENT | SCRIPTED found an avatar across the border but not in the sensor's region.
+      if (!(q.type & 17) || (q.type & 8 && !elsewhere)) continue
     } else {
       const active = target.physical || target.active
       // In-world, SCRIPTED neither narrowed nor widened a scan of the other regions.
