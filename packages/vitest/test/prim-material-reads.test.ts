@@ -195,9 +195,9 @@ describe('llGetObjectPermMask in a linkset', () => {
     expect(read()).toEqual([own[0], own[0], own[1], own[1]].map(g => row(PERM_ALL, PERM_ALL, g)))
   })
 
-  // In-world (the same probes): linking gave the joining box the root's next-owner mask, and it
-  // kept that mask after it was unlinked.
-  // In-world (Aditi, SLua Tideland, 2026-12-12, two runs each): the root called llCreateLink from
+  // In-world (the same probes, for the wider case): linking gave the joining box the root's
+  // next-owner mask, and it kept that mask after it was unlinked.
+  // In-world (Aditi, SLua Tideland, 2026-12-12, two runs each, for both cases): the root called llCreateLink from
   // LSL and from SLua, then llBreakLink(2), with an LSL and an SLua reader in each prim. A child
   // with next-owner copy off (548864) under a root with full next-owner rights (581632) read
   // 581632 while linked and after unlinking; the viewer's Link gave the same. The control, a
@@ -207,8 +207,8 @@ describe('llGetObjectPermMask in a linkset', () => {
   const NEXT_FULL = 581632
   const NEXT_NO_COPY = 548864
   it.each([
-    ['a wider mask than the root\'s', NEXT_DEFAULT, NEXT_FULL],
-    ['a narrower mask than the root\'s', NEXT_FULL, NEXT_NO_COPY],
+    ["a wider next-owner mask than the root", NEXT_DEFAULT, NEXT_FULL],
+    ["a narrower next-owner mask than the root", NEXT_FULL, NEXT_NO_COPY],
   ])("gives a joining prim with %s the root's next-owner mask, which it keeps after unlinking", async (_, rootNext, childNext) => {
     const world = new World()
     world.addRegion('home', { x: 0, y: 0 })
