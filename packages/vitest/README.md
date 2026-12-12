@@ -1455,17 +1455,18 @@ an object the avatar owns into inventory, or a copy of it. Outcomes are `taken`,
 or `unsupported`, with deciding restrictions and the saved `object` on success;
 `fixture.takeActions` records attempts. A taken object leaves the world, and an avatar
 sitting on the object is stood up either way. Worn objects, a take of an object of another
-owner, a copy of one that everyone may not copy (prims and contents), and a take of the seat
-the avatar sits on are `unsupported`: no viewer offers that Take. A copy taken by another
-avatar is theirs, with next-owner permissions, and the original's scripts get
-`changed(CHANGED_OWNER)`, or one `changed(CHANGED_LINK | CHANGED_OWNER)` when the copy stood
-up an avatar sitting on it. The refusals follow the viewers' menu code. Firestorm RLVa 2.4.2
-blocks both under `interact`, and under `fartouch` when the prim's center is past the reach
-and the clicked point (`offset` from that center, along the region's axes) is more than 1.5 m
-away. It blocks a copy of the seat its avatar sits on under `unsit`, and a take under `rez`,
-under `edit` (even with an exception for the object) and under an edit lock on the object.
-Kokua RLV 2.09.35.00 blocks a take under `rez` and has no check on a copy. `linkset.copy()`
-and `llDerezObject` are the simulator's side and take no notice of the viewer's restrictions.
+owner, a copy of one that everyone may not copy (prims and contents), a copy of one the owner
+can't copy (a prim or anything in a prim's contents), and a take of the seat the avatar sits on
+are `unsupported`: no viewer offers that Take. A copy taken by another avatar is theirs, with
+next-owner permissions, and the original's scripts get `changed(CHANGED_OWNER)`, or one
+`changed(CHANGED_LINK | CHANGED_OWNER)` when the copy stood up an avatar sitting on it. The
+refusals follow the viewers' menu code. Firestorm RLVa 2.4.2 blocks both under `interact`, and
+under `fartouch` when the prim's center is past the reach and the clicked point (`offset` from
+that center, along the region's axes) is more than 1.5 m away. It blocks a copy of the seat its
+avatar sits on under `unsit`, and a take under `rez`, under `edit` (even with an exception for
+the object) and under an edit lock on the object. Kokua RLV 2.09.35.00 blocks a take under
+`rez` and has no check on a copy. `linkset.copy()` and `llDerezObject` are the simulator's side
+and take no notice of the viewer's restrictions.
 
 `fixture.drop(attachment, position)` and `world.attemptAvatarDrop(avatar, linkset, position)`
 drop a worn object with the viewer's Drop (the fixture's own object by default), and
@@ -1517,7 +1518,8 @@ const rezzed = world.attemptAvatarRez(buyer, 'item', { x: 10, y: 10, z: 20 }).ob
 rezzed.advanceTime(100)
 ```
 
-A take removes the object from the world; with `{ copy: true }` the original stays. The rezzed
+A take removes the object from the world; with `{ copy: true }` the original stays, and a copy of
+an object the owner can't copy is refused with reason `no-copy`. The rezzed
 object has new keys and belongs to the buyer: its scripts get `on_rez(0)`, then a `changed` event
 with `CHANGED_OWNER` set, and hold no permissions. When the owner rezzes the saved object
 themselves, its scripts keep their permissions and no `changed` event carries `CHANGED_OWNER`.

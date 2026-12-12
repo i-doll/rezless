@@ -1529,8 +1529,10 @@ direct editor selection. Inventory rezzing requires a saved object definition, a
 
 `world.attemptAvatarTake(avatar, prim, { copy, offset })` takes an object the avatar owns into
 inventory, or a copy of it, as the avatar's viewer allows; the fixture exposes `take` and
-`takeActions`. The result's `object` is the saved object. Another avatar may take a copy of
-an object whose prims and contents everyone may copy; the copy is theirs, with next-owner
+`takeActions`. The result's `object` is the saved object. Take Copy of an object the owner
+can't copy, because a prim of it or anything in a prim's contents is no-copy, returns
+`unsupported` with reason `no-copy` and leaves the object in place; a plain Take still takes it.
+Another avatar may take a copy of an object whose prims and contents everyone may copy; the copy is theirs, with next-owner
 permissions, and the original's scripts get `changed(CHANGED_OWNER)`, or one
 `changed(CHANGED_LINK | CHANGED_OWNER)` when the copy stood up an avatar sitting on it. No
 viewer offers Take for the object its avatar sits on. Firestorm RLVa offers neither Take nor
@@ -1862,7 +1864,8 @@ const rezzed = world.attemptAvatarRez(buyer, 'item', { x: 10, y: 10, z: 20 }).ob
 rezzed.advanceTime(100)
 ```
 
-A take removes the object from the world; with `{ copy: true }` the original stays. The rezzed
+A take removes the object from the world; with `{ copy: true }` the original stays, and a copy of
+an object the owner can't copy is refused with reason `no-copy`. The rezzed
 object has new keys and belongs to the buyer: its scripts get `on_rez(0)`, then a `changed` event
 with `CHANGED_OWNER` set, and hold no permissions. When the owner rezzes the saved object
 themselves, its scripts keep their permissions and no `changed` event carries `CHANGED_OWNER`.
