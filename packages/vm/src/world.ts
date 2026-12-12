@@ -1032,6 +1032,18 @@ export class World {
     return this.onlineByKey.get(key.toLowerCase())
   }
   private readonly logons = new WeakMap<WorldAvatar, object>()
+  private readonly offline: WorldAvatar[] = []
+
+  /** The avatars that are logged off, in the order they logged off. */
+  get loggedOffAvatars(): readonly WorldAvatar[] {
+    return [...this.offline]
+  }
+
+  /** The avatar with `key`, logged on or off, or undefined. */
+  avatarByKey(key: string) {
+    const lower = key.toLowerCase()
+    return this.avatars.find(a => a.key.toLowerCase() === lower) ?? this.offline.find(a => a.key.toLowerCase() === lower)
+  }
 
   /**
    * Log `avatar` off. A seat it sits on gets changed(CHANGED_LINK); its worn objects go to
@@ -1043,6 +1055,7 @@ export class World {
     const index = this.avatars.indexOf(avatar)
     if (index < 0) return false
     this.avatars.splice(index, 1)
+    this.offline.push(avatar)
     this.logons.delete(avatar)
     this.onlineByKey.set(avatar.key.toLowerCase(), false)
     // Ending the session first keeps the stand below from queueing RLV returns to the seat or ground.
@@ -1067,10 +1080,12 @@ export class World {
    * inventory with on_rez and then attach. False if it is logged on already.
    */
   logOnAvatar(avatar: WorldAvatar, options: { region?: string, position?: Vector } = {}): boolean {
-    if (this.avatars.includes(avatar) || !this.outfits.has(avatar)) return false
+    const offline = this.offline.indexOf(avatar)
+    if (offline < 0) return false
     if (options.position && !Object.values(options.position).every(Number.isFinite)) throw new RangeError('logOnAvatar needs a finite position')
     if (options.region !== undefined) this.region(options.region)
     this.avatars.push(avatar)
+    this.offline.splice(offline, 1)
     this.onlineByKey.set(avatar.key.toLowerCase(), true)
     avatar.region = options.region ?? avatar.region
     avatar.position = { ...(options.position ?? avatar.position) }
