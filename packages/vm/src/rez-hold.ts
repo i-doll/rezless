@@ -16,16 +16,16 @@ export interface RezHoldOptions {
  * its scripts meanwhile wait behind them.
  */
 export class RezHold {
-  private readonly waiting: Array<() => void> = []
+  private readonly waiting: Array<{ place: () => void; object: Linkset | undefined }> = []
   readonly scriptsOnly: boolean
 
   constructor(private readonly rezzer: Linkset, private readonly filter: RezFilter | undefined, { scriptsOnly = false }: RezHoldOptions = {}) {
     this.scriptsOnly = scriptsOnly
   }
 
-  /** How many rezzes wait for `release`. */
+  /** How many rezzes wait for `release`. An object deleted while its scripts are held no longer counts. */
   get held(): number {
-    return this.waiting.length
+    return this.waiting.filter(({ object }) => !object?.dead).length
   }
 
   /** Whether this hold takes a rez of `item`. */
@@ -34,9 +34,9 @@ export class RezHold {
     return typeof this.filter === 'string' ? this.filter === item : this.filter(item)
   }
 
-  /** Keep a rez, or its object's scripts, until release; `place` lets it go through. */
-  keep(place: () => void): void {
-    this.waiting.push(place)
+  /** Keep a rez, or the scripts of `object`, until release; `place` lets it go through. */
+  keep(place: () => void, object?: Linkset): void {
+    this.waiting.push({ place, object })
   }
 
   /**
@@ -46,7 +46,7 @@ export class RezHold {
   release(): void {
     const list = holds.get(this.rezzer)
     if (list?.includes(this)) list.splice(list.indexOf(this), 1)
-    for (const place of this.waiting.splice(0)) place()
+    for (const { place } of this.waiting.splice(0)) place()
   }
 }
 
