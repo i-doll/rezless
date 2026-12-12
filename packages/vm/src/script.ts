@@ -1369,7 +1369,7 @@ export class Script {
     held ||= !!this.task || detachedInHandler
     const before = this.task
     if (before?.spunUntil !== undefined) {
-      if (detached && this.handlerEvent === 'touch_start') touchStartSpun(this, before.startedAt)
+      if (detached && !before.busy && this.handlerEvent === 'touch_start') touchStartSpun(this, before.startedAt)
       const { spunUntil: _, ...task } = before
       this.task = task
     }
@@ -1394,7 +1394,7 @@ export class Script {
     // A detach and wear carries the ended click a touch_start runs for as if the handler had spun.
     const endedClick = detached && !!before && before.spunUntil === undefined && runsForEndedClick(this) ? before.startedAt : undefined
     // It carries the click a touch_start that spun runs for the same way, wherever that click came up.
-    const ownClick = detached && before?.spunUntil !== undefined && this.handlerEvent === 'touch_start' ? heldAsBegan(this, before.startedAt) : undefined
+    const ownClick = detached && before?.spunUntil !== undefined && !before.busy && this.handlerEvent === 'touch_start' ? heldAsBegan(this, before.startedAt) : undefined
     for (const e of waiting) {
       if (e.event === 'state_entry') continue
       const detected = e.payload['detected']
@@ -1402,7 +1402,8 @@ export class Script {
         ? { ...e.payload, detected: throughInventory(e.event, detected) } : e.payload
       const at = Math.max(e.at, this.now)
       const ended = endedClick !== undefined && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && cameUp(e) <= endedClick ||
-        !!ownClick && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && Array.isArray(detected) && detected.length > 0 && detected.every((d: DetectedEntry) => ownClick.has(d.key.toLowerCase()))
+        !!ownClick && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && Array.isArray(detected) && detected.length > 0 &&
+          detected.every((d: DetectedEntry) => cameUp(e) <= (ownClick.get(d.key.toLowerCase()) ?? -Infinity) + 1e-6)
       const carried = e.at > this.now ? undefined
         : ended ? { late: false, takesIn: false, behind: false, detached }
         : carriedTouch(e, before, detached, lostInSlua(this, e, before))

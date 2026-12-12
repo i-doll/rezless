@@ -681,6 +681,30 @@ describe('two avatars clicking while a handler sleeps', () => {
       // later -> LSL i doll's first click, both attach events, then fivebot's touch_start and a
       // touch and touch_end listing both; SLua the detach's attach, i doll's first click last to
       // first, the wear's attach, then a touch_start and touch_end listing both, 2 runs of 2 each.
+      // In-world (Aditi, SLua Tideland, 2026-12-12): i doll held the first click 1 s and clicked
+      // again 2 s in, in the spin, and fivebot clicked 6 s in -> the first click, then one click
+      // listing i doll, then fivebot; fivebot clicking in the spin and i doll 5 s in -> one click
+      // listing fivebot, then i doll. i doll holding 4 s, into the sleep, and clicking again 5.5 s
+      // in -> the first click alone. LSL and SLua 2 runs of 2 each.
+      it('takes a click in the spin into the new click, but loses a second click by the avatar that held into the sleep', async () => {
+        for (const lang of ['lsl', 'slua'] as const) {
+          expect(await clicks(lang, 10.5, { 0: 'i', 1000: 'I', 2000: 'o', 6000: 'y' }, false, true, 3000)).toBe('Si Ti Ei Sif Tif Eif')
+          expect(await clicks(lang, 10.5, { 0: 'i', 1000: 'I', 2000: 'y', 5000: 'o' }, false, true, 3000)).toBe('Si Ti Ei Sfi Tfi Efi')
+          expect(await clicks(lang, 10.5, { 0: 'i', 4000: 'I', 5500: 'o' }, false, true, 3000)).toBe('Si Ti Ei')
+        }
+      })
+
+      // In-world (Aditi, SLua Tideland, 2026-12-12): i doll held the first click into the detach 3.5 s
+      // in, the probe was worn again about 0.5 s later and fivebot clicked 1 s after the wear ->
+      // LSL i doll's touch, both attach events, fivebot's touch_end before its touch_start, then
+      // i doll's stuck click went on raising touch; SLua the same with i doll's touch between the
+      // attach events. 2 runs of 2 each.
+      it('runs another avatar\'s click touch_end first while the first click is stuck', async () => {
+        const steps: Record<number, Click> = { 0: 'i', 3500: 'V', 3600: 'I', 4000: 'W', 5000: 'y' }
+        expect(await clicks('lsl', 10.5, steps, false, true, 3000)).toBe('Si Ti a A Ef Sf Ti')
+        expect(await clicks('slua', 10.5, steps, false, true, 3000)).toBe('Si a Ti A Ef Sf Ti')
+      })
+
       it('carries only the first click through a detach, and runs the later clicks after the wear', async () => {
         const steps: Record<number, Click> = { 0: 'i', 2100: 'I', 4000: 'f', 4500: 'o', 5600: 'F', 6000: 'V', 6500: 'W' }
         expect(await clicks('lsl', 10.5, steps, false, true, 3000)).toBe('Si Ti Ei a A Sf Tfi Eif')

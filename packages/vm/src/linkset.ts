@@ -132,7 +132,7 @@ function repeater(clock: LinksetClock) {
   return found
 }
 
-function scheduleTouch(s: Script, event: string, detected: ReadonlyArray<DetectedEntry>, extra?: { held?: false; late?: true | 'merged'; again?: true }): void {
+function scheduleTouch(s: Script, event: string, detected: ReadonlyArray<DetectedEntry>, extra?: { held?: boolean; late?: true | 'merged'; again?: true }): void {
   if (!s.handles(event)) return
   s.linkset.clock.scheduleTouch(s, event, { num_detected: detected.length, detected, ...(extra?.late && { [LATE_TOUCH_START]: extra.late }), ...(extra?.again && { [TOUCH_AGAIN]: true }) }, extra?.held)
 }
@@ -249,10 +249,10 @@ export function touchStartSpun(s: Script, started: number): void {
 /** Whether the touch_start on `s` that began at `started` has spun. */
 const touchStartHasSpun = (s: Script, started: number) => s.spunSince(started) || spunTouchStarts.get(s) === started
 
-/** The avatars whose clicks on `s` were held as its handler began at `started`. */
-export function heldAsBegan(s: Script, started: number): Set<string> {
-  return new Set(keptClicks(s).filter((c) => (c.pressedAt ?? Infinity) <= started + 1e-6 && (c.releasedAt === undefined || c.releasedAt > started + 1e-6))
-    .flatMap((c) => c.detected.map((d) => d.key.toLowerCase())))
+/** For each avatar whose click on `s` was held as its handler began at `started`, when that click was let go. */
+export function heldAsBegan(s: Script, started: number): Map<string, number> {
+  return new Map(keptClicks(s).filter((c) => c.pressedAt! <= started + 1e-6 && (c.releasedAt === undefined || c.releasedAt > started + 1e-6))
+    .flatMap((c) => c.detected.map((d) => [d.key.toLowerCase(), c.releasedAt ?? Infinity] as const)))
 }
 
 /** Keep the new click of the touch_start on `s` that began at `from` once a wear moves its start to `to`. */
@@ -1314,16 +1314,19 @@ export class Linkset {
       if (seen) seen.add(by)
       else overlapping.set(s, new Set([by]))
       // Route touch_start behind a waiting/merged touch_end when clicked during touch_start sleep or SLua spin.
-      const late = s.handlerEvent === 'touch_start' && (held || waitingTouches(s, 'touch_end', by).other !== undefined) ||
+      const stuck = [...s.heldClicks].some(([k, c]) => k !== by && c.released && c.releasedAt === undefined && !c.cut)
+      const late = s.handlerEvent === 'touch_start' && (held || stuck || waitingTouches(s, 'touch_end', by).other !== undefined) ||
         s.language === 'slua' && !s.heldClicks.size && carriedOnly(s) ||
         (s.language === 'slua' && first && started !== undefined && !s.handlerEvent?.startsWith('touch') && s.spunSince(started) ? 'merged' : false)
       // Clicks pressed while a touch_start runs for a click that ended before it began make one
       // new click, which waits behind that click's touch_end.
-      // So do clicks pressed in the sleep after a touch_start spun, while no click outside the new click is held.
-      const heldApart = [...s.heldClicks].some(([k, c]) => k !== by && !c.released && !c.cut && c.again !== started)
-      const again = s.handlerEvent === 'touch_start' && (makesNewClick(s, started!) || !heldApart && !s.busy && touchStartHasSpun(s, started!))
+      // So do clicks pressed after a touch_start spun, while no click outside the new click is held
+      // or stuck, unless the avatar's own touch_end waits from the sleep and takes the click in.
+      const heldApart = stuck || [...s.heldClicks].some(([k, c]) => k !== by && !c.released && !c.cut && c.again !== started)
+      const ownEnd = waitingTouches(s, 'touch_end', by).own
+      const again = s.handlerEvent === 'touch_start' && (makesNewClick(s, started!) || !heldApart && !(ownEnd && !ownEnd.busy && !ownEnd.payload[TOUCH_AGAIN]) && touchStartHasSpun(s, started!))
       if (!s.heldClicks.has(by) && !crowded) {
-        scheduleTouch(s, 'touch_start', detected, again ? { again } : late ? { late } : undefined)
+        scheduleTouch(s, 'touch_start', detected, again ? { again, ...(s.busy && { held: true as const }) } : late ? { late } : undefined)
       }
       // Align held-click repeat cadence with any existing live holder.
       const beat = [...s.heldClicks].find(([k, c]) => k !== by && c.repeating && !c.cut)?.[1].dueAt
