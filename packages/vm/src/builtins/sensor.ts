@@ -76,6 +76,15 @@ export function pauseSensors(script: Script): void {
   task.remainingMs = Math.max(0, task.dueAt - script.clockView.now)
 }
 
+/** The next scan comes `ms` later, as the rest of a paused script's schedule does. */
+export function delaySensors(script: Script, ms: number): void {
+  const task = sensors.get(script)
+  if (!task?.cancel) return
+  task.cancel()
+  task.cancel = undefined
+  schedule(script, task, task.dueAt + ms - script.clockView.now, task.late)
+}
+
 export function resumeSensors(script: Script): void {
   const task = sensors.get(script)
   if (!task || task.cancel) return

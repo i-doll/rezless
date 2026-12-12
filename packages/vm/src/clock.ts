@@ -1644,6 +1644,29 @@ export class ScriptClockView {
     }
   }
 
+  /** llGetTime and the timer's schedule, owed and held ticks' included, stand still for `ms` from now. */
+  pauseFor(ms: number): void {
+    this.timeReferenceMs += ms
+    for (const e of this.linksetClock.pendingEvents()) {
+      if (e.target !== this.self() || e.event !== 'timer') continue
+      for (const stamp of ['__due', '__passedAt', STANDS_FOR]) {
+        const at = e.payload[stamp]
+        if (typeof at === 'number' && Number.isFinite(at)) e.payload[stamp] = at + ms
+      }
+    }
+    if (this.timerIntervalMs <= 0) return
+    this.timerNextFireMs += ms
+    this.timerFramesFromMs += ms
+    if (this.timerPassedAt !== undefined) this.timerPassedAt += ms
+    if (this.owedSetDueMs !== undefined) this.owedSetDueMs += ms
+    this.setFramesFromMs += ms
+    if (this.timerLateDueMs === undefined) return
+    this.timerLateDueMs += ms
+    this.lateFramesFromMs += ms
+    this.owedNextMs += ms
+    this.owedStartMs += ms
+  }
+
   /** Restore saved timer phase; lifecycle events must already be queued. */
   resumeFromInventory(): void {
     if (this.inventorySince === undefined) return
