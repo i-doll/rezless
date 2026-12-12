@@ -1,7 +1,7 @@
 import type { BuiltinImpl } from '../runtime.js'
 import type { Script } from '../script.js'
 import type { DetectedEntry } from './detected.js'
-import type { WorldEntity } from '../world.js'
+import type { World, WorldEntity } from '../world.js'
 import type { Vector } from '../values/types.js'
 import { NULL_KEY, ZERO_VECTOR } from '../values/types.js'
 import { rotateVector } from '../values/ops.js'
@@ -14,6 +14,7 @@ interface Scan {
   radius: number
   arc: number
 }
+type Found = { distance: number; entry: DetectedEntry }
 interface SensorTask {
   q: Scan
   /** Seconds between scans; 0 for a one-shot llSensor. */
@@ -26,6 +27,10 @@ interface SensorTask {
   missed: boolean
   /** The scheduled scan is one owed from while the script was down. */
   late: boolean
+  /** When this repeating sensor last asked the other regions for their targets. */
+  askedAt: number | undefined
+  /** Their answer, which the next scan reports. */
+  answer: Found[] | undefined
   /** The result this sensor last queued, which its next result replaces. */
   waiting: Record<string, unknown> | undefined
   cancel: (() => void) | undefined
@@ -57,7 +62,7 @@ function run(script: Script, task: SensorTask): void {
 
 function register(script: Script, q: Scan, rate: number): void {
   stopSensors(script)
-  const task: SensorTask = { q, rate, dueAt: 0, remainingMs: 0, missed: false, late: false, waiting: undefined, cancel: undefined }
+  const task: SensorTask = { q, rate, dueAt: 0, remainingMs: 0, missed: false, late: false, askedAt: undefined, answer: undefined, waiting: undefined, cancel: undefined }
   sensors.set(script, task)
   schedule(script, task, rate * 1000)
 }
@@ -151,17 +156,44 @@ function targets(script: Script): WorldEntity[] {
   return out
 }
 
-function scan(script: Script, task: SensorTask): void {
-  const q = task.q
-  if (script.dead || q.radius <= 0 || q.type === 0) return
+/**
+ * Targets in other regions, for a repeating sensor. In-world, a scan asked the other regions when it
+ * hadn't just had their answer and 5 s had passed since it last asked, and the next scan reported
+ * the answer: the targets as they were when it asked. llSensor never found them.
+ */
+function acrossBorder(script: Script, task: SensorTask): Found[] {
+  if (task.rate <= 0 || !script.linkset.world) return []
+  const answer = task.answer
+  if (answer) {
+    task.answer = undefined
+    return answer
+  }
+  const now = script.clockView.now
+  if (task.askedAt === undefined || now - task.askedAt >= 5000) {
+    task.askedAt = now
+    task.answer = find(script, task.q, true)
+  }
+  return []
+}
+
+/** A target's position in the coordinates of region `here`. */
+function inRegion(world: World, target: WorldEntity, here: string): Vector {
+  const from = world.corner(target.region), to = world.corner(here)
+  return { x: target.position.x + from.x - to.x, y: target.position.y + from.y - to.y, z: target.position.z }
+}
+
+/** Targets that match the scan, in the sensor's own region or, with `elsewhere`, in the others. */
+function find(script: Script, q: Scan, elsewhere: boolean): Found[] {
   const origin = script.host.regionPosition()
   const forward = rotateVector({ x: 1, y: 0, z: 0 }, script.host.regionRotation())
-  const group = script.linkset.world?.sensorProperties.get(script.linkset)?.group ?? NULL_KEY
-  const found: { distance: number; entry: DetectedEntry }[] = []
+  const world = script.linkset.world
+  const group = world?.sensorProperties.get(script.linkset)?.group ?? NULL_KEY
+  const here = script.linkset.region ?? ''
+  const found: Found[] = []
   for (const target of targets(script)) {
     // DAMAGEABLE matched nothing on the measured Aditi simulator, even with health and handlers.
     if (q.type & 32) continue
-    if (target.region !== (script.linkset.region ?? '')) continue
+    if ((target.region !== here) !== elsewhere) continue
     if (q.key !== NULL_KEY && target.key.toLowerCase() !== q.key) continue
     const avatar = target.username !== undefined
     if (q.name && q.name !== (avatar && (q.type & 16) !== 0 ? target.username : target.name)) continue
@@ -169,11 +201,13 @@ function scan(script: Script, task: SensorTask): void {
       if (!(q.type & 17) || (q.type & 8)) continue
     } else {
       const active = target.physical || target.active
-      if (q.type & 8) {
+      // In-world, SCRIPTED neither narrowed nor widened a scan of the other regions.
+      if (q.type & 8 && !elsewhere) {
         if (!target.scripted || !(active || (q.type & 4))) continue
       } else if (!(q.type & (active ? 2 : 4))) continue
     }
-    const delta: Vector = { x: target.position.x - origin.x, y: target.position.y - origin.y, z: target.position.z - origin.z }
+    const position = elsewhere ? inRegion(world!, target, here) : target.position
+    const delta: Vector = { x: position.x - origin.x, y: position.y - origin.y, z: position.z - origin.z }
     const distance = Math.hypot(delta.x, delta.y, delta.z)
     if (distance >= q.radius) continue
     if (q.arc > 0 && q.arc < Math.PI && distance > 0) {
@@ -184,11 +218,18 @@ function scan(script: Script, task: SensorTask): void {
     found.push({ distance, entry: {
       key: target.key, name: target.name, owner: target.owner,
       group: Number(target.group === group),
-      pos: { ...target.position }, rot: { ...target.rotation }, vel: { ...target.velocity },
+      pos: { ...position }, rot: { ...target.rotation }, vel: { ...target.velocity },
       type: avatar ? 3 : (target.physical ? 2 : 4) | (target.scripted ? 8 : 0),
       linkNumber: 0,
     } })
   }
+  return found
+}
+
+function scan(script: Script, task: SensorTask): void {
+  const q = task.q
+  if (script.dead || q.radius <= 0 || q.type === 0) return
+  const found = [...find(script, q, false), ...acrossBorder(script, task)]
   const detected = found.sort((a, b) => a.distance - b.distance).slice(0, 32).map((f) => f.entry)
   // Sleeping handlers keep only the latest scan; results already released ahead of it remain.
   const event = detected.length ? 'sensor' : 'no_sensor'
