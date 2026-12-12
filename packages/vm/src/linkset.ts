@@ -843,6 +843,8 @@ export class Linkset {
     if (this.dead) throw new Error('moveToRegion: the object has been removed')
     if (this.attachment) throw new Error('moveToRegion: a worn object goes where its wearer goes')
     if (!this.world) throw new Error('moveToRegion: the object is not in a world')
+    if (!this.peers.includes(this)) throw new Error('moveToRegion: the object is not rezzed')
+    if (this.prims[0]!.keyframedMotion?.playing) throw new Error('moveToRegion: stop the keyframed motion first')
     this.world.region(name)
     if (name === this.region) throw new Error(`moveToRegion: the object is already in '${name}'`)
     if (!(position.x >= 0 && position.x < 256 && position.y >= 0 && position.y < 256)) {
@@ -870,8 +872,8 @@ export class Linkset {
     this.crossing = true
     this.clock.scheduleTask(this, this.clock.now + CROSSING_DELAY_MS, () => {
       this.crossing = false
-      const local = this.prims[0]!.params.position
-      if (this.attachment || !outsideRegion(local)) return
+      const local = this.prims[0]?.params.position
+      if (!local || this.attachment || !this.peers.includes(this) || !outsideRegion(local)) return
       const corner = world.corner(this.region)
       const global = { x: corner.x + local.x, y: corner.y + local.y, z: local.z }
       const region = world.regionAt(global.x, global.y)

@@ -168,6 +168,27 @@ describe('linkset.moveToRegion', () => {
     expect(f.log()).toEqual([`changed ${CHANGED_REGION} SLua Tombolo 20000`])
   })
 
+  it('refuses an object playing keyframed motion', async () => {
+    const f = await fixture(LSL)
+    const { linkset, scripts } = await loadLinkset({ world: f.world, region: 'SLua Tideland', owner: OWNER, position: { x: 128, y: 128, z: 25 },
+      prims: [{ scripts: [{ name: 'kfm', source: { source: `default { state_entry() {
+        llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);
+        llSetKeyframedMotion([<5, 0, 0>, ZERO_ROTATION, 5.0], []); } }` } }] }] })
+    scripts['kfm']!.start()
+    linkset.advanceTime(100)
+    expect(() => linkset.moveToRegion('SLua Mesa', { x: 128, y: 128, z: 25 })).toThrow(/keyframed/)
+  })
+
+  it('drops a crossing when the object is linked into another before it happens', async () => {
+    const f = await fixture(LSL)
+    const parent = await f.load({ x: 5, y: 40, z: 25 })
+    f.linkset.prims[0]!.setPrimParam(PRIM_POSITION, [{ x: -2, y: 40, z: 25 }], 0)
+    parent.linkset.absorb(f.linkset)
+    parent.linkset.advanceTime(100)
+    expect(parent.linkset.region).toBe('SLua Tideland')
+    expect(f.log()).toEqual(['changed 32 SLua Tideland 19998'])
+  })
+
   it('refuses a worn object, a removed one, and a region the world does not have', async () => {
     const f = await fixture(LSL)
     expect(() => f.linkset.moveToRegion('Nowhere', { x: 1, y: 1, z: 1 })).toThrow(/Nowhere/)
@@ -177,6 +198,7 @@ describe('linkset.moveToRegion', () => {
     f.linkset.attachToAvatar(OWNER, 5)
     expect(() => f.linkset.moveToRegion('SLua Mesa', { x: 1, y: 1, z: 1 })).toThrow(/worn/)
     f.linkset.detachFromAvatar()
+    expect(() => f.linkset.moveToRegion('SLua Mesa', { x: 1, y: 1, z: 1 })).toThrow(/not rezzed/)
     const other = await f.load()
     other.linkset.remove()
     expect(() => other.linkset.moveToRegion('SLua Mesa', { x: 1, y: 1, z: 1 })).toThrow(/removed/)
