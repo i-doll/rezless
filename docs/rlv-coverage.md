@@ -2204,7 +2204,7 @@ Comparison: confirmed difference. edit UUID options grant root-linkset exception
 
 #### Kokua RLV 2.09.35.00
 
-Support depth: enforced. Explicit editor actions return opened, blocked or unsupported with deciding restrictions. edit and edit_sec accept root UUID grants; secure locks and permissive=n require a grant from each restricting issuer. editobj targets a root UUID. editworld and editattach deny their respective categories, including HUDs for editattach. interact blocks editing non-HUD targets, world touches unless touchme grants access, user sit and inventory rez drops. Own and other attachments bypass the world-touch interaction check. Saved copyable inventory objects rez with fresh keys, retained script state and on_rez events. Missing definitions and no-copy inventory transfers remain unsupported.
+Support depth: enforced. Explicit editor actions return opened, blocked or unsupported with deciding restrictions. edit and edit_sec accept root UUID grants; secure locks and permissive=n require a grant from each restricting issuer. editobj targets a root UUID. editworld and editattach deny their respective categories, including HUDs for editattach. interact blocks editing non-HUD targets, world touches unless touchme grants access, user sit and inventory rez drops. Own and other attachments bypass the world-touch interaction check. Saved inventory objects rez with fresh keys, retained script state and on_rez events; a no-copy item leaves inventory when rezzed. Missing definitions remain unsupported.
 
 - Editor root grants, targeted denials and independent category locks
 - Secure and permissive edit issuer scope
@@ -2215,7 +2215,7 @@ Reference symbols: <code>indra/newview/RRInterface.cpp</code>: <code>RRInterface
 
 #### Firestorm RLVa 2.4.2
 
-Support depth: enforced. Explicit editor actions apply edit root UUID exceptions, editobj root UUID denials and independent editworld/editattach locks. edit exceptions remain permissive under permissive=n; edit_sec is unsupported. Direct editor selection is not interact restricted. User click touches and sit are interaction restricted before touchme overrides, except HUD touches. Inventory rez drops are denied by rez or interact. Saved copyable object definitions rez with fresh keys, retained script state and on_rez events. Missing definitions and no-copy inventory transfers remain unsupported. Bare editobj, malformed UUID options, switch options, force forms and other secure variants remain unsupported.
+Support depth: enforced. Explicit editor actions apply edit root UUID exceptions, editobj root UUID denials and independent editworld/editattach locks. edit exceptions remain permissive under permissive=n; edit_sec is unsupported. Direct editor selection is not interact restricted. User click touches and sit are interaction restricted before touchme overrides, except HUD touches. Inventory rez drops are denied by rez or interact. Saved object definitions rez with fresh keys, retained script state and on_rez events; a no-copy item leaves inventory when rezzed. Missing definitions remain unsupported. Bare editobj, malformed UUID options, switch options, force forms and other secure variants remain unsupported.
 
 - Editor root grants, targeted denials and independent category locks
 - Unsupported edit_sec and permissive edit grants

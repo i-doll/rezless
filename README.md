@@ -1516,7 +1516,7 @@ include deciding root UUID grants or denials and category locks. Kokua supports
 `edit_sec` and issuer-scoped exceptions under `permissive`; RLVa does not.
 `interact` blocks inventory drops and user click sitting in both profiles. HUD
 touches bypass it. Kokua also blocks direct editing of non-HUD objects; RLVa allows
-direct editor selection. Inventory rezzing requires a saved copyable object definition.
+direct editor selection. Inventory rezzing requires a saved object definition, and a no-copy item leaves inventory when rezzed.
 
 `world.attemptAvatarTake(avatar, prim, { copy, offset })` takes an object the avatar owns into
 inventory, or a copy of it, as the avatar's viewer allows; the fixture exposes `take` and
@@ -1866,6 +1866,11 @@ before, pass that configuration again with the item added to its entries. Giving
 way applies no next-owner permissions: set `take.object!.prims[0]!.permMask` to the masks the
 buyer should get. The take and the rez go through the avatars' viewers, so RLV restrictions can refuse them
 (the rez under `rez` or `interact`); the result's `status` is then `blocked`.
+
+A copyable item stays in the buyer's inventory and can be rezzed again. A no-copy item leaves
+their inventory when it is rezzed, so a second rez of it returns `unsupported` with reason
+`item`. The item is no-copy when the buyer can't copy it, one of the object's prims, or anything in
+a prim's contents.
 
 ## License
 

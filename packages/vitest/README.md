@@ -1436,8 +1436,8 @@ drop a saved inventory object into the avatar's current region. `rez` and
 `unsupported`, with deciding restrictions and the created `object` on success.
 `fixture.rezActions` records attempts. Seed an object definition through an inventory
 entry's `object` and `assetType: 'object'`. Allowed drops create fresh keys, retain
-saved script state and queue `on_rez(0)`. Copyable inventory items stay available.
-Missing object definitions and no-copy inventory transfers return `unsupported`.
+saved script state and queue `on_rez(0)`. Copyable inventory items stay available, and
+a no-copy item leaves inventory when it is rezzed. Missing object definitions return `unsupported`.
 Parcel build permissions, land capacity and simulator placement are outside this
 fixture. The supplied position is the new root position.
 
@@ -1521,6 +1521,11 @@ before, pass that configuration again with the item added to its entries. Giving
 way applies no next-owner permissions: set `take.object!.prims[0]!.permMask` to the masks the
 buyer should get. The take and the rez go through the avatars' viewers, so RLV restrictions can refuse them
 (the rez under `rez` or `interact`); the result's `status` is then `blocked`.
+
+A copyable item stays in the buyer's inventory and can be rezzed again. A no-copy item leaves
+their inventory when it is rezzed, so a second rez of it returns `unsupported` with reason
+`item`. The item is no-copy when the buyer can't copy it, one of the object's prims, or anything in
+a prim's contents.
 
 ### Avatar movement restrictions
 

@@ -240,9 +240,7 @@ export function attemptAvatarDuplicate(world: World, avatar: WorldAvatar, prim: 
   if (!linkset) return record('unsupported', 'target')
   if (linkset.attachment) return record('unsupported', 'worn')
   if (linkset.owner.toLowerCase() !== avatar.key.toLowerCase()) return record('unsupported', 'owner')
-  if (linkset.prims.some(prim => !(prim.permMask.owner & PERM_COPY) || prim.inventory.some(item => !(item.permMask.owner & PERM_COPY)))) {
-    return record('unsupported', 'no-copy')
-  }
+  if (!ownerCanCopy(linkset)) return record('unsupported', 'no-copy')
   if (!Object.values(offset).every(Number.isFinite)) return record('unsupported', 'position')
   const { profile } = avatar.viewer
   const rules = profile === 'disabled' ? [] : avatar.viewer.restrictions.snapshot().filter(rule => rule.support === 'enforced')
@@ -257,7 +255,16 @@ export function attemptAvatarDuplicate(world: World, avatar: WorldAvatar, prim: 
   return record('duplicated', undefined, [], linkset.duplicate(offset))
 }
 
-/** Drop a saved, copyable inventory object into the avatar's current region. */
+/** The owner can copy an object only when they can copy every prim in it and everything in their contents. */
+function ownerCanCopy(linkset: Linkset): boolean {
+  return linkset.prims.every(prim => prim.permMask.owner & PERM_COPY && prim.inventory.every(item => item.permMask.owner & PERM_COPY))
+}
+
+/**
+ * Drop a saved inventory object into the avatar's current region. A copyable item stays in
+ * inventory. A no-copy item leaves it, so a second rez finds no item. An object is no-copy when
+ * its item, any of its prims, or anything in a prim's contents is no-copy for the owner.
+ */
 export function attemptAvatarRez(world: World, avatar: WorldAvatar, itemId: string, position: Vector): AvatarRezAction {
   const record = (status: AvatarRezAction['status'], reason?: string, restrictions: readonly RlvRestriction[] = [], object?: Linkset) =>
     rezzes.append(avatar, { action: 'rez', itemId, position: Object.freeze({ ...position }), status,
@@ -273,13 +280,15 @@ export function attemptAvatarRez(world: World, avatar: WorldAvatar, itemId: stri
   // The viewer refuses to rez an item that is worn.
   if (retained && !retained.dead && retained.attachment) return record('unsupported', 'worn')
   if (!item || !definition?.prims.length || item.wearableType) return record('unsupported', 'item')
-  const ownerMask = item.content ? item.content.permMask.owner : definition.prims[0]!.permMask.owner
-  if (!(ownerMask & PERM_COPY)) return record('unsupported', 'no-copy-item')
+  // In-world: a no-copy object item, and one taken from a linkset with a no-copy child prim or a
+  // no-copy notecard in a child, rezzed and left inventory. A copyable linkset's item stayed.
+  const copyable = (!item.content || item.content.permMask.owner & PERM_COPY) && ownerCanCopy(definition)
   const object = definition.copy({ world, region: avatar.region, owner: avatar.key })
   object.prims[0]!.params.position = { ...position }
   object.setTemporary(object.prims[0]!.params.tempOnRez)
   for (const script of object.allScripts()) script.queueRez()
   rezzedMoving(object, false)
   object.applyStoppedPastWearChanges()
+  if (!copyable) avatar.viewer.inventory.removeItem(itemId)
   return record('rezzed', undefined, [], object)
 }

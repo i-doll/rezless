@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { loadLinkset, seedRlvInventory, World } from '../src/index.js'
-import type { Linkset, WorldAvatar } from '../src/index.js'
+import { InventoryType, loadLinkset, makeInventoryItem, seedRlvInventory, World } from '../src/index.js'
+import type { InventoryItem, Linkset, WorldAvatar } from '../src/index.js'
 
 // A gift or a copy sale, through the public avatar route only: the owner takes the object (or a
 // copy of it) into inventory, the saved object goes into the new owner's inventory, and the new
@@ -22,6 +22,8 @@ const NULL_KEY = '00000000-0000-0000-0000-000000000000'
 const ANIMATION = 16
 const CHANGED_OWNER = 128
 const PERM_COPY = 0x8000
+const PERM_MODIFY = 0x4000
+const PERM_TRANSFER = 0x2000
 
 const lsl = `
   list log;
@@ -93,19 +95,76 @@ describe('taking an object and rezzing it as another owner', () => {
 })
 
 describe('rezzing a no-copy object from inventory', () => {
-  // https://wiki.secondlife.com/wiki/Permission: a no-copy object leaves inventory when rezzed,
-  // so the avatar route refuses it rather than rezzing it more than once.
-  it('refuses an item seeded without content when the saved root prim has no PERM_COPY', async () => {
+  // https://wiki.secondlife.com/wiki/Permission: a no-copy object can be rezzed, and leaves the
+  // owner's inventory when it is.
+  // In-world (Aditi, SLua Tideland, 2026-12-12, two runs each): a no-copy box item rezzed and was
+  // gone from inventory, and a second rez of it found no item. A copyable two-prim linkset, taken
+  // and rezzed twice, stayed in inventory. A linkset with a copyable root and a no-copy child
+  // prim, and one whose copyable child held a no-copy notecard, were each taken into an item that
+  // rezzed once and left inventory.
+  const items = (avatar: WorldAvatar) => avatar.viewer.inventory.snapshot().map(entry => entry.id)
+
+  async function twoPrims(f: Furniture) {
+    const { linkset } = await loadLinkset({ world: f.world, region: 'home', owner: BUYER, prims: [{}, {}] })
+    return f.world.attemptAvatarTake(f.buyer, linkset.prims[0]!).object!
+  }
+
+  function seed(avatar: WorldAvatar, saved: Linkset, content?: InventoryItem) {
+    seedRlvInventory(avatar, { sharedRootId: null, entries: [
+      { id: 'item', kind: 'item', parentId: null, name: 'furniture', object: saved, assetType: 'object', ...content ? { content } : {} },
+    ] })
+  }
+
+  function rezOnce(f: Furniture, saved: Linkset) {
+    const rez = f.world.attemptAvatarRez(f.buyer, 'item', { x: 10, y: 10, z: 20 })
+    expect(rez.status).toBe('rezzed')
+    expect(rez.object!.prims).toHaveLength(saved.prims.length)
+    expect(items(f.buyer)).not.toContain('item')
+    expect(f.world.attemptAvatarRez(f.buyer, 'item', { x: 12, y: 10, z: 20 })).toMatchObject({ status: 'unsupported', reason: 'item' })
+  }
+
+  it('rezzes an item seeded without content whose root prim has no PERM_COPY, and takes it out of inventory', async () => {
     const f = await furniture()
     const take = f.world.attemptAvatarTake(f.owner, f.linkset.prims[0]!)
     const root = take.object!.prims[0]!
     root.permMask = { ...root.permMask, owner: root.permMask.owner & ~PERM_COPY }
-    seedRlvInventory(f.buyer, { sharedRootId: null, entries: [
-      { id: 'item', kind: 'item', parentId: null, name: 'furniture', object: take.object!, assetType: 'object' },
-    ] })
-    const rez = f.world.attemptAvatarRez(f.buyer, 'item', { x: 10, y: 10, z: 20 })
-    expect(rez).toMatchObject({ status: 'unsupported', reason: 'no-copy-item' })
-    expect(rez.object).toBeUndefined()
+    seed(f.buyer, take.object!)
+    rezOnce(f, take.object!)
+  })
+
+  it('rezzes an item whose content has no PERM_COPY, and takes it out of inventory', async () => {
+    const f = await furniture()
+    const take = f.world.attemptAvatarTake(f.owner, f.linkset.prims[0]!)
+    seed(f.buyer, take.object!, makeInventoryItem({ name: 'furniture', type: InventoryType.OBJECT, object: take.object!, permMask: { owner: 0 } }))
+    rezOnce(f, take.object!)
+  })
+
+  it('takes a linkset with a no-copy child prim out of inventory when it is rezzed', async () => {
+    const f = await furniture()
+    const saved = await twoPrims(f)
+    const child = saved.prims[1]!
+    child.permMask = { ...child.permMask, owner: child.permMask.owner & ~PERM_COPY }
+    seed(f.buyer, saved)
+    rezOnce(f, saved)
+  })
+
+  it('takes a linkset whose child holds a no-copy notecard out of inventory when it is rezzed', async () => {
+    const f = await furniture()
+    const saved = await twoPrims(f)
+    saved.prims[1]!.inventory.push(makeInventoryItem({ name: 'card', type: InventoryType.NOTECARD, permMask: { owner: PERM_MODIFY | PERM_TRANSFER } }))
+    seed(f.buyer, saved)
+    rezOnce(f, saved)
+  })
+
+  it('keeps a copyable linkset in inventory and rezzes it again', async () => {
+    const f = await furniture()
+    const saved = await twoPrims(f)
+    seed(f.buyer, saved)
+    const a = f.world.attemptAvatarRez(f.buyer, 'item', { x: 10, y: 10, z: 20 })
+    const b = f.world.attemptAvatarRez(f.buyer, 'item', { x: 12, y: 10, z: 20 })
+    expect([a.status, b.status]).toEqual(['rezzed', 'rezzed'])
+    expect(b.object!.prims[0]!.key).not.toBe(a.object!.prims[0]!.key)
+    expect(items(f.buyer)).toContain('item')
   })
 
   it('still rezzes a copyable item seeded without content more than once', async () => {
