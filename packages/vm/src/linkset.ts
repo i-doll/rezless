@@ -558,8 +558,8 @@ export class Linkset {
   rezCounter = 0
   readonly world?: World
   private rezRegion: string | undefined
-  /** Cancels the crossing a root position past the region's edge has set off. */
-  private crossing: (() => void) | undefined
+  /** Whether a root position past the region's edge has set off a crossing that hasn't happened yet. */
+  private crossing = false
   readonly startParameter: number
   readonly startString: string
   readonly animesh: boolean
@@ -845,9 +845,9 @@ export class Linkset {
     if (!this.world) throw new Error('moveToRegion: the object is not in a world')
     this.world.region(name)
     if (name === this.region) throw new Error(`moveToRegion: the object is already in '${name}'`)
-    if (outsideRegion(position)) throw new Error('moveToRegion: position must be inside the region, from 0 up to 256 on x and y')
-    this.crossing?.()
-    this.crossing = undefined
+    if (!(position.x >= 0 && position.x < 256 && position.y >= 0 && position.y < 256)) {
+      throw new Error('moveToRegion: position must be inside the region, from 0 up to 256 on x and y')
+    }
     this.crossInto(name, position)
   }
 
@@ -867,8 +867,9 @@ export class Linkset {
   placedPastEdge(): void {
     const world = this.world
     if (!world || this.attachment || this.crossing || this.dead || !outsideRegion(this.prims[0]!.params.position)) return
-    this.crossing = this.clock.scheduleTask(this, this.clock.now + CROSSING_DELAY_MS, () => {
-      this.crossing = undefined
+    this.crossing = true
+    this.clock.scheduleTask(this, this.clock.now + CROSSING_DELAY_MS, () => {
+      this.crossing = false
       const local = this.prims[0]!.params.position
       if (this.attachment || !outsideRegion(local)) return
       const corner = world.corner(this.region)

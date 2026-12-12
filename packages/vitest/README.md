@@ -573,9 +573,9 @@ URLs and gets `changed(CHANGED_REGION_START)`, and keeps its state.
 of the world, with its root at `position` in that region's coordinates. Its
 scripts keep running with their state, lose their URLs, and get
 `changed(CHANGED_REGION)` after the events already queued. A script that puts
-its object's root past the region's edge with `llSetPos`, `llSetRegionPos` or
-`llSetLinkPrimitiveParamsFast` crosses the same way 50 ms later when the world
-has a region there. With no region there, the object goes off-world and leaves
+its object's root past the region's edge with `llSetPos`, `llSetRegionPos` or a
+`PRIM_POSITION` rule crosses the same way 50 ms later when the world has a
+region there. With no region there, the object goes off-world and leaves
 the world, as the region returns it to its owner.
 
 A third argument to `addRegion` sets what scripts read about the region:

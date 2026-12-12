@@ -149,6 +149,16 @@ describe('linkset.moveToRegion', () => {
     expect(f.log()).toEqual(['q1 SLua Mesa 20000', 'q2 SLua Mesa 20000', `changed ${CHANGED_REGION} SLua Mesa 20000`, 'heard ping SLua Mesa'])
   })
 
+  // In-world, 30-70 ms of script time after the call.
+  it('crosses 50 ms after llSetLinkPrimitiveParamsFast', async () => {
+    const f = await fixture(LSL)
+    f.linkset.prims[0]!.setPrimParam(PRIM_POSITION, [{ x: -2, y: 40, z: 25 }], 0)
+    f.linkset.advanceTime(49)
+    expect(f.linkset.region).toBe('SLua Tideland')
+    f.linkset.advanceTime(1)
+    expect(f.linkset.region).toBe('SLua Mesa')
+  })
+
   it('replaces a crossing the script set off and has not finished', async () => {
     const f = await fixture(LSL)
     f.linkset.prims[0]!.setPrimParam(PRIM_POSITION, [{ x: -2, y: 40, z: 25 }], 0)
@@ -163,6 +173,7 @@ describe('linkset.moveToRegion', () => {
     expect(() => f.linkset.moveToRegion('Nowhere', { x: 1, y: 1, z: 1 })).toThrow(/Nowhere/)
     expect(() => f.linkset.moveToRegion('SLua Tideland', { x: 1, y: 1, z: 1 })).toThrow(/already/)
     expect(() => f.linkset.moveToRegion('SLua Mesa', { x: 256, y: 1, z: 1 })).toThrow(/inside/)
+    expect(() => f.linkset.moveToRegion('SLua Mesa', { x: 1, y: -0.5, z: 1 })).toThrow(/inside/)
     f.linkset.attachToAvatar(OWNER, 5)
     expect(() => f.linkset.moveToRegion('SLua Mesa', { x: 1, y: 1, z: 1 })).toThrow(/worn/)
     f.linkset.detachFromAvatar()
@@ -206,7 +217,7 @@ describe('a position past the region edge', () => {
   })
 
   // In-world (two runs each, LSL and SLua): llSetLinkPrimitiveParamsFast to x = -2 and straight back
-  // to x = 3 in the same handler left the object in Tideland with no changed() and its URL answering.
+  // to x = 3 in the same handler left the object in Tideland with no changed().
   it.each(move('llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_POSITION, <-2, 40, 25>, PRIM_POSITION, <3, 40, 25>]);',
     'll.SetLinkPrimitiveParamsFast(LINK_THIS, {PRIM_POSITION, vector(-2, 40, 25), PRIM_POSITION, vector(3, 40, 25)})'))('%s: a root moved past the edge and back at once stays', async (_, source, language) => {
     const { linkset, log } = await run(source, language)
@@ -247,13 +258,13 @@ describe('a position past the region edge', () => {
   // its owner's Lost and Found ("because it went off-world") and its scripts said nothing more.
   // llSetRegionPos(<268, y, z>) returned FALSE and the object stayed.
   it.each([
-    ['llSetPos', 'llSetPos(<258, 40, 25>);'],
-    ['llSetRegionPos', 'llSetRegionPos(<258, 40, 25>);'],
-    ['llSetLinkPrimitiveParamsFast', 'llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_POSITION, <258, 40, 25>]);'],
-  ])('%s into no region sends the object off-world', async (_, body) => {
-    const { linkset, script } = await run(move(body, '')[0][1], undefined, { x: 253, y: 40, z: 25 })
+    ['llSetPos(<258, 40, 25>);', 'll.SetPos(vector(258, 40, 25))'],
+    ['llSetRegionPos(<258, 40, 25>);', 'll.SetRegionPos(vector(258, 40, 25))'],
+    ['llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_POSITION, <258, 40, 25>]);', 'll.SetLinkPrimitiveParamsFast(LINK_THIS, {PRIM_POSITION, vector(258, 40, 25)})'],
+  ].flatMap(([lsl, slua]) => move(lsl!, slua!).map(([language, source, kind]) => [`${language}: ${lsl}`, source, kind] as const)))('%s into no region sends the object off-world', async (_, source, language) => {
+    const { linkset, log } = await run(source, language, { x: 253, y: 40, z: 25 })
     expect(linkset.dead).toBe(true)
-    expect(script.global('log')).not.toContain('changed')
+    expect(log).not.toContain('changed')
   })
 
   it('llSetRegionPos more than 10 m past an edge with no region is refused', async () => {
