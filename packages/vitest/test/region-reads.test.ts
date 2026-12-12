@@ -244,6 +244,19 @@ describe('World.setRegionFps', () => {
     world.setRegionFps('Laggy', 0)
     expect(await inRegion(world, 'Laggy', 'out = [llGetRegionFPS()];')).toEqual([0])
   })
+
+  it('rejects a region added with a rate that is negative or not finite, and does not add it', async () => {
+    const world = new World()
+    for (const fps of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => world.addRegion('Broken', { x: 256000, y: 256000 }, { fps }))
+        .toThrow(`World: region 'Broken' fps must be a finite number from 0, got ${fps}`)
+      expect(() => world.setRegionFps('Broken', 20)).toThrow(/no region named 'Broken'/)
+    }
+    world.addRegion('Stalled', { x: 256000, y: 256000 }, { fps: 0 })
+    expect(await inRegion(world, 'Stalled', 'out = [llGetRegionFPS()];')).toEqual([0])
+    world.addRegion('Plain', { x: 256256, y: 256000 })
+    expect(await inRegion(world, 'Plain', 'out = [llGetRegionFPS()];')).toEqual([45])
+  })
 })
 
 describe('llGetSimStats', () => {

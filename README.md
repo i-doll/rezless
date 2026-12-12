@@ -572,7 +572,7 @@ sender's region.
 URLs and gets `changed(CHANGED_REGION_START)`, and keeps its state.
 
 A third argument to `addRegion` sets what scripts read about the region:
-`flags`, `agentCount`, `fps`, `timeDilation` (from 0.0 to 1.0, default
+`flags`, `agentCount`, `fps` (a finite number from 0, default 45), `timeDilation` (from 0.0 to 1.0, default
 1.0), `simStats` (by `SIM_STAT_*` number), `env` (by `llGetEnv` name),
 `dayLength` and `dayOffset` in seconds (default a
 four-hour day offset by 57600 s), and `sunRotation` and `moonRotation`, each a

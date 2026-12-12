@@ -286,6 +286,10 @@ export function frameCount(region: Pick<Region, 'fps' | 'frames'>, now: number):
   return count + ((now - at) * (region.fps ?? 45)) / 1000
 }
 
+function checkFps(region: string, fps: number) {
+  if (!(Number.isFinite(fps) && fps >= 0)) throw new Error(`World: region '${region}' fps must be a finite number from 0, got ${fps}`)
+}
+
 function checkTimeDilation(region: string, timeDilation: number): void {
   if (!(timeDilation >= 0 && timeDilation <= 1)) {
     throw new Error(`World: region '${region}' timeDilation must be from 0.0 to 1.0, got ${timeDilation}`)
@@ -1138,6 +1142,7 @@ export class World {
 
   addRegion(name: string, corner: RegionCorner, settings: RegionSettings = {}): void {
     if (settings.timeDilation !== undefined) checkTimeDilation(name, settings.timeDilation)
+    if (settings.fps !== undefined) checkFps(name, settings.fps)
     this.regions.set(name, { ...settings, name, corner, environmentChanges: newEnvironmentChanges(),
       terrainEdits: new Map(), groundTextures: new Map(), groundTextureCalls: [] })
   }
@@ -1152,7 +1157,7 @@ export class World {
   /** Change what llGetRegionFPS and SIM_STAT_PHYSICS_FPS report in region `name` from now on. */
   setRegionFps(name: string, fps: number): void {
     const region: { fps?: number } & Pick<Region, 'frames'> = this.region(name)
-    if (!(Number.isFinite(fps) && fps >= 0)) throw new Error(`World: region '${name}' fps must be a finite number from 0, got ${fps}`)
+    checkFps(name, fps)
     region.frames = { at: this.clock.now, count: frameCount(this.region(name), this.clock.now) }
     region.fps = fps
   }
