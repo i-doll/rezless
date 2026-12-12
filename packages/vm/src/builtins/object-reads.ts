@@ -307,9 +307,9 @@ const scriptsOf = (prim: Prim): Script[] => primsOf(prim).flatMap((p) => p.scrip
 /** What OBJECT_SCRIPT_MEMORY counts for an SLua script, whatever its limit or use. */
 const SLUA_SCRIPT_MEMORY = 4096
 
-function timestamp(prim: Prim): string {
+function timestamp(prim: Prim, at: number): string {
   const start = prim.linkset?.clock.startUnixTime ?? 0
-  return formatTimestamp(Math.floor(start * 1e6 + prim.createdAt * 1000))
+  return formatTimestamp(Math.floor(start * 1e6 + at * 1000))
 }
 
 /** The entries one OBJECT_* flag gives for `prim`, or undefined for a number that is not a flag. */
@@ -408,8 +408,9 @@ function detail(prim: Prim, flag: number): Entry[] | undefined {
     case OBJECT_GROUP_TAG:
       return [['', 'string']]
     case OBJECT_CREATION_TIME:
+      return [[timestamp(prim, prim.createdAt), 'string']]
     case OBJECT_REZ_TIME:
-      return [[timestamp(prim), 'string']]
+      return [[timestamp(prim, prim.rezzedAt), 'string']]
     case OBJECT_TEXT:
       return [[primText(prim)[0]!, 'string']]
     case OBJECT_TEXT_COLOR:

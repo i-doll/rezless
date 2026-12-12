@@ -201,6 +201,8 @@ export class Script {
   /** Left unstarted on purpose, as a duplicate's scripts can be: events raised at it are lost until it starts. */
   private waiting = false
   get waitsToStart() { return this.waiting && !this.started }
+  /** In a rezzed object whose scripts a hold keeps from starting: events raised at it wait in its queue. */
+  rezHeld = false
   private readonly stubs: 'allow' | 'warn' | 'throw'
   private readonly warnedStubs = new Set<string>()
   /** Per-script clock facade (timer state + time reference). */
@@ -1294,8 +1296,11 @@ export class Script {
     return copy
   }
 
-  /** Queue rez lifecycle events after restoring the inventory script's saved data. */
-  queueRez(): void {
+  /**
+   * Queue rez lifecycle events after restoring the inventory script's saved data. With `held`,
+   * the events already queued for the script wait behind them, as a scripts-only rez hold leaves them.
+   */
+  queueRez(held = false): void {
     const detached = this.clockView.inInventory
     // Attached scripts clear game_control snapshot across detach/wear until the next game_control event.
     this.state.gameControlSnapshot = null
@@ -1341,7 +1346,7 @@ export class Script {
     if (!this.running) return
     // Carried events from an interrupted handler run after on_rez; if 64 already wait, on_rez itself is dropped.
     const clock = this.linkset.clock
-    const held = !!this.task || detachedInHandler
+    held ||= !!this.task || detachedInHandler
     const before = this.task
     if (before?.spunUntil !== undefined) {
       const { spunUntil: _, ...task } = before

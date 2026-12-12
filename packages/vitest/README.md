@@ -353,6 +353,13 @@ hold.release()
 linkset.advanceTime(1000)       // object_rez finds no sitter, and the seat derezzes the prop
 ```
 
+To test an object that turns up on time but whose scripts start late, pass
+`{ scriptsOnly: true }`: `linkset.holdRezzes('prop', { scriptsOnly: true })`.
+The object is there at the rez call, with its `OBJECT_REZ_TIME` set then, and
+the rezzer gets `object_rez` as usual. The object's `state_entry` and `on_rez`
+wait for `release()`, and events that reach its scripts before then run after
+its `on_rez`.
+
 `scripts` is a flat name → `Script` lookup keyed by inventory name; duplicate
 names across prims throw to prevent silent overwrites. Each `Script` is the
 same handle described above, so all matchers, mocks, and inspectors keep

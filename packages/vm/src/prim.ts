@@ -192,8 +192,10 @@ export class Prim {
       if (value.prims[0] === this) motion.advance(now)
     })
   }
-  /** Virtual time in ms when the prim joined its linkset. */
+  /** Virtual time in ms, on its linkset's clock, when the prim was made. Copies keep it. */
   createdAt = 0
+  /** Virtual time in ms when the prim was last rezzed: made, rezzed or copied in-world. */
+  rezzedAt = 0
   /** The avatar who made the prim, or undefined for the object's owner. */
   madeBy: string | undefined
 

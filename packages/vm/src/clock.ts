@@ -814,7 +814,7 @@ export class LinksetClock {
       // Per LSL: dead and stopped scripts don't generate timer events. Skip
       // their timer state so we don't waste catch-up iterations or accumulate
       // back-logged events that flood the script on resume.
-      if (s.dead || !s.running || s.handling) continue
+      if (s.dead || !s.running || s.handling || s.rezHeld) continue
       const w = s.wakeAt === undefined ? undefined : Math.max(s.wakeAt, this.now)
       if (w !== undefined) {
         if (w <= horizon && w < wakeAt) {
@@ -948,7 +948,7 @@ export class LinksetClock {
     for (let i = 0; i < this.queue.length; i++) {
       const e = this.queue[i]!
       const v = e.target.clockView
-      if (e.target.handling || !(e.event === '__reset' || (e.event === '__running' && !e.target.running) ||
+      if (e.target.handling || e.target.rezHeld || !(e.event === '__reset' || (e.event === '__running' && !e.target.running) ||
           (e.target.wakeAt === undefined && !e.target.detachedInHandler))) continue
       let due = Math.max(e.at, v.busyUntilMs)
       if (PACING_EXEMPT.has(e.event)) {
