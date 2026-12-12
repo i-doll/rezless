@@ -1837,6 +1837,32 @@ attachment. Under RLVa the Pay menu on an avatar or its attachment is also block
 while `shownames` hides that avatar's name. Purchases capture
 requests without money events. Balances, settlement and purchase inventory delivery are outside the fixture.
 
+### Giving an object to another owner
+
+A test can give an object away, or sell a copy of it, with the avatar calls alone: the owner
+takes it into inventory, the saved object goes into the new owner's inventory, and the new
+owner rezzes it.
+
+```ts
+const take = world.attemptAvatarTake(owner, linkset.prims[0]!) // { copy: true } for a copy sale
+seedRlvInventory(buyer, { sharedRootId: null, entries: [
+  { id: 'item', kind: 'item', parentId: null, name: 'furniture', object: take.object!, assetType: 'object' },
+] })
+const rezzed = world.attemptAvatarRez(buyer, 'item', { x: 10, y: 10, z: 20 }).object!
+rezzed.advanceTime(100)
+```
+
+A take removes the object from the world. With `{ copy: true }` the original stays, and its
+scripts get no event. The rezzed object has new keys and belongs to the buyer: its scripts get
+`on_rez(0)`, then `changed(CHANGED_OWNER)`, and hold no permissions. When the owner rezzes the
+saved object themselves, its scripts keep their permissions and get no `changed`.
+
+`seedRlvInventory` replaces the avatar's whole inventory fixture, so if the test seeded the buyer
+before, pass that configuration again with the item added to its entries. Giving the item this
+way applies no next-owner permissions: set the saved object's `permMask` to what the buyer should
+get. The take and the rez go through the avatars' viewers, so RLV restrictions can refuse them
+(the rez under `rez` or `interact`); the result's `status` is then `blocked`.
+
 ## License
 
 The rezless project is licensed under the **MIT License** —
