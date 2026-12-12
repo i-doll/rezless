@@ -13,7 +13,7 @@ import type { Linkset, WorldAvatar } from '../src/index.js'
 // The behaviour checked here was measured on Aditi and is pinned, with its in-world notes, in
 // permission-requests-and-copies.test.ts:
 // In-world (Aditi, SLua Tideland, 2026-11-13): an object taken and rezzed by its owner kept the
-//   permissions its scripts held, and got on_rez with no changed event.
+//   permissions its scripts held; on_rez was the last event its scripts logged.
 // In-world (Aditi, two avatars, 2026-11-14): an object given to a second avatar and rezzed by
 //   them read no permissions and NULL_KEY in on_rez, then got changed(CHANGED_OWNER).
 const OWNER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -73,9 +73,12 @@ describe('taking an object and rezzing it as another owner', () => {
     const take = f.world.attemptAvatarTake(f.owner, f.linkset.prims[0]!, { copy: true })
     expect(take.status).toBe('taken')
     const sold = rezFromInventory(f, f.buyer, take.object!)
+    expect(sold.owner).toBe(BUYER)
+    expect(sold.prims[0]!.key).not.toBe(f.linkset.prims[0]!.key)
     expect(log(sold)).toEqual([`rez 0 ${NULL_KEY} ${BUYER}`, `changed ${CHANGED_OWNER} 0 ${NULL_KEY} ${BUYER}`])
     f.linkset.advanceTime(100)
     expect(f.linkset.dead).toBe(false)
+    expect(f.linkset.owner).toBe(OWNER)
     expect(log(f.linkset)).toEqual([])
   })
 

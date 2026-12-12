@@ -1509,11 +1509,14 @@ rezzed.advanceTime(100)
 
 A take removes the object from the world. With `{ copy: true }` the original stays, and its
 scripts get no event. The rezzed object has new keys and belongs to the buyer: its scripts get
-`on_rez(0)`, then `changed(CHANGED_OWNER)`, and hold no permissions. Rezzed again by the same
-owner, they keep their permissions and get no `changed`. `seedRlvInventory` replaces the
-avatar's inventory, so list the item alongside any entries the test seeded before. Both calls go
-through the avatar's viewer, so RLV restrictions such as `rez` can refuse them; the result's
-`status` is then `blocked`.
+`on_rez(0)`, then `changed(CHANGED_OWNER)`, and hold no permissions. When the owner rezzes the
+saved object themselves, its scripts keep their permissions and get no `changed`.
+
+`seedRlvInventory` replaces the avatar's whole inventory fixture, so if the test seeded the buyer
+before, pass that configuration again with the item added to its entries. Giving the item this
+way applies no next-owner permissions: set the saved object's `permMask` to what the buyer should
+get. The take and the rez go through the avatars' viewers, so RLV restrictions can refuse them
+(the rez under `rez` or `interact`); the result's `status` is then `blocked`.
 
 ### Avatar movement restrictions
 
