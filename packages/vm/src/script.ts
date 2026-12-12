@@ -57,7 +57,7 @@ import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
 import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, TOUCH_AGAIN, cameUp, toMicroseconds } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
-import { Linkset, forgetHeldTouches, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, type HeldTouch } from './linkset.js'
+import { Linkset, forgetHeldTouches, handlerMoved, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, type HeldTouch } from './linkset.js'
 import { Prim } from './prim.js'
 import { EVENT_SPECS } from './generated/events.js'
 import type { EventSpec } from './generated/events.js'
@@ -1709,6 +1709,7 @@ export class Script {
   postponeWake(since: number): void {
     if (!this.task) return
     const ms = this.now - Math.max(since, this.task.startedAt)
+    handlerMoved(this, this.task.startedAt, this.task.startedAt + ms)
     this.task = { ...this.task, startedAt: this.task.startedAt + ms, wakeAt: this.task.wakeAt + ms }
   }
 

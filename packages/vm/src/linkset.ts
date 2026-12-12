@@ -238,6 +238,13 @@ function makesNewClick(s: Script, started: number): boolean {
   return makes
 }
 
+/** Keep the new click of the touch_start on `s` that began at `from` once a wear moves its start to `to`. */
+export function handlerMoved(s: Script, from: number, to: number): void {
+  const known = newClickHandlers.get(s)
+  if (known?.at === from) newClickHandlers.set(s, { ...known, at: to })
+  for (const click of recentClicks.get(s) ?? []) if (click.again === from) click.again = to
+}
+
 /** Whether the handler running on `s` is a touch_start for a click let go before it began. */
 export const runsForEndedClick = (s: Script) =>
   s.handlerEvent === 'touch_start' && s.handlerStartedAt !== undefined && makesNewClick(s, s.handlerStartedAt)

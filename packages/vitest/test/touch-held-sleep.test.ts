@@ -610,6 +610,25 @@ describe('two avatars clicking while a handler sleeps', () => {
       it('in SLua runs the first click between the attach events, last to first, with no second click', async () => {
         expect(await clicks('slua', 10, { 0: 'o', 2500: 'V', 3500: 'W' })).toBe('Si a Ei Ti A')
       })
+
+      // In-world (Aditi, SLua Tideland, 2026-12-12): the same probe, with i doll's second click
+      // pressed 1 s in and held until the detach ended it -> LSL the first click, both attach
+      // events, then the second click's touch_start and touch with no touch_end; SLua the detach's
+      // attach, the first click last to first, the wear's attach, then the second click's
+      // touch_start and touch, 2 runs of 2 each.
+      it('leaves a click held into the detach stuck after the wear, with no touch ahead of its touch_start', async () => {
+        expect(await clicks('lsl', 10, { 0: 'o', 1000: 'i', 2500: 'V', 2600: 'I', 3500: 'W' })).toBe('Si Ti Ei a A Si Ti')
+        expect(await clicks('slua', 10, { 0: 'o', 1000: 'i', 2500: 'V', 2600: 'I', 3500: 'W' })).toBe('Si a Ei Ti A Si Ti')
+      })
+
+      // In-world (Aditi, SLua Tideland, 2026-12-12): the probe detached itself again 2.5 s after the
+      // first wear and was worn 1 s later -> LSL the first click, both pairs of attach events, then
+      // the second click; SLua the first pair of attach events, the first click in order, the
+      // second pair, then the second click with its touch, 2 runs of 2 each.
+      it('runs the first click in order after two detaches and wears', async () => {
+        expect(await clicks('lsl', 10, { 0: 'o', 1000: 'o', 2500: 'V', 3500: 'W', 6000: 'V', 7000: 'W' })).toBe('Si Ti Ei a A a A Si Ti Ei')
+        expect(await clicks('slua', 10, { 0: 'o', 1000: 'o', 2500: 'V', 3500: 'W', 6000: 'V', 7000: 'W' })).toBe('Si a A Ti Ei a A Si Ti Ei')
+      })
     })
 
     it('leaves a click held into the handler to merge the later clicks as before', async () => {
