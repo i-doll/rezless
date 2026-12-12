@@ -57,7 +57,7 @@ import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
 import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, TOUCH_AGAIN, cameUp, toMicroseconds } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
-import { Linkset, forgetHeldTouches, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartSpun, type HeldTouch } from './linkset.js'
+import { Linkset, forgetHeldTouches, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartSpun, carrySpin, type HeldTouch } from './linkset.js'
 import { Prim } from './prim.js'
 import { EVENT_SPECS } from './generated/events.js'
 import type { EventSpec } from './generated/events.js'
@@ -1254,6 +1254,8 @@ export class Script {
     // The adopted VM holds the original's limit; the copy enforces its own setting.
     if (this.slua) copy.slua!.setMemoryLimit(copy.state.memory.limit)
     copy.started = this.started
+    // A take keeps a touch_start's spin, as a detach does.
+    carrySpin(this, copy)
     // A saved object keeps the mark for every rez. A rezzed one has used it up.
     copy.unseated = !!opts.unseated || (this.unseated && !this.linkset.world)
     copy.crashed = this.crashed
@@ -1369,7 +1371,7 @@ export class Script {
     held ||= !!this.task || detachedInHandler
     const before = this.task
     if (before?.spunUntil !== undefined) {
-      if (detached && !before.busy && this.handlerEvent === 'touch_start') touchStartSpun(this, before.startedAt)
+      if (detached && this.handlerEvent === 'touch_start') touchStartSpun(this, before.startedAt)
       const { spunUntil: _, ...task } = before
       this.task = task
     }
@@ -1394,7 +1396,7 @@ export class Script {
     // A detach and wear carries the ended click a touch_start runs for as if the handler had spun.
     const endedClick = detached && !!before && before.spunUntil === undefined && runsForEndedClick(this) ? before.startedAt : undefined
     // It carries the click a touch_start that spun runs for the same way, wherever that click came up.
-    const ownClick = detached && before?.spunUntil !== undefined && !before.busy && this.handlerEvent === 'touch_start' ? heldAsBegan(this, before.startedAt) : undefined
+    const ownClick = detached && before?.spunUntil !== undefined && this.handlerEvent === 'touch_start' ? heldAsBegan(this, before.startedAt) : undefined
     for (const e of waiting) {
       if (e.event === 'state_entry') continue
       const detected = e.payload['detected']
