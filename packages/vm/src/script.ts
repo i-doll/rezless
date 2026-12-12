@@ -1024,6 +1024,11 @@ export class Script {
     return this.state.memory.limit
   }
 
+  /** Bytes the script uses now, as llGetUsedMemory would read them. */
+  get usedMemory(): number {
+    return this.slua ? this.slua.usedMemory() : this.state.memory.used
+  }
+
   /** True once `llDie()` has been called. Subsequent fire() calls are no-ops. */
   get dead(): boolean {
     return this.state.lifecycle.dead
