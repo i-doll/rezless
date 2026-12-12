@@ -21,6 +21,7 @@ const BUYER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const NULL_KEY = '00000000-0000-0000-0000-000000000000'
 const ANIMATION = 16
 const CHANGED_OWNER = 128
+const PERM_COPY = 0x8000
 
 const lsl = `
   list log;
@@ -88,5 +89,31 @@ describe('taking an object and rezzing it as another owner', () => {
     const again = rezFromInventory(f, f.owner, take.object!)
     expect(again.owner).toBe(OWNER)
     expect(log(again)).toEqual([`rez ${ANIMATION} ${OWNER} ${OWNER}`])
+  })
+})
+
+describe('rezzing a no-copy object from inventory', () => {
+  // https://wiki.secondlife.com/wiki/Permission: a no-copy object leaves inventory when rezzed,
+  // so the avatar route refuses it rather than rezzing it more than once.
+  it('refuses an item seeded without content when the saved root prim has no PERM_COPY', async () => {
+    const f = await furniture()
+    const take = f.world.attemptAvatarTake(f.owner, f.linkset.prims[0]!)
+    const root = take.object!.prims[0]!
+    root.permMask = { ...root.permMask, owner: root.permMask.owner & ~PERM_COPY }
+    seedRlvInventory(f.buyer, { sharedRootId: null, entries: [
+      { id: 'item', kind: 'item', parentId: null, name: 'furniture', object: take.object!, assetType: 'object' },
+    ] })
+    const rez = f.world.attemptAvatarRez(f.buyer, 'item', { x: 10, y: 10, z: 20 })
+    expect(rez).toMatchObject({ status: 'unsupported', reason: 'no-copy-item' })
+    expect(rez.object).toBeUndefined()
+  })
+
+  it('still rezzes a copyable item seeded without content more than once', async () => {
+    const f = await furniture()
+    const take = f.world.attemptAvatarTake(f.owner, f.linkset.prims[0]!, { copy: true })
+    const a = rezFromInventory(f, f.buyer, take.object!)
+    const b = f.world.attemptAvatarRez(f.buyer, 'furniture', { x: 12, y: 10, z: 20 })
+    expect(b.status).toBe('rezzed')
+    expect(b.object!.prims[0]!.key).not.toBe(a.prims[0]!.key)
   })
 })
