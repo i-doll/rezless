@@ -213,6 +213,31 @@ function armTouches(clock: LinksetClock): void {
 /** The clicks on each script still held, and the last ones let go. */
 const recentClicks = new WeakMap<Script, HeldTouch[]>()
 
+/** The clicks on `s` still held, and the last ones let go: enough to tell whether one was held as a handler began. */
+function keptClicks(s: Script): HeldTouch[] {
+  const holds = new Set(s.heldClicks.values())
+  const clicks = recentClicks.get(s) ?? []
+  return [...clicks.filter((c) => c.releasedAt === undefined && holds.has(c) && !c.cut), ...clicks.filter((c) => c.releasedAt !== undefined).slice(-8)]
+}
+
+/** Whether each script's touch_start that began at `at` runs for a click let go before it began. */
+const newClickHandlers = new WeakMap<Script, { at: number; makes: boolean }>()
+
+/**
+ * Whether the touch_start running on `s` since `started` makes a new click of the clicks pressed
+ * in it: a click was let go before it began and none still held as it began. Judged once a handler.
+ */
+function makesNewClick(s: Script, started: number): boolean {
+  const known = newClickHandlers.get(s)
+  if (known?.at === started) return known.makes
+  const recent = keptClicks(s)
+  recentClicks.set(s, recent)
+  const makes = recent.some((c) => c.releasedAt !== undefined && c.releasedAt <= started + 1e-6) &&
+    !recent.some((c) => (c.pressedAt ?? -Infinity) <= started + 1e-6 && (c.releasedAt === undefined || c.releasedAt > started + 1e-6))
+  newClickHandlers.set(s, { at: started, makes })
+  return makes
+}
+
 /** Whether `click` belongs to the new click of the touch_start running now. */
 const inNewClick = (s: Script, click: HeldTouch) =>
   click.again !== undefined && s.handlerEvent === 'touch_start' && s.handlerStartedAt === click.again
@@ -238,7 +263,7 @@ function raiseHeldTouches(clock: LinksetClock): void {
       // A click in the new click a touch_start makes waits for one touch of its own.
       if (inNewClick(s, click)) {
         // Without a touch_end handler the new click raises no touch.
-        if (s.handles('touch_end') && !clock.pendingEvents().some((e) => e.target === s && e.event === 'touch' && e.payload[TOUCH_AGAIN] && detectedIn(e).some((d) => d.key?.toLowerCase() === by))) {
+        if (s.handles('touch_end') && !clock.pendingEvents().some((e) => e.target === s && e.event === 'touch' && e.payload[TOUCH_AGAIN] && detectedIn(e).some((d) => click.detected.includes(d)))) {
           scheduleTouch(s, 'touch', click.detected, { again: true })
         }
         click.touched = true
@@ -1262,14 +1287,7 @@ export class Linkset {
         (s.language === 'slua' && first && started !== undefined && !s.handlerEvent?.startsWith('touch') && s.spunSince(started) ? 'merged' : false)
       // Clicks pressed while a touch_start runs for a click that ended before it began make one
       // new click, which waits behind that click's touch_end.
-      const holds = new Set(s.heldClicks.values())
-      const known = recentClicks.get(s) ?? []
-      // Clicks still held, and the last few let go: enough to tell whether one was held as the handler began.
-      const recent = [...known.filter((c) => c.releasedAt === undefined && holds.has(c)), ...known.filter((c) => c.releasedAt !== undefined).slice(-8)]
-      recentClicks.set(s, recent)
-      const again = s.handlerEvent === 'touch_start' &&
-        recent.some((c) => c.releasedAt !== undefined && c.releasedAt <= started! + 1e-6) &&
-        !recent.some((c) => (c.pressedAt ?? -Infinity) <= started! + 1e-6 && (c.releasedAt === undefined || c.releasedAt > started! + 1e-6))
+      const again = s.handlerEvent === 'touch_start' && makesNewClick(s, started!)
       if (!s.heldClicks.has(by) && !crowded) {
         scheduleTouch(s, 'touch_start', detected, again ? { again } : late ? { late } : undefined)
       }
@@ -1282,7 +1300,7 @@ export class Linkset {
       const afterSpin = held && !s.busy && started !== undefined && s.spunSince(started)
       const click: HeldTouch = { detected, repeating: true, touched: false, released: false, dueAt, pressedAt: this.clock.now, ...(s.busy && { pressedBusy: this.clock.now }), ...(afterSpin && { afterSpin }), ...(s.handlerEvent !== undefined && { pressedInHandler: true }), ...(again && { again: started! }) }
       s.heldClicks.set(by, click)
-      recentClicks.get(s)!.push(click)
+      recentClicks.set(s, [...keptClicks(s), click])
       clicks.set(s, click)
       repeater(this.clock).scripts.add(s)
     }

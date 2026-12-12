@@ -520,6 +520,41 @@ describe('two avatars clicking while a handler sleeps', () => {
       }
     })
 
+    it('keeps every later click in the new click, however many come', async () => {
+      // Follows the in-world results above: ten more quick clicks in a 15 s sleep.
+      const steps: Record<number, Click> = { 0: 'o' }
+      for (let i = 1; i <= 10; i++) steps[i * 1000] = i % 2 ? 'o' : 'y'
+      for (const lang of ['lsl', 'slua'] as const) {
+        expect(await clicks(lang, 15, steps)).toBe('Si Ti Ei Sif Tif Eif')
+      }
+    })
+
+    it('gives the new click\'s touch the data of the avatar\'s last held click', async () => {
+      // Follows the in-world results above, where touch lists each avatar by its last click.
+      const src = `list got; integer n;
+        default {
+          touch_start(integer k) { if (++n == 1) llSleep(5); }
+          touch(integer k) { got += (string)llDetectedTouchFace(0); }
+          touch_end(integer k) { }
+        }`
+      const { linkset, scripts } = await loadLinkset({ owner: IDOLL.key, prims: [{ scripts: [{ name: 's', source: { source: src, filename: 's.lsl' } }] }] })
+      const s = scripts.s!
+      s.start()
+      linkset.advanceTime(100)
+      linkset.press(0, { avatar: IDOLL, face: 0 })
+      linkset.release(IDOLL)
+      linkset.advanceTime(1000)
+      linkset.press(0, { avatar: IDOLL, face: 1 })
+      linkset.advanceTime(500)
+      linkset.release(IDOLL)
+      linkset.advanceTime(500)
+      linkset.press(0, { avatar: IDOLL, face: 3 })
+      linkset.advanceTime(500)
+      linkset.release(IDOLL)
+      linkset.advanceTime(20_000)
+      expect(s.global('got')).toEqual(['0', '3'])
+    })
+
     it('makes the new click after a reset as on a fresh script', async () => {
       // A click let go while the script was stopped, then a reset: the clicks after it follow the
       // in-world results above.
