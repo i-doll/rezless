@@ -2598,9 +2598,9 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   `llcompat.SetMemoryLimit` takes a limit from what the script uses up to
   131072, and with `memoryLimit: true` the VM enforces the new limit.
 * **Test helpers**: `s.global(name)` and `s.setGlobal(name, value)` read and
-  write Lua globals (not locals). Each `print()` is recorded twice:
-  `s.printed` holds its text only, and `s.chat` holds the owner-say with
-  its time, cut to 1024 bytes. Read one of them, not both, or every print
+  write Lua globals (not locals). Each `print()` is recorded in both
+  `s.printed` and `s.chat`: `s.printed` holds its full text only, and
+  `s.chat` holds the owner-say with its time, cut to 1024 bytes. Read one of them, not both, or every print
   counts twice. `s.language` is `'slua'`.
 * **Mixed objects**: `loadLinkset` takes `.luau` scripts next to `.lsl` ones,
   and they talk through link messages, chat and the rest as usual.
