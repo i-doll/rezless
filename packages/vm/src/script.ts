@@ -1373,12 +1373,14 @@ export class Script {
     const clock = this.linkset.clock
     held ||= !!this.task || detachedInHandler
     const before = detached ? this.carriedTask() : this.task
+    // A detach that carries a touch_start again loses the new click pressed since the last wear.
+    const again = detached && !!before && this.handlerEvent === 'touch_start' && touchStartCarried(this, before.startedAt)
     if (detached && before && this.handlerEvent === 'touch_start' && (before.spunUntil !== undefined || touchStartCarried(this, before.startedAt))) touchStartSpun(this, before.startedAt)
     if (before?.spunUntil !== undefined) {
       const { spunUntil: _, ...task } = before
       this.task = task
     }
-    const waiting = held ? clock.pendingEvents().filter(e => e.target === this) : []
+    const waiting = held ? clock.pendingEvents().filter(e => e.target === this && !(again && isTouch(e.event) && e.payload[TOUCH_AGAIN] && !e.carried)) : []
     if (held) clock.purgeTarget(this)
     const room = MAX_PENDING_EVENTS - waiting.length
     for (const e of waiting) if (e.event === 'state_entry') clock.schedule(this, this.now, e.event, e.payload)
