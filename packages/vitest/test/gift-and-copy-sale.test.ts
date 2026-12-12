@@ -121,6 +121,7 @@ describe('rezzing a no-copy object from inventory', () => {
     expect(rez.object!.prims).toHaveLength(saved.prims.length)
     expect(items(f.buyer)).not.toContain('item')
     expect(f.world.attemptAvatarRez(f.buyer, 'item', { x: 12, y: 10, z: 20 })).toMatchObject({ status: 'unsupported', reason: 'item' })
+    return rez.object!
   }
 
   it('rezzes an item seeded without content whose root prim has no PERM_COPY, and takes it out of inventory', async () => {
@@ -136,7 +137,10 @@ describe('rezzing a no-copy object from inventory', () => {
     const f = await furniture()
     const take = f.world.attemptAvatarTake(f.owner, f.linkset.prims[0]!)
     seed(f.buyer, take.object!, makeInventoryItem({ name: 'furniture', type: InventoryType.OBJECT, object: take.object!, permMask: { owner: 0 } }))
-    rezOnce(f, take.object!)
+    const rezzed = rezOnce(f, take.object!)
+    // In-world: the box rezzed from the no-copy item read owner copy off, so it can't be duplicated.
+    expect(rezzed.prims[0]!.permMask.owner & PERM_COPY).toBe(0)
+    expect(f.world.attemptAvatarDuplicate(f.buyer, rezzed.prims[0]!)).toMatchObject({ status: 'unsupported', reason: 'no-copy' })
   })
 
   it('takes a linkset with a no-copy child prim out of inventory when it is rezzed', async () => {
