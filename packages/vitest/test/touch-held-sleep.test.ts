@@ -862,38 +862,32 @@ describe('two avatars clicking while a handler sleeps', () => {
         }
       })
 
-      // In-world (Aditi, SLua Tideland, 2026-12-12): the first touch_start only slept, i doll held
-      // its click 2.1 s, the probe detached itself 3.5 s in and again 3 s later, each time worn
-      // again about 0.5 s later, fivebot clicked 1 s after the first wear -> that click is lost;
-      // fivebot clicking again 1 s after the second wear -> that click runs with its touch in
-      // LSL and SLua alike. 2 runs of 2 each, 1 run each without the second click.
-      it('loses a click between two wears, and runs the next click after the second wear on its own', async () => {
+      // In-world (Aditi, SLua Tideland, 2026-12-12): the first touch_start only slept or spun 3 s,
+      // i doll held its click 2.1 s, the probe detached itself 3.5 s in and again 3 s later, each
+      // time worn again about 0.5 s later, and fivebot clicked 1 s after the first wear -> that
+      // click runs after the second wear, with its touch in LSL and SLua alike; fivebot clicking
+      // again 1 s after the second wear adds nothing. fivebot holding that click until after the
+      // second wear -> its touch_start and touch, the click left stuck. fivebot clicking 3.2 s
+      // in, in the sleep after the spin, before the first detach -> the same as between the wears.
+      // The probe rezzed, taken and worn about 4 s in, fivebot clicking 1 s later, then detached
+      // and worn again -> the same. 2 runs of 2 each.
+      it('runs a click from between two carries after the second, with its touch in SLua', async () => {
         const between: Record<number, Click> = { 0: 'i', 2100: 'I', 3500: 'V', 4000: 'W', 5000: 'y', 6500: 'V', 7000: 'W' }
-        expect(await clicks('lsl', 14, between)).toBe('Si Ti Ei a A a A')
-        expect(await clicks('slua', 14, between)).toBe('Si a A Ti Ei a A')
+        for (const spin of [0, 3000]) {
+          expect(await clicks('lsl', 14, between, false, true, spin)).toBe('Si Ti Ei a A a A Sf Tf Ef')
+          expect(await clicks('slua', 14, between, false, true, spin)).toBe('Si a A Ti Ei a A Sf Tf Ef')
+        }
         expect(await clicks('lsl', 14, { ...between, 8000: 'y' })).toBe('Si Ti Ei a A a A Sf Tf Ef')
         expect(await clicks('slua', 14, { ...between, 8000: 'y' })).toBe('Si a A Ti Ei a A Sf Tf Ef')
-      })
-
-      // In-world (Aditi, SLua Tideland, 2026-12-12): as above with the two detaches, the click
-      // between the wears is lost also when the touch_start spun 3 s first, and when fivebot held
-      // it from 1 s after the first wear until about 0.5 s after the second. A click fivebot made
-      // in the sleep after the spin, before the first detach, runs after the second wear. The
-      // probe rezzed, taken and worn about 4 s in, detached 3.5 s later and worn again, with
-      // fivebot clicking 1 s after the first wear -> that click is lost too. LSL and SLua alike,
-      // 2 runs of 2 each.
-      it('loses a click since the last wear at the next detach, held or not, and keeps one from before the first', async () => {
-        expect(await clicks('lsl', 14, { 0: 'i', 2100: 'I', 3500: 'V', 4000: 'W', 5000: 'y', 6500: 'V', 7000: 'W' }, false, true, 3000)).toBe('Si Ti Ei a A a A')
-        expect(await clicks('slua', 14, { 0: 'i', 2100: 'I', 3500: 'V', 4000: 'W', 5000: 'y', 6500: 'V', 7000: 'W' }, false, true, 3000)).toBe('Si a A Ti Ei a A')
         const held: Record<number, Click> = { 0: 'i', 2100: 'I', 3500: 'V', 4000: 'W', 5000: 'f', 6500: 'V', 7000: 'W', 7500: 'F' }
-        expect(await clicks('lsl', 14, held)).toBe('Si Ti Ei a A a A')
-        expect(await clicks('slua', 14, held)).toBe('Si a A Ti Ei a A')
+        expect(await clicks('lsl', 14, held)).toBe('Si Ti Ei a A a A Sf Tf')
+        expect(await clicks('slua', 14, held)).toBe('Si a A Ti Ei a A Sf Tf')
         const before: Record<number, Click> = { 0: 'i', 2100: 'I', 3200: 'y', 3500: 'V', 4000: 'W', 6500: 'V', 7000: 'W' }
         expect(await clicks('lsl', 14, before, false, true, 3000)).toBe('Si Ti Ei a A a A Sf Tf Ef')
         expect(await clicks('slua', 14, before, false, true, 3000)).toBe('Si a A Ti Ei a A Sf Tf Ef')
         const taken: Record<number, Click> = { 0: 'i', 2100: 'I', 3500: 'k', 5000: 'y', 7500: 'V', 8000: 'W' }
-        expect(await clicks('lsl', 14, taken, false, true, 3000)).toBe('Si Ti Ei A a A')
-        expect(await clicks('slua', 14, taken, false, true, 3000)).toBe('Si a A Ti Ei A')
+        expect(await clicks('lsl', 14, taken, false, true, 3000)).toBe('Si Ti Ei A a A Sf Tf Ef')
+        expect(await clicks('slua', 14, taken, false, true, 3000)).toBe('Si a A Ti Ei A Sf Tf Ef')
       })
 
       // In-world (Aditi, SLua Tideland, 2026-12-12): the probe rezzed, its first touch_start only

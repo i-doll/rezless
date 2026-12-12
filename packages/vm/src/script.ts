@@ -57,7 +57,7 @@ import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
 import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, TOUCH_AGAIN, cameUp, toMicroseconds } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
-import { Linkset, forgetHeldTouches, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, touchStartWornAt, loseNewClick, carrySpin, type HeldTouch } from './linkset.js'
+import { Linkset, forgetHeldTouches, losesNewClickTouch, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, carrySpin, type HeldTouch } from './linkset.js'
 import { Prim } from './prim.js'
 import { EVENT_SPECS } from './generated/events.js'
 import type { EventSpec } from './generated/events.js'
@@ -1373,15 +1373,12 @@ export class Script {
     const clock = this.linkset.clock
     held ||= !!this.task || detachedInHandler
     const before = detached ? this.carriedTask() : this.task
-    // A detach that carries a touch_start again loses the new click pressed since the last wear.
-    const wornAt = detached && before && this.handlerEvent === 'touch_start' ? touchStartWornAt(this, before.startedAt) : undefined
-    if (detached && before && this.handlerEvent === 'touch_start' && (before.spunUntil !== undefined || touchStartCarried(this, before.startedAt))) touchStartSpun(this, before.startedAt, this.now)
+    if (detached && before && this.handlerEvent === 'touch_start' && (before.spunUntil !== undefined || touchStartCarried(this, before.startedAt))) touchStartSpun(this, before.startedAt)
     if (before?.spunUntil !== undefined) {
       const { spunUntil: _, ...task } = before
       this.task = task
     }
-    const waiting = held ? clock.pendingEvents().filter(e => e.target === this && !(wornAt !== undefined && isTouch(e.event) && e.payload[TOUCH_AGAIN] && cameUp(e) >= wornAt)) : []
-    if (wornAt !== undefined) loseNewClick(this, wornAt)
+    const waiting = held ? clock.pendingEvents().filter(e => e.target === this) : []
     if (held) clock.purgeTarget(this)
     const room = MAX_PENDING_EVENTS - waiting.length
     for (const e of waiting) if (e.event === 'state_entry') clock.schedule(this, this.now, e.event, e.payload)
@@ -1699,6 +1696,11 @@ export class Script {
   /** Virtual time the running handler began at, or undefined when the script is idle. */
   get handlerStartedAt(): number | undefined {
     return this.task?.startedAt
+  }
+
+  /** Whether SLua loses the touch of the new click of the touch_start that began at `started`, as it wakes. */
+  losesNewClickTouch(started: number) {
+    return losesNewClickTouch(this, started)
   }
 
   /** The event whose handler is running, or undefined when the script is idle. */
