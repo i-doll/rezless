@@ -238,13 +238,19 @@ function makesNewClick(s: Script, started: number): boolean {
   return makes
 }
 
-/** When each script's touch_start began, if it spun before a detach, and how many detaches or takes carried it since. */
-const spunTouchStarts = new WeakMap<Script, { at: number; carries: number }>()
+/** When each script's touch_start began, if it spun before a detach, how many detaches or takes carried it since, and when it was last worn or rezzed. */
+const spunTouchStarts = new WeakMap<Script, { at: number; carries: number; since?: number }>()
 
-/** Note that a detach carried the touch_start on `s` that began at `started`, once it has spun. */
-export function touchStartSpun(s: Script, started: number): void {
+/** Note that a detach carried the touch_start on `s` that began at `started`, once it has spun, and that it is worn again at `now`. */
+export function touchStartSpun(s: Script, started: number, now: number): void {
   const known = spunTouchStarts.get(s)
-  spunTouchStarts.set(s, { at: started, carries: known?.at === started ? known.carries + 1 : 1 })
+  spunTouchStarts.set(s, { at: started, carries: known?.at === started ? known.carries + 1 : 1, since: now })
+}
+
+/** When the touch_start on `s` that began at `started` was last worn again after a detach carried it. */
+export const touchStartWornAt = (s: Script, started: number) => {
+  const known = spunTouchStarts.get(s)
+  return known?.at === started ? known.since : undefined
 }
 
 /** Whether a detach or take already carried the touch_start on `s` that began at `started`. */
@@ -256,7 +262,17 @@ export function carrySpin(s: Script, copy: Script, taken: boolean, spun: boolean
   const known = spunTouchStarts.get(s)
   if (s.handlerEvent === 'touch_start' && started !== undefined && copy.handlerStartedAt !== undefined && (spun || touchStartHasSpun(s, started))) {
     const carries = (known?.at === started ? known.carries : 0) + (taken ? 1 : 0)
-    spunTouchStarts.set(copy, { at: copy.handlerStartedAt, carries: Math.max(carries, 1) })
+    // Rezzed or worn out of inventory, the copy starts a new wear.
+    spunTouchStarts.set(copy, { at: copy.handlerStartedAt, carries: Math.max(carries, 1), ...(!taken && { since: copy.now }) })
+  }
+}
+
+/** Lose the clicks on `s` of the new click pressed at or after `since`: they raise nothing more, even when let go. */
+export function loseNewClick(s: Script, since: number): void {
+  for (const [by, click] of s.heldClicks) {
+    if (click.again === undefined || (click.pressedAt ?? -Infinity) < since) continue
+    click.released = true
+    s.heldClicks.delete(by)
   }
 }
 
