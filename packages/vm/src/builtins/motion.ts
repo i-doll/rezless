@@ -658,6 +658,7 @@ export const llSetRegionPos: BuiltinImpl = (ctx,args) => {
   const before=root.params.position
   root.params.position={...target,z:Math.max(target.z,ground)}
   const after=root.params.position
+  ctx.linkset.placedPastEdge()
   if (before.x!==after.x || before.y!==after.y || before.z!==after.z) {
     raiseMoving(root,'moving_start',ctx.state.clock.now,true)
     raiseMoving(root,'moving_end',ctx.state.clock.now,true)

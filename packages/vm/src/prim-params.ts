@@ -553,6 +553,7 @@ export function writePrimParam(
     case PRIM_POSITION:
     case PRIM_POS_LOCAL:
       p.position = placedPosition(prim, asVec(rules[cursor]))
+      if (prim.linkset?.prims[0] === prim) prim.linkset.placedPastEdge()
       return 1
     case PRIM_ROTATION: {
       const requested = asRot(rules[cursor])
