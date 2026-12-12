@@ -176,6 +176,8 @@ interface Exports {
   rz_objlen(L: number, i: number): number
   rz_rawgeti(L: number, i: number, n: number): void
   rz_pop(L: number, n: number): void
+  rz_call_native(s: number, L: number, nargs: number): number
+  rz_pushvalue(L: number, i: number): void
   rz_pushnil(L: number): void
   rz_pushboolean(L: number, b: number): void
   rz_pushnumber(L: number, n: number): void
@@ -240,6 +242,14 @@ export const WRAPPED: ReadonlySet<string> = new Set([
   'llListReplaceList',
 ])
 
+interface WrappedCall {
+  readonly L: number
+  readonly spec: BuiltinSpec
+  readonly compat: boolean
+  readonly nargs: number
+  answer?: { readonly value: LslValue | undefined; readonly slot: number }
+}
+
 const utf8 = new TextEncoder()
 const fromUtf8 = new TextDecoder()
 
@@ -254,6 +264,8 @@ export class SluaEngine {
   private pendingThrow: unknown = null
   /** The ScriptErrors mocks raised as Lua errors in this VM, by the id the VM knows each by; the script can keep one and raise it again later. */
   private raised: ScriptError[] = []
+  /** The wrapped ll call the host is answering, for a mock's callOriginal, and the last answer SLua's own function gave it. */
+  private wrappedCall: WrappedCall | null = null
   /** Whether the script's top level has run. */
   started = false
   /** Threads being run (more than one when an ll call fires an event into the script). */
@@ -532,6 +544,9 @@ export class SluaEngine {
     }
     const { args, passed } = read
     let result: { value: LslValue | undefined; delayMs: number | null; busyMs: number | null }
+    const outer = this.wrappedCall
+    const wrappedCall: WrappedCall | null = wrapped ? { L, spec, compat, nargs } : null
+    this.wrappedCall = wrappedCall
     try {
       result = this.host.call(spec.name, args, passed)
     } catch (e) {
@@ -543,11 +558,49 @@ export class SluaEngine {
       // Script control flow (llDie, llResetScript, crashes) and harness errors.
       this.pendingThrow = e
       return RZ_KILL
+    } finally {
+      this.wrappedCall = outer
     }
     if (result.busyMs !== null) this.busyMs = (this.busyMs ?? 0) + result.busyMs
     if (result.delayMs !== null) this.sleepMs = (this.sleepMs ?? 0) + result.delayMs
     if (result.delayMs !== null || result.busyMs !== null) this.x.rz_request_break(this.s)
+    // A mock that returns SLua's own answer returns it as SLua gave it.
+    const answer = wrappedCall?.answer
+    if (answer && answer.value === result.value) {
+      this.x.rz_pushvalue(L, answer.slot)
+      return 1
+    }
     return this.pushResult(L, spec, compat, args, result.value)
+  }
+
+  /** Whether `value` is the answer SLua's own function last gave the wrapped call the host is answering. */
+  isOwnAnswer(value: LslValue | undefined): boolean {
+    const answer = this.wrappedCall?.answer
+    return answer !== undefined && answer.value === value
+  }
+
+  /**
+   * In a mock of one of SLua's own list functions: run SLua's function with
+   * the call's own arguments, or with `given` as a script would pass them.
+   */
+  callNative(given?: ReadonlyArray<LslValue>): LslValue | undefined {
+    const call = this.wrappedCall
+    if (!call) throw new Error("ctx.callOriginal can only run SLua's own function while its mock answers the call")
+    const { L, spec, compat } = call
+    const x = this.x
+    if (given) {
+      const indexParams = new Set(compat ? [] : (spec.slua?.indexParams ?? []))
+      spec.params.slice(0, given.length).forEach((p, i) => {
+        const v = given[i]!
+        this.push(L, indexParams.has(i) && (v as number) >= 0 ? (v as number) + 1 : v, p.type, compat)
+      })
+    } else {
+      for (let i = 1; i <= call.nargs; i++) x.rz_pushvalue(L, i)
+    }
+    if (x.rz_call_native(this.s, L, given ? Math.min(given.length, spec.params.length) : call.nargs) !== Status.Ok) throw new ScriptError(this.scratch())
+    const value = this.read(L, -1)?.value
+    call.answer = { value, slot: x.rz_gettop(L) }
+    return value
   }
 
   /**

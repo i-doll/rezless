@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { loadLinkset, ScriptError, World } from '../src/index.js'
+import type { CallContext } from '../src/index.js'
 
 type Language = 'lsl' | 'slua'
 
@@ -164,11 +165,127 @@ describe('callOriginal', () => {
     expect(scripts.s!.global('used')).toBeGreaterThan(0)
   })
 
-  it('refuses to run SLua\'s own list functions', async () => {
+  it('raises an error when a mock calls SLua\'s own function after its call has ended', async () => {
     const { scripts } = await loadLinkset({
-      prims: [{ scripts: [{ name: 's', language: 'slua', source: { source: 'n = ll.GetListLength({1, 2})' } }] }],
+      prims: [{ scripts: [{ name: 's', language: 'slua', source: { source: 'n = ll.GetListLength({1, 2}) ll.OwnerSay("x")' } }] }],
     })
-    scripts.s!.mock('llGetListLength', (ctx) => ctx.callOriginal())
-    expect(() => scripts.s!.start()).toThrow(/can't run SLua's own llGetListLength/)
+    let saved: CallContext | undefined
+    scripts.s!.mock('llGetListLength', (ctx) => {
+      saved = ctx
+      return 0
+    })
+    scripts.s!.mock('llOwnerSay', () => saved!.callOriginal())
+    expect(() => scripts.s!.start()).toThrow(/only run SLua's own function while its mock answers the call/)
+  })
+})
+
+// SLua answers its list functions itself, and reads numbers in a list differently from
+// rezless's versions: a whole number stays a float and a fraction keeps its 64 bits. Each
+// input gives a different answer from rezless's version, except where noted.
+const LIST_CALLS = [
+  // How many elements a list has doesn't depend on how they are read.
+  'll.GetListLength({2, 2.5})',
+  'll.DumpList2String({2, 2.5}, ",")',
+  'll.List2String({2, 2.5}, 1)',
+  'll.List2Integer({-0.5}, 1)',
+  'll.List2Float({2.1}, 1)',
+  'll.List2Key({"2"}, 1)',
+  // A vector or quaternion keeps its 32-bit components either way.
+  'll.List2Vector({vector(2.1, 0, 0)}, 1)',
+  'll.List2Rot({quaternion(0, 0, 2.1, 1)}, 1)',
+  'll.GetListEntryType({2, 2.5}, 1)',
+  'll.List2List({ll.GetListEntryType({2}, 1)}, 1, 1)',
+  'll.List2List({2.1, 3}, 1, 2)',
+  'll.DeleteSubList({2.1, 3}, 2, 2)',
+  'll.ListInsertList({2.1}, {3}, 1)',
+  'll.ListReplaceList({2.1}, {3}, 2, 2)',
+  'llcompat.DumpList2String({2, 2.5}, ",")',
+  'llcompat.List2String({2, 2.5}, 0)',
+  'llcompat.GetListEntryType({2, 2.5}, 0)',
+  'llcompat.List2List({2.1, 3}, 0, 1)',
+]
+
+/** What a value is, as the script sees it: its type and text, for each element of a table. */
+const SHOW = `local function show(v)
+  if type(v) == "table" then
+    local parts = {}
+    for i, e in v do parts[i] = typeof(e) .. ":" .. tostring(e) end
+    return "{" .. table.concat(parts, ",") .. "}"
+  end
+  return typeof(v) .. ":" .. tostring(v)
+end
+`
+
+async function listCall(call: string) {
+  const { scripts } = await loadLinkset({
+    prims: [{ scripts: [{ name: 's', language: 'slua', source: { source: `${SHOW}out = show(${call})` } }] }],
+  })
+  return scripts.s!
+}
+
+const fnName = (call: string) => `ll${call.slice(call.indexOf('.') + 1, call.indexOf('('))}`
+
+describe('callOriginal for SLua\'s own list functions', () => {
+  it.each(LIST_CALLS)('answers %s as SLua does', async (call) => {
+    const direct = await listCall(call)
+    direct.start()
+    const mocked = await listCall(call)
+    mocked.mock(fnName(call), (ctx) => ctx.callOriginal())
+    mocked.start()
+    expect(mocked.global('out')).toBe(direct.global('out'))
+    expect(mocked.callsOf(fnName(call))).toHaveLength(1)
+  })
+
+  it('reads a whole number in a list as a float, where the mock is given an integer', async () => {
+    const s = await listCall('ll.DumpList2String({2, 2.5}, ",")')
+    let given: unknown
+    s.mock('llDumpList2String', (ctx, args) => {
+      given = args[0]
+      return ctx.callOriginal()
+    })
+    s.start()
+    expect(given).toEqual([2, 2.5])
+    expect(s.global('out')).toBe('string:2.000000,2.500000')
+  })
+
+  it('passes the arguments it is given as a script would, with LSL\'s 0-based index', async () => {
+    const s = await listCall('ll.List2String({"a"}, 1)')
+    s.mock('llList2String', (ctx) => ctx.callOriginal([2, 2.5], 0))
+    s.start()
+    expect(s.global('out')).toBe('string:2.000000')
+    expect(s.callsOf('llList2String')).toEqual([{ name: 'llList2String', args: [['a'], 1], returned: '2.000000' }])
+  })
+
+  it('passes a negative index unchanged', async () => {
+    const s = await listCall('ll.List2String({"a"}, 1)')
+    s.mock('llList2String', (ctx) => ctx.callOriginal([2, 2.5], -1))
+    s.start()
+    expect(s.global('out')).toBe('string:2.500000')
+  })
+
+  it('passes an llcompat index as it is', async () => {
+    const s = await listCall('llcompat.List2String({"a"}, 0)')
+    s.mock('llList2String', (ctx) => ctx.callOriginal([2, 2.5], 1))
+    s.start()
+    expect(s.global('out')).toBe('string:2.500000')
+  })
+
+  it('answers a mock that changes SLua\'s answer with the mock\'s', async () => {
+    const s = await listCall('ll.GetListEntryType({2, 2.5}, 1)')
+    s.mock('llGetListEntryType', (ctx) => (ctx.callOriginal() as number) + 1)
+    s.start()
+    expect(s.global('out')).toBe('number:3')
+  })
+
+  it('raises the error SLua\'s own function raises, which the script can catch', async () => {
+    const source = `local ok, e = pcall(function()\n  return ll.DumpList2String({1, true}, ",")\nend) out = e`
+    const run = async (mock: boolean) => {
+      const { scripts } = await loadLinkset({ prims: [{ scripts: [{ name: 's', language: 'slua', source: { source } }] }] })
+      if (mock) scripts.s!.mock('llDumpList2String', (ctx) => ctx.callOriginal())
+      scripts.s!.start()
+      return scripts.s!.global('out')
+    }
+    expect(await run(true)).toBe("lua_script:2: non-LSL value in list")
+    expect(await run(false)).toBe("lua_script:2: non-LSL value in list")
   })
 })

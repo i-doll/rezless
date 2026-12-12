@@ -373,7 +373,8 @@ RZ_EXPORT RzScript* rz_new()
 // SLua's own implementations (list and math functions) stay unless `mode`
 // is 1. With `mode` 2 the name goes into `llcompat` only, as the functions
 // SLua took out of `ll` do. With `mode` 3 the host answers SLua's own
-// function first, and returns RZ_NATIVE to let it run.
+// function first, and returns RZ_NATIVE to let it run, or runs it for a
+// mock through rz_call_native.
 RZ_EXPORT void rz_add_ll(RzScript* s, const char* name, int fn, int mode)
 {
     lua_State* L = s->GL;
@@ -403,6 +404,25 @@ RZ_EXPORT void rz_add_ll(RzScript* s, const char* name, int fn, int mode)
         }
         lua_pop(L, 2);
     }
+}
+
+// For a mock's callOriginal, while the host answers a wrapped ll function:
+// run SLua's own function with the `nargs` values on top of L's stack. Its
+// result replaces them; an error's text goes to rz_string and its status
+// is returned.
+RZ_EXPORT int rz_call_native(RzScript* s, lua_State* L, int nargs)
+{
+    lua_pushvalue(L, lua_upvalueindex(3));
+    lua_insert(L, -nargs - 1);
+    int status = lua_pcall(L, nargs, 1, 0);
+    if (status != LUA_OK)
+    {
+        size_t len;
+        const char* text = luaL_tolstring(L, -1, &len);
+        s->scratch.assign(text, len);
+        lua_pop(L, 2);
+    }
+    return status;
 }
 
 // ---- Coverage instrumentation ----
@@ -1204,6 +1224,11 @@ RZ_EXPORT void rz_rawgeti(lua_State* L, int i, int n)
 RZ_EXPORT void rz_pop(lua_State* L, int n)
 {
     lua_pop(L, n);
+}
+
+RZ_EXPORT void rz_pushvalue(lua_State* L, int i)
+{
+    lua_pushvalue(L, i);
 }
 
 RZ_EXPORT void rz_pushnil(lua_State* L)

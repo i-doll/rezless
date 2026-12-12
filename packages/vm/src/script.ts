@@ -2006,7 +2006,7 @@ export class Script {
     if (name === 'llGetTime' && !this.mocks[name]) return { value: toMicroseconds(this.clockView.elapsedSeconds()), delayMs: null, busyMs: null }
     // SLua passes floats to LSL functions as 32-bit floats.
     const lslArgs = args.map((a, i) => (spec.params[i]?.type === 'float' ? toFloat32Value(a, 'float') : a))
-    const sluaOwn = this.sluaOwnBuiltin(name)
+    const sluaOwn = this.sluaOwnBuiltin(name, lslArgs)
     const originals = sluaOwn && { [name]: sluaOwn }
     const logged = this.state.calls.length
     let invoked: ReturnType<typeof invokeBuiltin>
@@ -2022,18 +2022,17 @@ export class Script {
     }
     const { result, delayMs, busyMs } = invoked
     if (name === 'llGetTime') return { value: result ?? 0, delayMs, busyMs }
+    // SLua's own answer goes back to the script as SLua gave it.
+    if (this.slua!.isOwnAnswer(result)) return { value: result, delayMs, busyMs }
     const value = spec.returnType === 'void' ? undefined : toFloat32Value(result ?? defaultEvalFor(spec.returnType as LslType).value, spec.returnType as LslType)
     return { value, delayMs, busyMs }
   }
 
   /** What SLua answers itself in place of rezless's builtin, for a mock's callOriginal or, for memory, any call. */
-  private sluaOwnBuiltin(name: string): BuiltinImpl | undefined {
+  private sluaOwnBuiltin(name: string, callArgs: LslValue[]): BuiltinImpl | undefined {
     if (name === 'llGetTime') return () => toMicroseconds(this.clockView.elapsedSeconds())
-    if (WRAPPED.has(name)) {
-      return () => {
-        throw new Error(`ctx.callOriginal can't run SLua's own ${name}; a mock of it must give the whole answer`)
-      }
-    }
+    // Called with the call's own arguments, SLua's function reads them as the script passed them.
+    if (WRAPPED.has(name)) return (_ctx, args) => this.slua!.callNative(args === callArgs ? undefined : args)
     // Memory is the VM's own count, answered through the usual dispatch (logging, llDie, removal).
     return this.sluaMemoryBuiltin(name)
   }
