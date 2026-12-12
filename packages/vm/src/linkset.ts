@@ -238,27 +238,36 @@ function makesNewClick(s: Script, started: number): boolean {
   return makes
 }
 
-/** When each script's touch_start began, if it spun before a detach: the wear forgets the spin itself. */
-const spunTouchStarts = new WeakMap<Script, number>()
+/** When each script's touch_start began, if it spun before a detach, and how many detaches or takes carried it since. */
+const spunTouchStarts = new WeakMap<Script, { at: number; carries: number }>()
 
-/** Note that the touch_start on `s` that began at `started` spun before a detach. */
+/** Note that a detach carried the touch_start on `s` that began at `started`, once it has spun. */
 export function touchStartSpun(s: Script, started: number): void {
-  spunTouchStarts.set(s, started)
+  const known = spunTouchStarts.get(s)
+  spunTouchStarts.set(s, { at: started, carries: known?.at === started ? known.carries + 1 : 1 })
 }
 
-/** Give `copy` the spin of the touch_start running on `s`, which a take carries. */
-export function carrySpin(s: Script, copy: Script): void {
+/** Whether a detach or take already carried the touch_start on `s` that began at `started`. */
+export const touchStartCarried = (s: Script, started: number) => spunTouchStarts.get(s)?.at === started
+
+/** Give `copy` the spin of the touch_start running on `s`, which a take carries: taking it counts one carry, rezzing it none. */
+export function carrySpin(s: Script, copy: Script, taken: boolean, spun: boolean): void {
   const started = s.handlerStartedAt
-  if (s.handlerEvent === 'touch_start' && started !== undefined && copy.handlerStartedAt !== undefined && touchStartHasSpun(s, started)) {
-    spunTouchStarts.set(copy, copy.handlerStartedAt)
+  const known = spunTouchStarts.get(s)
+  if (s.handlerEvent === 'touch_start' && started !== undefined && copy.handlerStartedAt !== undefined && (spun || touchStartHasSpun(s, started))) {
+    const carries = (known?.at === started ? known.carries : 0) + (taken ? 1 : 0)
+    spunTouchStarts.set(copy, { at: copy.handlerStartedAt, carries: Math.max(carries, 1) })
   }
 }
 
 /** Whether the touch_start on `s` that began at `started` has spun. */
-const touchStartHasSpun = (s: Script, started: number) => s.spunSince(started) || spunTouchStarts.get(s) === started
+const touchStartHasSpun = (s: Script, started: number) => s.spunSince(started) || touchStartCarried(s, started)
 
-/** Whether the new click on `s` raises a touch: not without a touch_end handler, nor in SLua once a detach or take carried a spin. */
-const newClickTouches = (s: Script) => s.handles('touch_end') && !(s.language === 'slua' && spunTouchStarts.get(s) === s.handlerStartedAt)
+/** Whether the new click on `s` raises a touch: not without a touch_end handler, nor in SLua after an odd number of detaches or takes carried a spin. */
+const newClickTouches = (s: Script) => {
+  const spun = spunTouchStarts.get(s)
+  return s.handles('touch_end') && !(s.language === 'slua' && spun !== undefined && spun.at === s.handlerStartedAt && spun.carries % 2 === 1)
+}
 
 /** For each avatar whose click on `s` was held as its handler began at `started`, when that click was let go. */
 export function heldAsBegan(s: Script, started: number): Map<string, number> {
@@ -270,7 +279,8 @@ export function heldAsBegan(s: Script, started: number): Map<string, number> {
 export function handlerMoved(s: Script, from: number, to: number): void {
   const known = newClickHandlers.get(s)
   if (known?.at === from) newClickHandlers.set(s, { ...known, at: to })
-  if (spunTouchStarts.get(s) === from) spunTouchStarts.set(s, to)
+  const spun = spunTouchStarts.get(s)
+  if (spun?.at === from) spunTouchStarts.set(s, { ...spun, at: to })
   for (const click of recentClicks.get(s) ?? []) if (click.again === from) click.again = to
 }
 
@@ -549,6 +559,9 @@ export class Linkset {
    */
   readonly peers: Linkset[]
 
+  /** Whether this is a saved inventory copy rather than an object in a world or a rezzer's clock. */
+  private saved = false
+
   /** `from` is the linkset this one breaks off; outside a world, they share a clock. */
   constructor(opts: LinksetOptions = {}, from?: Linkset) {
     const { owner, region, startParameter, startString, animesh, world, startUnixTime } = opts
@@ -724,8 +737,11 @@ export class Linkset {
     for (const avatar of sitters) this.world!.standAvatar(avatar)
     const unseated = sitters.length > 0
     const copy = new Linkset({ owner: this.owner, animesh: this.animesh, ...opts }, from)
+    // Only a snapshot of a live object is a take; copying a saved one carries nothing more.
+    copy.saved = !opts.world && !from
+    const taken = copy.saved && !this.saved
     this.fill(copy, (script, prim) => {
-      const copied = script.copyTo(prim, { unseated, waiting })
+      const copied = script.copyTo(prim, { unseated, waiting, taken })
       copyMovingState(script, copied)
       return copied
     })
@@ -1336,7 +1352,9 @@ export class Linkset {
       const heldApart = stuck || [...s.heldClicks].some(([k, c]) => k !== by && !c.released && !c.cut && c.again !== started)
       const ownEnd = waitingTouches(s, 'touch_end', by).own
       const again = s.handlerEvent === 'touch_start' && (makesNewClick(s, started!) || !heldApart && !(ownEnd && !ownEnd.busy && !ownEnd.payload[TOUCH_AGAIN]) && touchStartHasSpun(s, started!))
-      if (!s.heldClicks.has(by) && !crowded) {
+      // A new click by an avatar whose touch_start still waits from before a detach joins it.
+      const joinsOwnStart = again && touchStartCarried(s, started!) && !!waitingTouches(s, 'touch_start', by).own
+      if (!s.heldClicks.has(by) && !crowded && !joinsOwnStart) {
         scheduleTouch(s, 'touch_start', detected, again ? { again, ...(s.busy && { held: true as const }) } : late ? { late } : undefined)
       }
       // Align held-click repeat cadence with any existing live holder.

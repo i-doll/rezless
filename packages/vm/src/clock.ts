@@ -1196,9 +1196,12 @@ export class LinksetClock {
     }
     // Held land collisions slot its first hit after `changed` and second after `game_control`.
     const isLate = lateIn(held)
+    // A late touch_start whose touch_end went ahead with a carried click runs ahead of its own click's touches.
+    const lateBy = new Set(held.some((e) => e.event === 'touch_end' && !e.payload[TOUCH_AGAIN] && !first.includes(e)) ? [] : held.filter(isLate).flatMap((e) => detectedKeys(e.payload)))
+    const followsLate = (e: QueuedEvent) => (e.event === 'touch' || e.event === 'touch_end') && detectedKeys(e.payload).length > 0 && detectedKeys(e.payload).every((k) => lateBy.has(k))
     const rank = (e: QueuedEvent) => e === lands[0] ? HELD_ORDER.get('changed')! + 0.5
       : e === lands[1] ? HELD_ORDER.get('game_control')! + 0.5
-      : e.payload[TOUCH_AGAIN] ? HELD_ORDER.get('touch_end')! + 0.5 + HELD_ORDER.get(e.event)! / 100
+      : e.payload[TOUCH_AGAIN] || followsLate(e) ? HELD_ORDER.get('touch_end')! + 0.5 + HELD_ORDER.get(e.event)! / 100
       : isLate(e) ? HELD_ORDER.get('touch_end')! + 0.5
       : e.payload[TOUCH_AHEAD] ? HELD_ORDER.get('touch_start')! - 0.5
       : carriedAs.get(e)?.behind ? HELD_ORDER.get('changed')! + 0.5 + HELD_ORDER.get(e.event)! / 100 : HELD_ORDER.get(e.event)!
