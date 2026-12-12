@@ -1263,7 +1263,8 @@ export class Linkset {
       // Clicks pressed while a touch_start runs for a click that ended before it began make one
       // new click, which waits behind that click's touch_end.
       const since = s.clockView.lastEndedAt - 1e-6
-      const recent = (recentClicks.get(s) ?? []).filter((c) => c.releasedAt === undefined || c.releasedAt >= since)
+      const holds = new Set(s.heldClicks.values())
+      const recent = (recentClicks.get(s) ?? []).filter((c) => c.releasedAt === undefined ? holds.has(c) : c.releasedAt >= since)
       recentClicks.set(s, recent)
       const again = s.handlerEvent === 'touch_start' &&
         recent.some((c) => c.releasedAt !== undefined && c.releasedAt <= started! + 1e-6) &&
@@ -1303,6 +1304,7 @@ export class Linkset {
       if (click.cut || click.released) continue
       if (!live(s) || !released.includes(s)) {
         click.released = true
+        click.releasedAt = this.clock.now
         continue
       }
       if (s.heldClicks.get(by) === click) s.heldClicks.delete(by)

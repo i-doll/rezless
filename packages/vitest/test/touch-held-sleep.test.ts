@@ -502,6 +502,29 @@ describe('two avatars clicking while a handler sleeps', () => {
       }
     })
 
+    it('makes the new click after a reset as on a fresh script', async () => {
+      // A click let go while the script was stopped, then a reset: the clicks after it follow the
+      // in-world results above.
+      const { linkset, scripts } = await loadLinkset({ owner: IDOLL.key, prims: [{ scripts: [{ name: 's', source: { source: lsl(5, false, true), filename: 's.lsl' } }] }] })
+      const s = scripts.s!
+      s.start()
+      linkset.advanceTime(100)
+      linkset.press(0, { avatar: FIVEBOT })
+      linkset.advanceTime(300)
+      s.running = false
+      linkset.release(FIVEBOT)
+      s.running = true
+      s.reset()
+      linkset.advanceTime(1000)
+      linkset.press(0, { avatar: IDOLL })
+      linkset.release(IDOLL)
+      linkset.advanceTime(1000)
+      linkset.press(0, { avatar: IDOLL })
+      linkset.release(IDOLL)
+      linkset.advanceTime(20_000)
+      expect((s.global('got') as string[]).join(' ')).toBe('Si Ti Ei Si Ti Ei')
+    })
+
     it('keeps one new click through a handler that sleeps twice', async () => {
       // In-world: touch_start slept 3 s twice; i doll clicked, then again 1 s in and 4 s in, one
       // click in each sleep -> one more click; again only 1 s in, or only 4 s in, or 1, 1.7 and
