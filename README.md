@@ -206,6 +206,8 @@ s.linkedMessages                                // [{ target, num, str, id, time
 s.clearLinkedMessages()                         // drop captured llMessageLinked entries
 s.linksetData                                   // ReadonlyMap<string, { value, password }> (shared LSD store)
 s.seedLinksetData(entries)                      // pre-populate LSD without firing events
+                                                // (loadLinkset({ linksetData }) and object definitions take
+                                                //   { key: value | { value, password } }, in the store before any script runs)
 s.text                                          // current llSetText: { text, color, alpha } or null
 s.objectDesc                                    // current llSetObjectDesc value
 s.touchText, s.sitText                          // llSetTouchText / llSetSitText text, first 9 bytes, "" if unset
@@ -463,6 +465,15 @@ copies remain. What the first run logged doesn't appear in them.
 
 ```ts
 payload: { started: true, prims: [/* … */] }
+```
+
+Give the definition `linksetData` to have Linkset Data in place before that
+first run, so a script reading its setup at the top level or in `state_entry`
+sees it. Every copy rezzed from the saved object starts with that data, and an
+entry too big for the 131072-byte store throws when the definition loads.
+
+```ts
+payload: { started: true, linksetData: { pos: '<1, 2, 3>', token: { value: 'x', password: 'pw' } }, prims: [/* … */] }
 ```
 
 A linkset you load and start yourself works the same way: save

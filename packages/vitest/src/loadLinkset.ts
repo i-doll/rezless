@@ -60,6 +60,16 @@ export interface LinksetInput extends LinksetOptions {
   readonly memoryLimit?: boolean
   /** Experience inherited by scripts in this linkset that don't set their own. */
   readonly experience?: Experience
+  /**
+   * Linkset Data in the store before any script runs, without a `linkset_data` event.
+   * A string is an unprotected value; `{ value, password }` is a protected one.
+   */
+  readonly linksetData?: Readonly<Record<string, string | LinksetDataInput>>
+}
+
+export interface LinksetDataInput {
+  readonly value: string
+  readonly password?: string
 }
 
 export interface LoadedLinkset {
@@ -163,6 +173,23 @@ async function savedObject(definition: ObjectInput, holder: Prim, maker?: string
   return taken
 }
 
+const LINKSET_DATA_BYTES = 131072
+const PROTECTED_PAIR_BYTES = 32
+
+function seedLinksetData(linkset: Linkset, data: Readonly<Record<string, string | LinksetDataInput>>) {
+  let used = 0
+  for (const [key, entry] of Object.entries(data)) {
+    const { value, password = '' } = typeof entry === 'string' ? { value: entry } : entry
+    if (key === '') throw new Error('loadLinkset: linksetData has an empty key')
+    if (value === '') throw new Error(`loadLinkset: linksetData key '${key}' has an empty value`)
+    used += Buffer.byteLength(key, 'utf8') + Buffer.byteLength(value, 'utf8') + (password === '' ? 0 : PROTECTED_PAIR_BYTES)
+    if (used > LINKSET_DATA_BYTES) {
+      throw new Error(`loadLinkset: linksetData key '${key}' does not fit in the ${LINKSET_DATA_BYTES}-byte store (${used - LINKSET_DATA_BYTES} bytes over)`)
+    }
+    linkset.linksetData.set(key, { value, password })
+  }
+}
+
 function withMaker(object: Linkset, maker?: string) {
   if (maker !== undefined) for (const prim of object.prims) prim.madeBy ??= maker
   return object
@@ -186,6 +213,7 @@ async function build(
   const linksetAutoGrant = ownAutoGrant ?? inheritedAutoGrant
   const linksetMemoryLimit = ownMemoryLimit ?? inheritedMemoryLimit
   const linkset = new Linkset(linksetOpts as LinksetOptions, rezzer)
+  seedLinksetData(linkset, input.linksetData ?? {})
   // Object.create(null) avoids prototype keys ('toString', 'constructor', …) tripping the duplicate check.
   const scripts: Record<string, Script> = Object.create(null) as Record<string, Script>
   const prims: Prim[] = []

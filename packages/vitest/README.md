@@ -204,6 +204,8 @@ s.linkedMessages                                // [{ target, num, str, id, time
 s.clearLinkedMessages()                         // drop captured llMessageLinked entries
 s.linksetData                                   // ReadonlyMap<string, { value, password }> (shared LSD store)
 s.seedLinksetData(entries)                      // pre-populate LSD without firing events
+                                                // (loadLinkset({ linksetData }) and object definitions take
+                                                //   { key: value | { value, password } }, in the store before any script runs)
 s.text                                          // current llSetText: { text, color, alpha } or null
 s.objectDesc                                    // current llSetObjectDesc value
 s.touchText, s.sitText                          // llSetTouchText / llSetSitText text, first 9 bytes, "" if unset
