@@ -1,4 +1,5 @@
 import type { Linkset } from './linkset.js'
+import type { Prim } from './prim.js'
 
 /** Which rezzes a hold takes: an inventory item name, or a test on it. Every rez when left out. */
 export type RezFilter = string | ((item: string) => boolean)
@@ -16,16 +17,19 @@ export interface RezHoldOptions {
  * its scripts meanwhile wait behind them.
  */
 export class RezHold {
-  private readonly waiting: Array<{ place: () => void; object: Linkset | undefined }> = []
+  private readonly waiting: Array<{ place: () => void; prims: readonly Prim[] }> = []
   readonly scriptsOnly: boolean
 
   constructor(private readonly rezzer: Linkset, private readonly filter: RezFilter | undefined, { scriptsOnly = false }: RezHoldOptions = {}) {
     this.scriptsOnly = scriptsOnly
   }
 
-  /** How many rezzes wait for `release`. An object deleted while its scripts are held no longer counts. */
+  /**
+   * How many rezzes wait for `release`. An object deleted while its scripts are held no longer
+   * counts, nor does one linked into another object that is then deleted.
+   */
   get held(): number {
-    return this.waiting.filter(({ object }) => !object?.dead).length
+    return this.waiting.filter(({ prims }) => !prims.length || prims.some(prim => !prim.linkset?.dead)).length
   }
 
   /** Whether this hold takes a rez of `item`. */
@@ -36,7 +40,7 @@ export class RezHold {
 
   /** Keep a rez, or the scripts of `object`, until release; `place` lets it go through. */
   keep(place: () => void, object?: Linkset): void {
-    this.waiting.push({ place, object })
+    this.waiting.push({ place, prims: object ? [...object.prims] : [] })
   }
 
   /**

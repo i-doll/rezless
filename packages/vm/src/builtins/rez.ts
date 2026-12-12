@@ -239,7 +239,7 @@ function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey,
       const heldFor = object.clock.now - heldAt
       for (const script of scripts) {
         script.rezHeld = false
-        if (object.dead) continue
+        if (script.dead) continue
         const view = script.clockView
         if (view.timerIntervalMs > 0) {
           view.timerNextFireMs += heldFor

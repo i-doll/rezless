@@ -267,6 +267,36 @@ it('starts nothing in a held object that is gone by the release', async () => {
   expect(f.listener.global('heard')).toEqual(['watcher object_rez', 'object_rez'])
 })
 
+it('stops counting a held object linked into an object that is then deleted', async () => {
+  const f = await fixture()
+  const hold = f.linkset.holdRezzes(undefined, { scriptsOnly: true })
+  f.touch()
+  f.linkset.advanceTime(1000)
+  const receiver = (await loadLinkset({ world: f.world, region: 'rez region', position: { x: 101, y: 100, z: 30 }, prims: [{ name: 'receiver' }] })).linkset
+  receiver.absorb(f.world.linksets[2]!)
+  expect(f.names()).toEqual(['rezzer', 'listener', 'receiver'])
+  expect(hold.held).toBe(1)
+  receiver.remove()
+  expect(hold.held).toBe(0)
+  hold.release()
+  f.linkset.advanceTime(1000)
+  expect(f.listener.global('heard')).toEqual(['watcher object_rez', 'object_rez'])
+})
+
+it('keeps counting a held object unlinked again before the object it joined is deleted', async () => {
+  const f = await fixture()
+  const hold = f.linkset.holdRezzes(undefined, { scriptsOnly: true })
+  f.touch()
+  f.linkset.advanceTime(1000)
+  const prop = f.world.linksets[2]!
+  const receiver = (await loadLinkset({ world: f.world, region: 'rez region', position: { x: 101, y: 100, z: 30 }, prims: [{ name: 'receiver' }] })).linkset
+  receiver.absorb(prop)
+  receiver.breakAll()
+  receiver.remove()
+  expect(f.names()).toEqual(['rezzer', 'listener', 'prop'])
+  expect(hold.held).toBe(1)
+})
+
 // The case from LuaSitter's plugins: two copies of a prop each say they are there, and the
 // one rezzed first, with the earlier OBJECT_REZ_TIME, speaks last.
 it('lets a copy rezzed first start after a copy rezzed later', async () => {
