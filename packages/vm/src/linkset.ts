@@ -1,6 +1,6 @@
 import { deliverObjectReceivedChat } from './rlv/received.js'
 import { rekeyRlvAttachment, retainRlvAttachment } from './rlv/attachments.js'
-import { pauseSensors, resumeSensors } from './builtins/sensor.js'
+import { delaySensors, pauseSensors, resumeSensors } from './builtins/sensor.js'
 import { pauseTargets, resumeTargets } from './builtins/targets.js'
 import { flushDamageEvents } from './builtins/damage.js'
 import { playCollisionSounds, playLandSound } from './builtins/collision.js'
@@ -498,8 +498,8 @@ const CHAT_RANGE: Partial<Record<ChatType, number>> = { whisper: 10, say: 20, sh
 const CROSSING_DELAY_MS = 50
 
 // In-world: crossing, a script's llGetTime fell about 75 ms behind the clock in 15 of 24 runs (98 ms
-// in 8, 119 ms in one), in LSL and SLua, idle, asleep or busy. Its timer ticks and sleep kept to
-// script time, and no event ran in the gap.
+// in 8, 119 ms in one), in LSL and SLua, idle, asleep or busy. Its timer ticks, sensor sweeps and
+// sleep kept to script time, and no event ran in the gap.
 const CROSSING_PAUSE_MS = 75
 
 // In-world: a root at -1.0 or 257.0 stayed in its region; at -1.01 or 257.01 it crossed or went off-world.
@@ -842,7 +842,7 @@ export class Linkset {
   /**
    * Move this rezzed object into region `name` of its world, with its root at `position` in that
    * region's coordinates, as crossing a border does. The object moves at once and its scripts
-   * pause for 75 ms: llGetTime, timers and sleeps stand still and events wait. They carry their
+   * pause for 75 ms: llGetTime, timers, repeating sensors and sleeps stand still and events wait. They carry their
    * state over, lose every URL with no event, and get changed(CHANGED_REGION) after the events
    * already queued.
    */
@@ -870,14 +870,15 @@ export class Linkset {
       script.releaseUrls()
       if (script.running) this.clock.schedule(script, this.clock.now, 'changed', { changes: CHANGED_REGION })
       script.pauseFor(CROSSING_PAUSE_MS)
+      delaySensors(script, CROSSING_PAUSE_MS)
       script.clockView.busyUntilMs = Math.max(script.clockView.busyUntilMs, resumeAt)
     }
   }
 
   /**
    * @internal The root was placed. More than 1 m past its region's edge, the object crosses 50 ms
-   * later into the world's region there, or goes off-world and leaves the world when it has none.
-   * Placed back within 1 m of the region before then, it stays.
+   * after it first went past into the world's region there, or goes off-world and leaves the world
+   * when it has none. Placed back within 1 m of the region before then, it stays.
    */
   rootPlaced(): void {
     const world = this.world
@@ -890,7 +891,8 @@ export class Linkset {
     this.crossing ??= this.clock.scheduleTask(this, this.clock.now + CROSSING_DELAY_MS, () => {
       this.crossing = undefined
       const local = this.prims[0]?.params.position
-      if (!local || this.attachment || !this.peers.includes(this)) return
+      // Keyframed motion moves the root without placing it.
+      if (!local || this.attachment || !this.peers.includes(this) || !pastEdge(local)) return
       const corner = world.corner(this.region)
       const global = { x: corner.x + local.x, y: corner.y + local.y, z: local.z }
       const region = world.regionAt(global.x, global.y)

@@ -25,9 +25,9 @@ import { loadLinkset, World } from '../src/index.js'
 //   Right after llSetPos, whose call takes 0.2 s, it read Mesa.
 // - The crossing paused the object's scripts. llGetTime fell behind the clock and stayed behind:
 //   by about 75 ms in 15 of 24 crossings, about 98 ms in 8 and 119 ms in one, in LSL and SLua,
-//   idle, asleep or busy. Timer ticks and a 1 s llSleep
-//   kept to script time, so they came that much later, and no event ran in the gap. rezless
-//   pauses scripts for 75 ms.
+//   idle, asleep or busy. Timer ticks, a 0.5 s llSensorRepeat and a 1 s llSleep kept to script
+//   time, so they came that much later, and no event ran in the gap. rezless pauses scripts for
+//   75 ms.
 
 const OWNER = '00000000-0000-0000-0000-00000000a001'
 
@@ -181,6 +181,20 @@ describe('linkset.moveToRegion', () => {
     expect(f.log()).toEqual([`changed ${CHANGED_REGION} SLua Mesa 20000`])
   })
 
+  // In-world (two runs each, LSL and SLua): a script that placed the root past the edge again every
+  // 22 ms crossed 24-49 ms after its first placing.
+  it('counts the 50 ms from the first placing past the edge', async () => {
+    const f = await fixture(LSL)
+    const place = (x: number) => f.linkset.prims[0]!.setPrimParam(PRIM_POSITION, [{ x, y: 40, z: 25 }], 0)
+    place(-2)
+    f.linkset.advanceTime(30)
+    place(-3)
+    f.linkset.advanceTime(19)
+    expect(f.linkset.region).toBe('SLua Tideland')
+    f.linkset.advanceTime(1)
+    expect(f.linkset.region).toBe('SLua Mesa')
+  })
+
   it('replaces a crossing the script set off and has not finished', async () => {
     const f = await fixture(LSL)
     f.linkset.prims[0]!.setPrimParam(PRIM_POSITION, [{ x: -2, y: 40, z: 25 }], 0)
@@ -199,6 +213,21 @@ describe('linkset.moveToRegion', () => {
     scripts['kfm']!.start()
     linkset.advanceTime(100)
     expect(() => linkset.moveToRegion('SLua Mesa', { x: 128, y: 128, z: 25 })).toThrow(/keyframed/)
+  })
+
+  it('drops a crossing when keyframed motion brings the root back before it happens', async () => {
+    const f = await fixture(`list log; default {
+      link_message(integer s, integer n, string m, key k) {
+        llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX, PRIM_POSITION, <-2, 40, 25>]);
+        llSetKeyframedMotion([<5, 0, 0>, ZERO_ROTATION, 0.2], []);
+      }
+      changed(integer c) { log += c; } }`)
+    const { linkset, script } = await f.load()
+    script.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
+    linkset.advanceTime(1000)
+    expect(linkset.region).toBe('SLua Tideland')
+    expect(linkset.prims[0]!.regionPosition().x).toBeCloseTo(3, 4)
+    expect(list(script.global('log'))).not.toContain(CHANGED_REGION)
   })
 
   it('drops a crossing when the object is linked into another before it happens', async () => {
@@ -291,6 +320,60 @@ describe('the pause while crossing', () => {
     expect(f.log()).toEqual(['changed', expect.closeTo(0.05, 1)])
     f.linkset.advanceTime(100)
     expect(f.log().slice(2)).toEqual(['tick', expect.closeTo(1, 1)])
+  })
+
+  it('a tick a restarted timer owes, and the ticks after it, come 75 ms later', async () => {
+    const f = await fixture('list log; default { state_entry() { llSetTimerEvent(1.0); } timer() { log += llGetTime(); } }')
+    const { linkset, script } = await f.load()
+    linkset.advanceTime(500)
+    script.running = false
+    linkset.advanceTime(550)
+    script.running = true
+    linkset.moveToRegion('SLua Mesa', { x: 254, y: 40, z: 25 })
+    linkset.advanceTime(1100)
+    // The owed tick runs once the pause ends; the next keeps the timer's schedule in script time.
+    expect(list(script.global('log'))).toEqual([expect.closeTo(1.15, 2), expect.closeTo(2, 2)])
+  })
+
+  // In-world (two runs each, LSL and SLua): a 0.5 s llSensorRepeat's first sweep after the crossing
+  // came 511 ms of script time after its last sweep before it, as every other sweep did.
+  it.each([
+    ['LSL', `list log; default { state_entry() { llSensorRepeat("", NULL_KEY, AGENT, 60.0, PI, 0.5); }
+      sensor(integer n) { log += llGetTime(); } no_sensor() { log += llGetTime(); } }`, undefined],
+    ['SLua', `log = {}
+      ll.SensorRepeat("", NULL_KEY, AGENT, 60.0, PI, 0.5)
+      LLEvents:on("sensor", function(n) table.insert(log, ll.GetTime()) end)
+      LLEvents:on("no_sensor", function() table.insert(log, ll.GetTime()) end)`, 'slua' as const],
+  ] as const)('%s: a repeating sensor keeps its schedule in script time', async (_, source, language) => {
+    const f = await fixture(source, language)
+    const { linkset, script } = await f.load()
+    linkset.advanceTime(1200)
+    linkset.moveToRegion('SLua Mesa', { x: 254, y: 40, z: 25 })
+    linkset.advanceTime(1500)
+    const sweeps = list(script.global('log')) as number[]
+    const gaps = sweeps.slice(1).map((t, i) => t - sweeps[i]!)
+    expect(gaps.length).toBeGreaterThanOrEqual(4)
+    for (const gap of gaps) expect(gap).toBeCloseTo(0.5, 1)
+  })
+
+  // In-world (two runs each, LSL and SLua): with llMinEventDelay(1.0) set, changed came 25-89 ms
+  // after the call that moved the root past the edge.
+  it.each([
+    ['LSL', `list log; float t0; default { state_entry() { llMinEventDelay(1.0); }
+      link_message(integer s, integer n, string m, key k) { t0 = llGetTime(); llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_POSITION, <-2, 40, 25>]); }
+      changed(integer c) { log += llGetTime() - t0; } }`, undefined],
+    ['SLua', `log = {}
+      local t0 = 0
+      ll.MinEventDelay(1.0)
+      LLEvents:on("link_message", function() t0 = ll.GetTime(); ll.SetLinkPrimitiveParamsFast(LINK_THIS, {PRIM_POSITION, vector(-2, 40, 25)}) end)
+      LLEvents:on("changed", function(c) table.insert(log, ll.GetTime() - t0) end)`, 'slua' as const],
+  ] as const)('%s: llMinEventDelay does not hold changed back', async (_, source, language) => {
+    const f = await fixture(source, language)
+    const { linkset, script } = await f.load()
+    linkset.advanceTime(2000)
+    f.world.clock.schedule(script, f.world.clock.now, 'link_message', { sender_num: 1, num: 0, str: '', id: '' })
+    linkset.advanceTime(2000)
+    expect(list(script.global('log'))).toEqual([expect.closeTo(0.05, 1)])
   })
 
   // In-world: no event ran between the crossing and the end of the pause.

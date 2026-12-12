@@ -587,12 +587,12 @@ URLs and gets `changed(CHANGED_REGION_START)`, and keeps its state.
 
 `linkset.moveToRegion(name, position)` moves a rezzed object into another region
 of the world, with its root at `position` in that region's coordinates. Its
-scripts pause for 75 ms: `llGetTime`, timers and sleeps stand still, and events
-wait. Then they carry on with their state, without their URLs, and get
+scripts pause for 75 ms: `llGetTime`, timers, repeating sensors and sleeps stand
+still, and events wait. Then they carry on with their state, without their URLs, and get
 `changed(CHANGED_REGION)` after the events already queued. A script that puts
 its object's root more than 1 m past the region's edge, with `llSetPos`,
 `llSetRegionPos` or a `PRIM_POSITION` or `PRIM_POS_LOCAL` rule, crosses the same
-way 50 ms after placing it, when the world has a region there. If the script puts
+way 50 ms after the root first goes past, when the world has a region there. If the script puts
 the root back within 1 m before then, the object stays. With no region there, the
 object goes off-world and leaves the world, as the region returns it to its owner.
 
