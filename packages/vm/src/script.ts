@@ -57,7 +57,7 @@ import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
 import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, TOUCH_AGAIN, cameUp, toMicroseconds } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
-import { Linkset, forgetHeldTouches, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartSpun, carrySpin, type HeldTouch } from './linkset.js'
+import { Linkset, forgetHeldTouches, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, carrySpin, type HeldTouch } from './linkset.js'
 import { Prim } from './prim.js'
 import { EVENT_SPECS } from './generated/events.js'
 import type { EventSpec } from './generated/events.js'
@@ -1369,9 +1369,12 @@ export class Script {
     // Carried events from an interrupted handler run after on_rez; if 64 already wait, on_rez itself is dropped.
     const clock = this.linkset.clock
     held ||= !!this.task || detachedInHandler
-    const before = this.task
+    // The first detach carries a touch_start that only slept as if it spun until it began.
+    const sleptOnly = detached && !!this.task && this.task.spunUntil === undefined && this.handlerEvent === 'touch_start' &&
+      !runsForEndedClick(this) && !touchStartCarried(this, this.task.startedAt)
+    const before = sleptOnly ? { ...this.task!, spunUntil: this.task!.startedAt } : this.task
+    if (detached && before && this.handlerEvent === 'touch_start' && (before.spunUntil !== undefined || touchStartCarried(this, before.startedAt))) touchStartSpun(this, before.startedAt)
     if (before?.spunUntil !== undefined) {
-      if (detached && this.handlerEvent === 'touch_start') touchStartSpun(this, before.startedAt)
       const { spunUntil: _, ...task } = before
       this.task = task
     }

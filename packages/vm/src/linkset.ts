@@ -238,27 +238,35 @@ function makesNewClick(s: Script, started: number): boolean {
   return makes
 }
 
-/** When each script's touch_start began, if it spun before a detach: the wear forgets the spin itself. */
-const spunTouchStarts = new WeakMap<Script, number>()
+/** When each script's touch_start began, if it spun before a detach, and how many detaches or takes carried it since. */
+const spunTouchStarts = new WeakMap<Script, { at: number; carries: number }>()
 
-/** Note that the touch_start on `s` that began at `started` spun before a detach. */
+/** Note that a detach carried the touch_start on `s` that began at `started`, once it has spun. */
 export function touchStartSpun(s: Script, started: number): void {
-  spunTouchStarts.set(s, started)
+  const known = spunTouchStarts.get(s)
+  spunTouchStarts.set(s, { at: started, carries: known?.at === started ? known.carries + 1 : 1 })
 }
+
+/** Whether a detach or take already carried the touch_start on `s` that began at `started`. */
+export const touchStartCarried = (s: Script, started: number) => spunTouchStarts.get(s)?.at === started
 
 /** Give `copy` the spin of the touch_start running on `s`, which a take carries. */
 export function carrySpin(s: Script, copy: Script): void {
   const started = s.handlerStartedAt
+  const known = spunTouchStarts.get(s)
   if (s.handlerEvent === 'touch_start' && started !== undefined && copy.handlerStartedAt !== undefined && touchStartHasSpun(s, started)) {
-    spunTouchStarts.set(copy, copy.handlerStartedAt)
+    spunTouchStarts.set(copy, { at: copy.handlerStartedAt, carries: known?.at === started ? known.carries : 1 })
   }
 }
 
 /** Whether the touch_start on `s` that began at `started` has spun. */
-const touchStartHasSpun = (s: Script, started: number) => s.spunSince(started) || spunTouchStarts.get(s) === started
+const touchStartHasSpun = (s: Script, started: number) => s.spunSince(started) || touchStartCarried(s, started)
 
-/** Whether the new click on `s` raises a touch: not without a touch_end handler, nor in SLua once a detach or take carried a spin. */
-const newClickTouches = (s: Script) => s.handles('touch_end') && !(s.language === 'slua' && spunTouchStarts.get(s) === s.handlerStartedAt)
+/** Whether the new click on `s` raises a touch: not without a touch_end handler, nor in SLua after an odd number of detaches or takes carried a spin. */
+const newClickTouches = (s: Script) => {
+  const spun = spunTouchStarts.get(s)
+  return s.handles('touch_end') && !(s.language === 'slua' && spun !== undefined && spun.at === s.handlerStartedAt && spun.carries % 2 === 1)
+}
 
 /** For each avatar whose click on `s` was held as its handler began at `started`, when that click was let go. */
 export function heldAsBegan(s: Script, started: number): Map<string, number> {
@@ -270,7 +278,8 @@ export function heldAsBegan(s: Script, started: number): Map<string, number> {
 export function handlerMoved(s: Script, from: number, to: number): void {
   const known = newClickHandlers.get(s)
   if (known?.at === from) newClickHandlers.set(s, { ...known, at: to })
-  if (spunTouchStarts.get(s) === from) spunTouchStarts.set(s, to)
+  const spun = spunTouchStarts.get(s)
+  if (spun?.at === from) spunTouchStarts.set(s, { ...spun, at: to })
   for (const click of recentClicks.get(s) ?? []) if (click.again === from) click.again = to
 }
 
