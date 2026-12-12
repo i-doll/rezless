@@ -1165,8 +1165,9 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   the `ll.List2*` readers, `ll.GetListEntryType`, `ll.DeleteSubList`,
   `ll.ListInsertList` and `ll.ListReplaceList` (and their `llcompat`
   versions) itself, so these calls don't appear in the call log. Once a test
-  mocks one, the mock answers it and the call is logged, as in LSL. Such a
-  mock can't use `ctx.callOriginal`.
+  mocks one, the mock answers it and the call is logged, as in LSL. Its
+  `ctx.callOriginal` runs SLua's own function, which reads a whole number in
+  a list as a float, as a direct call does.
 * **`math.random`**: each copy of a script draws its own sequence, seeded
   from `randomSeed` (by default the prim's key and the script's name), and
   each reset or rez starts a new one. `math.randomseed` does nothing, as in

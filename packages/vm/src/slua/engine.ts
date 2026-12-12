@@ -12,6 +12,7 @@
  * asset a list result names by key is a uuid there too.
  */
 import { readFileSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
 import type { LslType, LslValue, Rotation, Vector } from '../values/types.js'
 import { isRotation, toFloat32Value, toInt32 } from '../values/types.js'
 import { listElementTypes, luaResultKind, markLuaList, typedList } from '../values/list-types.js'
@@ -129,6 +130,7 @@ interface WasmMemory {
   readonly buffer: ArrayBuffer
 }
 interface WasmApi {
+  Exception: abstract new (...args: never[]) => object
   Module: new (bytes: Uint8Array) => object
   Instance: new (module: object, imports: Record<string, Record<string, unknown>>) => { readonly exports: object }
 }
@@ -137,6 +139,11 @@ const wasm = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly
 const RZ_ERROR = -2
 const RZ_KILL = -3
 const RZ_NATIVE = -4
+const RZ_RETHROW = -5
+const RZ_RETHROW_MEMORY = -6
+
+/** An error SLua's own function raised under a mock's callOriginal, raised again in the script unless the mock catches it. */
+class SluaFunctionError extends Error {}
 
 interface Exports {
   memory: WasmMemory
@@ -176,6 +183,8 @@ interface Exports {
   rz_objlen(L: number, i: number): number
   rz_rawgeti(L: number, i: number, n: number): void
   rz_pop(L: number, n: number): void
+  rz_call_native(s: number, L: number, nargs: number): number
+  rz_pushvalue(L: number, i: number): void
   rz_pushnil(L: number): void
   rz_pushboolean(L: number, b: number): void
   rz_pushnumber(L: number, n: number): void
@@ -240,6 +249,28 @@ export const WRAPPED: ReadonlySet<string> = new Set([
   'llListReplaceList',
 ])
 
+interface WrappedCall {
+  readonly L: number
+  readonly spec: BuiltinSpec
+  readonly compat: boolean
+  readonly nargs: number
+  /**
+   * What SLua's function gave each time it ran: an answer, as the mock got it and a copy to tell
+   * whether the mock changed it, or an error. Each one's Lua value is in a table at stack slot
+   * nargs + 1, at its 1-based place here.
+   */
+  readonly results: NativeResult[]
+}
+
+type NativeResult =
+  | { readonly value: LslValue | undefined; readonly copy: LslValue | undefined }
+  | { readonly error: SluaFunctionError; readonly memory: boolean }
+
+/** Which of SLua's answers a mock returned unchanged, or -1. */
+function ownAnswer(call: WrappedCall, value: LslValue | undefined): number {
+  return call.results.findIndex((r) => 'value' in r && r.value === value && isDeepStrictEqual(value, r.copy))
+}
+
 const utf8 = new TextEncoder()
 const fromUtf8 = new TextDecoder()
 
@@ -254,6 +285,8 @@ export class SluaEngine {
   private pendingThrow: unknown = null
   /** The ScriptErrors mocks raised as Lua errors in this VM, by the id the VM knows each by; the script can keep one and raise it again later. */
   private raised: ScriptError[] = []
+  /** The wrapped ll call the host is answering, for a mock's callOriginal, and the last answer SLua's own function gave it. */
+  private wrappedCall: WrappedCall | null = null
   /** Whether the script's top level has run. */
   started = false
   /** Threads being run (more than one when an ll call fires an event into the script). */
@@ -532,9 +565,20 @@ export class SluaEngine {
     }
     const { args, passed } = read
     let result: { value: LslValue | undefined; delayMs: number | null; busyMs: number | null }
+    const outer = this.wrappedCall
+    const wrappedCall: WrappedCall | null = wrapped ? { L, spec, compat, nargs, results: [] } : null
+    this.wrappedCall = wrappedCall
     try {
       result = this.host.call(spec.name, args, passed)
     } catch (e) {
+      // The VM ran out of memory under callOriginal: the error unwinds the VM as it does in SLua.
+      if (e instanceof wasm.Exception) throw e
+      // SLua's own error goes on as SLua raised it, its text and position as in a direct call.
+      const failed = wrappedCall?.results.findIndex((r) => 'error' in r && r.error === e) ?? -1
+      if (failed >= 0) {
+        this.x.rz_rawgeti(L, nargs + 1, failed + 1)
+        return (wrappedCall!.results[failed] as { memory: boolean }).memory ? RZ_RETHROW_MEMORY : RZ_RETHROW
+      }
       if (e instanceof ScriptError) {
         this.x.rz_mark_raise(this.s, this.raised.push(e) - 1)
         this.pushString(L, e.message)
@@ -543,11 +587,69 @@ export class SluaEngine {
       // Script control flow (llDie, llResetScript, crashes) and harness errors.
       this.pendingThrow = e
       return RZ_KILL
+    } finally {
+      this.wrappedCall = outer
     }
     if (result.busyMs !== null) this.busyMs = (this.busyMs ?? 0) + result.busyMs
     if (result.delayMs !== null) this.sleepMs = (this.sleepMs ?? 0) + result.delayMs
     if (result.delayMs !== null || result.busyMs !== null) this.x.rz_request_break(this.s)
+    // A mock that returns SLua's own answer returns it as SLua gave it.
+    const own = wrappedCall ? ownAnswer(wrappedCall, result.value) : -1
+    if (own >= 0) {
+      this.x.rz_rawgeti(L, nargs + 1, own + 1)
+      return 1
+    }
     return this.pushResult(L, spec, compat, args, result.value)
+  }
+
+  /** Whether `value` is an answer SLua's own function gave the wrapped call the host is answering, unchanged. */
+  isOwnAnswer(value: LslValue | undefined): boolean {
+    return this.wrappedCall !== null && ownAnswer(this.wrappedCall, value) >= 0
+  }
+
+  /**
+   * In a mock of one of SLua's own list functions: what runs SLua's function
+   * for this call, with the call's own arguments, or with `given` as a script
+   * would pass them.
+   */
+  nativeCaller(): (given?: ReadonlyArray<LslValue>) => LslValue | undefined {
+    const call = this.wrappedCall
+    return (given) => this.callNative(call, given)
+  }
+
+  private callNative(call: WrappedCall | null, given?: ReadonlyArray<LslValue>): LslValue | undefined {
+    if (!call || call !== this.wrappedCall) throw new Error("ctx.callOriginal can only run SLua's own function while its mock answers the call")
+    const { L, spec, compat } = call
+    const x = this.x
+    // What SLua's function gives is kept in a table above the call's arguments.
+    const store = call.nargs + 1
+    if (call.results.length === 0) {
+      x.rz_settop(L, call.nargs)
+      x.rz_newtable(L, 0)
+    }
+    x.rz_settop(L, store)
+    const wanted = spec.params.length
+    if (given) {
+      const indexParams = new Set(compat ? [] : (spec.slua?.indexParams ?? []))
+      spec.params.slice(0, given.length).forEach((p, i) => {
+        const v = given[i]!
+        this.push(L, indexParams.has(i) && (v as number) >= 0 ? (v as number) + 1 : v, p.type, compat)
+      })
+    } else {
+      // SLua's function ignores arguments past its own.
+      for (let i = 1; i <= wanted; i++) x.rz_pushvalue(L, i)
+    }
+    const status = x.rz_call_native(this.s, L, given ? Math.min(given.length, wanted) : wanted)
+    if (status !== Status.Ok) {
+      const error = new SluaFunctionError(this.scratch())
+      call.results.push({ error, memory: status === Status.OutOfMemory })
+      x.rz_rawseti(L, store, call.results.length)
+      throw error
+    }
+    const value = this.read(L, -1)?.value
+    call.results.push({ value, copy: this.read(L, -1)?.value })
+    x.rz_rawseti(L, store, call.results.length)
+    return value
   }
 
   /**
