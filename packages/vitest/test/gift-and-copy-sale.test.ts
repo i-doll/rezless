@@ -180,3 +180,57 @@ describe('rezzing a no-copy object from inventory', () => {
     expect(b.object!.prims[0]!.key).not.toBe(a.prims[0]!.key)
   })
 })
+
+describe('taking a copy of a no-copy object', () => {
+  // https://wiki.secondlife.com/wiki/Permission: an object the owner can't copy can be taken, not copied.
+  // In-world (Aditi, SLua Tideland, 2026-12-12, two runs each, one avatar gave the other a box
+  // and a notecard with next-owner copy off): the viewer offered no Take Copy, with the object
+  // read as no-copy, for the no-copy box, for a linkset with a copyable root and that box as a
+  // child, and for a copyable box holding the no-copy notecard. Each try left the object in the
+  // world and added no item. A plain Take of each took it. Take Copy of a copyable box (control)
+  // made an item both times and left the box.
+  async function twoPrimsInWorld(f: Furniture) {
+    return (await loadLinkset({ world: f.world, region: 'home', owner: BUYER, prims: [{}, {}] })).linkset
+  }
+  const noCopy = (prim: Linkset['prims'][number]) => { prim.permMask = { ...prim.permMask, owner: prim.permMask.owner & ~PERM_COPY } }
+
+  function refused(f: Furniture, object: Linkset) {
+    const keys = object.prims.map(prim => prim.key)
+    expect(f.world.attemptAvatarTake(f.buyer, object.prims[0]!, { copy: true })).toMatchObject({ status: 'unsupported', reason: 'no-copy' })
+    expect(f.world.attemptAvatarTake(f.buyer, object.prims[0]!, { copy: true }).object).toBeUndefined()
+    expect(object.dead).toBe(false)
+    expect(object.prims.map(prim => prim.key)).toEqual(keys)
+    expect(f.world.attemptAvatarTake(f.buyer, object.prims[0]!).status).toBe('taken')
+    expect(object.dead).toBe(true)
+  }
+
+  it('refuses Take Copy of a no-copy object, and a plain Take still takes it', async () => {
+    const f = await furniture()
+    const object = await twoPrimsInWorld(f)
+    for (const prim of object.prims) noCopy(prim)
+    refused(f, object)
+  })
+
+  it('refuses Take Copy of a linkset with a copyable root and a no-copy child prim', async () => {
+    const f = await furniture()
+    const object = await twoPrimsInWorld(f)
+    noCopy(object.prims[1]!)
+    refused(f, object)
+  })
+
+  it('refuses Take Copy of an object holding a no-copy notecard', async () => {
+    const f = await furniture()
+    const object = await twoPrimsInWorld(f)
+    object.prims[0]!.inventory.push(makeInventoryItem({ name: 'card', type: InventoryType.NOTECARD, permMask: { owner: PERM_MODIFY | PERM_TRANSFER } }))
+    refused(f, object)
+  })
+
+  it('still takes a copy of a copyable object and leaves the original', async () => {
+    const f = await furniture()
+    const object = await twoPrimsInWorld(f)
+    const take = f.world.attemptAvatarTake(f.buyer, object.prims[0]!, { copy: true })
+    expect(take.status).toBe('taken')
+    expect(take.object!.prims).toHaveLength(2)
+    expect(object.dead).toBe(false)
+  })
+})

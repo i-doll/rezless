@@ -114,8 +114,9 @@ function editDenials(avatar: WorldAvatar, linkset: Linkset): RlvRestriction[] {
 /**
  * Take an object the avatar owns into inventory, or a copy of it. A taken object leaves the
  * world, and either way an avatar sitting on it is stood up, also when another avatar takes
- * the copy. Another avatar may take a copy of an object that everyone may copy, with its
- * contents.
+ * the copy. No viewer offers Take Copy of an object the owner can't copy: a prim of it, or
+ * anything in a prim's contents, is no-copy for them. Another avatar may take a copy of an
+ * object that everyone may copy, with its contents.
  *
  * The refusals are the viewers' own, read from their menu code. No viewer offers Take for the
  * object its avatar sits on. Firestorm RLVa opens no menu on the object under `interact`, or when
@@ -139,6 +140,9 @@ export function attemptAvatarTake(world: World, avatar: WorldAvatar, prim: Prim,
   if (foreign && !(copy && linkset.owner !== NULL_KEY && copyableByEveryone(linkset))) return record('unsupported', 'owner')
   const seated = avatar.sittingOn?.linkset === linkset
   if (seated && !copy) return record('unsupported', 'seated')
+  // In-world: no Take Copy for a no-copy box, a linkset with a no-copy child, or a box holding a
+  // no-copy notecard; the objects stayed and no item was made.
+  if (copy && !ownerCanCopy(linkset)) return record('unsupported', 'no-copy')
   const { profile } = avatar.viewer
   const rules = profile === 'disabled' ? [] : avatar.viewer.restrictions.snapshot().filter(rule => rule.support === 'enforced')
   const named = (...behaviours: string[]) => rules.filter(rule => !rule.option && behaviours.includes(rule.behaviour))
