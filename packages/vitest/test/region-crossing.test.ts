@@ -335,6 +335,24 @@ describe('the pause while crossing', () => {
     expect(list(script.global('log'))).toEqual([expect.closeTo(1.15, 2), expect.closeTo(2, 2)])
   })
 
+  it('a tick held for a new llSetTimerEvent keeps its lag through the pause', async () => {
+    const source = `list log;
+      default {
+        link_message(integer s, integer n, string m, key k) { llSetTimerEvent(0.3); llSleep(0.35); llSetTimerEvent(1.0); llSleep(0.2); }
+        timer() { log += llGetTime(); if (llGetListLength(log) == 1) llSetTimerEvent(1.0); } }`
+    const ticks = async (cross: boolean) => {
+      const f = await fixture(source)
+      const { linkset, script } = await f.load()
+      const t0 = script.clockView.elapsedSeconds()
+      f.world.clock.schedule(script, f.world.clock.now, 'link_message', { sender_num: 1, num: 0, str: '', id: '' })
+      linkset.advanceTime(450)
+      if (cross) linkset.moveToRegion('SLua Mesa', { x: 254, y: 40, z: 25 })
+      linkset.advanceTime(4000)
+      return (list(script.global('log')) as number[]).map(t => Math.round((t - t0) * 1000))
+    }
+    expect(await ticks(true)).toEqual(await ticks(false))
+  })
+
   // In-world (two runs each, LSL and SLua): a 0.5 s llSensorRepeat's first sweep after the crossing
   // came 511 ms of script time after its last sweep before it, as every other sweep did.
   it.each([
