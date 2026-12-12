@@ -144,16 +144,54 @@ describe('rezzing a no-copy object from inventory', () => {
   })
 
   // In-world (Aditi, SLua Tideland, 2026-12-12, two runs, LSL and SLua): i doll gave fivebot a
-  // two-prim linkset with next-owner copy off. Rezzed by fivebot, both prims read base and owner
-  // 548864, without copy, and so did each prim after the child was unlinked.
-  it('turns copy off in the base and owner masks of every prim of a linkset rezzed from a no-copy item', async () => {
+  // two-prim linkset with next-owner copy off, so the item fivebot got had base and owner 548864.
+  // Rezzed by fivebot, an LSL and an SLua script in each prim read, for MASK_BASE to MASK_NEXT and
+  // each with MASK_COMBINED: 548864, 548864, 548864, 548864, 0, 0, 0, 0, 548864, 532480. Each
+  // prim read the same after the child was unlinked.
+  it("gives every prim of a linkset rezzed from a no-copy item the item's base and owner masks", async () => {
     const f = await furniture()
-    const saved = await twoPrims(f)
-    seed(f.buyer, saved, makeInventoryItem({ name: 'furniture', type: InventoryType.OBJECT, object: saved, permMask: { owner: PERM_MODIFY | PERM_TRANSFER } }))
+    const NO_COPY = 548864
+    const reader = (name: string) => [
+      { name: `${name}-lsl`, source: { source: `list read;
+        default { link_message(integer s, integer n, string m, key id) {
+          read = []; integer c;
+          for (c = 0; c <= 4; ++c) read += [llGetObjectPermMask(c), llGetObjectPermMask(c | MASK_COMBINED)];
+        } }` } },
+      { name: `${name}-slua`, language: 'slua' as const, source: { source: `LLEvents:on("link_message", function()
+          local o = {}
+          for c = 0, 4 do
+            table.insert(o, ll.GetObjectPermMask(c))
+            table.insert(o, ll.GetObjectPermMask(bit32.bor(c, MASK_COMBINED)))
+          end
+          ll.OwnerSay(table.concat(o, ","))
+        end)` } },
+    ]
+    const { linkset } = await loadLinkset({ world: f.world, region: 'home', owner: BUYER,
+      prims: [{ scripts: reader('root') }, { scripts: reader('child') }] })
+    for (const prim of linkset.prims) {
+      prim.permMask = { ...prim.permMask, next: NO_COPY }
+      // The reader scripts were new scripts, with the default next-owner mask.
+      for (const item of prim.inventory) item.permMask = { ...item.permMask, next: 532480 }
+    }
+    const saved = f.world.attemptAvatarTake(f.buyer, linkset.prims[0]!).object!
+    seed(f.buyer, saved, makeInventoryItem({ name: 'furniture', type: InventoryType.OBJECT, object: saved,
+      permMask: { base: NO_COPY, owner: NO_COPY, group: 0, everyone: 0, next: NO_COPY } }))
     const rezzed = rezOnce(f, saved)
-    const child = rezzed.prims[1]!
-    rezzed.breakOff(child)
-    expect([rezzed.prims[0]!, child].map(prim => [prim.permMask.base & PERM_COPY, prim.permMask.owner & PERM_COPY])).toEqual([[0, 0], [0, 0]])
+    rezzed.advanceTime(100)
+    const read = () => rezzed.allScripts().concat().sort((a, b) => a.scriptName.localeCompare(b.scriptName)).map(script => {
+      script.fire('link_message', { sender_num: 0, num: 0, str: '', id: NULL_KEY })
+      script.linkset.advanceTime(1)
+      return script.language === 'slua' ? script.chat.at(-1)!.text.split(',').map(Number) : script.global('read')
+    })
+    const row = [NO_COPY, NO_COPY, NO_COPY, NO_COPY, 0, 0, 0, 0, NO_COPY, 532480]
+    expect(read()).toEqual(Array(4).fill(row))
+    const scripts = rezzed.allScripts().concat()
+    rezzed.breakOff(rezzed.prims[1]!)
+    expect(scripts.map(script => {
+      script.fire('link_message', { sender_num: 0, num: 0, str: '', id: NULL_KEY })
+      script.linkset.advanceTime(1)
+      return script.language === 'slua' ? script.chat.at(-1)!.text.split(',').map(Number) : script.global('read')
+    })).toEqual(Array(4).fill(row))
   })
 
   it('takes a linkset with a no-copy child prim out of inventory when it is rezzed', async () => {

@@ -288,12 +288,11 @@ export function attemptAvatarRez(world: World, avatar: WorldAvatar, itemId: stri
   // no-copy notecard in a child, rezzed and left inventory. A copyable linkset's item stayed.
   const copyable = (!item.content || item.content.permMask.owner & PERM_COPY) && ownerCanCopy(definition)
   const object = definition.copy({ world, region: avatar.region, owner: avatar.key })
-  // In-world: every prim of a linkset rezzed from a no-copy item read base and owner copy off,
-  // and kept it after being unlinked.
-  if (item.content && !(item.content.permMask.owner & PERM_COPY)) {
-    for (const prim of object.prims) {
-      prim.permMask = { ...prim.permMask, base: prim.permMask.base & ~PERM_COPY, owner: prim.permMask.owner & ~PERM_COPY }
-    }
+  // In-world: every prim of a linkset rezzed from a no-copy item read the item's base and owner
+  // masks, and kept them after being unlinked.
+  if (item.content) {
+    const { base, owner } = item.content.permMask
+    for (const prim of object.prims) prim.permMask = { ...prim.permMask, base: prim.permMask.base & base, owner: prim.permMask.owner & owner }
   }
   object.prims[0]!.params.position = { ...position }
   object.setTemporary(object.prims[0]!.params.tempOnRez)

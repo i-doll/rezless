@@ -289,9 +289,9 @@ type Entry = readonly [LslValue, LslType]
 
 /**
  * The object's base, owner, group, everyone and next-owner masks. In-world, base and owner were the
- * AND over every prim of the linkset, read from any prim, and everyone and next owner the root's.
- * The group mask comes from `groupFrom`: the root for llGetObjectPermMask, the prim itself for
- * OBJECT_PERMS.
+ * AND over every prim of the linkset, read from any prim, and next owner the root's. The group mask
+ * comes from `groupFrom`: the root for llGetObjectPermMask, the prim itself for OBJECT_PERMS. The
+ * everyone mask is the root's here, but that is not measured: setting it never reached the region.
  */
 function objectPerms(prim: Prim, groupFrom = rootOf(prim)): number[] {
   const m = rootOf(prim).permMask
