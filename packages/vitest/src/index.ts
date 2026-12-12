@@ -8,6 +8,7 @@ export type {
   LinksetInput,
   PrimInput,
   ObjectInput,
+  LinksetDataInput,
   ScriptInput,
   ScriptSource,
   InlineSource,
