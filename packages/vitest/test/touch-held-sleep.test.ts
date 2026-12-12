@@ -391,7 +391,7 @@ describe('two avatars clicking while a handler sleeps', () => {
   // given. A quick click is a press and an immediate release, both before its touch_start ran.
   describe('clicks while a touch_start runs for a click that ended before it began', () => {
     /** o, y: a quick click by i doll or fivebot; i, f: press; I, F: release; V: detach; W: wear again; K: take and rez again; X: a timer that sleeps 3 s. */
-    type Click = 'o' | 'y' | 'i' | 'I' | 'f' | 'F' | 'V' | 'W' | 'K' | 'X'
+    type Click = 'o' | 'y' | 'i' | 'I' | 'f' | 'F' | 'V' | 'W' | 'K' | 'J' | 'X'
     const lsl = (sleep: number, twice: boolean, end: boolean, spin = false, pre = 0) => `list got; integer n;
       string who(integer k) { string w; integer i; for (i = 0; i < k; ++i) w += llGetSubString(llDetectedName(i), 0, 0); return w; }
       default {
@@ -416,7 +416,7 @@ describe('two avatars clicking while a handler sleeps', () => {
      */
     async function clicks(lang: 'lsl' | 'slua', sleep: number, steps: Record<number, Click>, twice = false, end = true, spin = 0, pre = 0) {
       const source = lang === 'lsl' ? lsl(sleep, twice, end, !!spin, pre) : slua(sleep, twice, end, !!spin, pre)
-      const world = Object.values(steps).includes('K') ? new World() : undefined
+      const world = Object.values(steps).some((step) => step === 'K' || step === 'J') ? new World() : undefined
       world?.addRegion('home', { x: 0, y: 0 })
       const owner = world?.addAvatar({ region: 'home', key: IDOLL.key, username: 'i.doll' })
       const loaded = await loadLinkset({ owner: IDOLL.key, ...(world && { world, region: 'home' }), prims: [{ scripts: [{ name: 's', source: { source, filename: `s.${lang === 'slua' ? 'luau' : 'lsl'}` } }] }] })
@@ -436,8 +436,9 @@ describe('two avatars clicking while a handler sleeps', () => {
           linkset.drainQueue()
         } else if (step === 'V') linkset.detachFromAvatar()
         else if (step === 'W') linkset.attachToAvatar(linkset.owner, 1)
-        else if (step === 'K') {
-          const taken = linkset.copy()
+        else if (step === 'K' || step === 'J') {
+          // J copies the saved object once more before the rez, as giving it to another owner does.
+          const taken = step === 'J' ? linkset.copy().copy() : linkset.copy()
           linkset.remove()
           seedRlvInventory(owner!, { sharedRootId: null, entries: [{ id: 'taken', kind: 'item', parentId: null, name: 'probe', object: taken, assetType: 'object' }] })
           linkset = world!.attemptAvatarRez(owner!, 'taken', { x: 1, y: 2, z: 3 }).object!
@@ -814,6 +815,10 @@ describe('two avatars clicking while a handler sleeps', () => {
       it('runs i doll\'s click, then fivebot\'s, after a take and rez of a touch_start that only slept', async () => {
         expect(await clicks('lsl', 10.5, { 0: 'i', 2100: 'I', 3500: 'K', 4500: 'y' })).toBe('Si Ti Ei Sf Tf Ef')
         expect(await clicks('slua', 10.5, { 0: 'i', 2100: 'I', 3500: 'K', 4500: 'y' })).toBe('Si Ei Ti Sf Ef')
+      })
+
+      it('counts a copy of the taken object as no further take', async () => {
+        expect(await clicks('slua', 14, { 0: 'i', 2100: 'I', 3500: 'K', 6500: 'J', 7500: 'y' }, false, true, 3000)).toBe('Si Ti Ei Sf Tf Ef')
       })
 
       // In-world (Aditi, SLua Tideland, 2026-12-12): i doll held the first click 2.1 s, the first

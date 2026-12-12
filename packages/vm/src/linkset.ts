@@ -559,6 +559,9 @@ export class Linkset {
    */
   readonly peers: Linkset[]
 
+  /** Whether this is a saved inventory copy rather than an object in a world or a rezzer's clock. */
+  private saved = false
+
   /** `from` is the linkset this one breaks off; outside a world, they share a clock. */
   constructor(opts: LinksetOptions = {}, from?: Linkset) {
     const { owner, region, startParameter, startString, animesh, world, startUnixTime } = opts
@@ -734,7 +737,9 @@ export class Linkset {
     for (const avatar of sitters) this.world!.standAvatar(avatar)
     const unseated = sitters.length > 0
     const copy = new Linkset({ owner: this.owner, animesh: this.animesh, ...opts }, from)
-    const taken = !opts.world && !from
+    // Only a snapshot of a live object is a take; copying a saved one carries nothing more.
+    copy.saved = !opts.world && !from
+    const taken = copy.saved && !this.saved
     this.fill(copy, (script, prim) => {
       const copied = script.copyTo(prim, { unseated, waiting, taken })
       copyMovingState(script, copied)
