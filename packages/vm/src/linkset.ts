@@ -508,6 +508,20 @@ const CROSSING_PAUSE_MS = 75
 // In-world: a root at -1.0 or 257.0 stayed in its region; at -1.01 or 257.01 it crossed or went off-world.
 const pastEdge = (p: Vector) => p.x < -1 || p.x > 257 || p.y < -1 || p.y > 257
 
+/** How far from `from` to `to`, 0 to 1, a root first goes more than 1 m past a region edge, if it does. */
+export function edgeFraction(from: Vector, to: Vector): number | undefined {
+  if (pastEdge(from)) return 0
+  let first: number | undefined
+  for (const axis of ['x', 'y'] as const) {
+    for (const bound of [-1, 257]) {
+      if (bound < 0 ? to[axis] >= bound : to[axis] <= bound) continue
+      const t = (bound - from[axis]) / (to[axis] - from[axis])
+      if (first === undefined || t < first) first = t
+    }
+  }
+  return first
+}
+
 /**
  * A linkset owns the shared world state for its prims and scripts: the
  * single virtual clock, the LSD store, the cross-script link_message
@@ -869,7 +883,9 @@ export class Linkset {
     this.crossing?.()
     this.crossing = undefined
     this.rezRegion = name
-    this.prims[0]!.params.position = { ...position }
+    const root = this.prims[0]!, from = root.params.position
+    root.keyframedMotion?.moveBy({ x: position.x - from.x, y: position.y - from.y, z: position.z - from.z })
+    root.params.position = { ...position }
     const now = this.clock.now
     const resumeAt = Math.max(now, this.pausedUntil) + CROSSING_PAUSE_MS
     this.pausedUntil = resumeAt

@@ -13,7 +13,7 @@ import { addVec, getOrInit, normalizeQuat, subVec } from './helpers.js'
 import { llGround } from './ground.js'
 import { matrixToRotation } from './math.js'
 import type { Script } from '../script.js'
-import type { Linkset } from '../linkset.js'
+import { edgeFraction, type Linkset } from '../linkset.js'
 import type { World, WorldAvatar } from '../world.js'
 
 interface Frame { translation: Vector; rotation: Rotation; duration: number }
@@ -442,6 +442,8 @@ export class KeyframedMotion {
   private segments: Segment[] = []
   private duration = 0
   private cancel: (() => void) | undefined
+  /** Cancels the wake for the root going past a region edge. */
+  private edge: (() => void) | undefined
   /** When a one-way motion that is playing ends. */
   private endsAt = Infinity
   private held: Transform
@@ -492,7 +494,48 @@ export class KeyframedMotion {
     this.endsAt=repeating ? Infinity : this.startedAt+this.duration-this.elapsed
     const end=repeating ? undefined
       : this.clock.scheduleTask({get dead() { return !!prim.linkset?.dead }},this.endsAt,()=>this.update(this.clock.now))
-    this.cancel=()=>{stop();end?.()}
+    this.cancel=()=>{stop();end?.();this.edge?.();this.edge=undefined}
+    this.watchEdge()
+  }
+
+  /**
+   * Wake when the path ahead first takes the root more than 1 m past a region edge, where it crosses.
+   * `again` looks past the segment that has just gone past, for a path that comes back before the crossing.
+   */
+  private watchEdge(again = false): void {
+    this.edge?.();this.edge=undefined
+    const linkset=this.prim.linkset
+    if (!this.playing || this.restored?.anchor || !linkset || linkset.prims[0]!==this.prim) return
+    const now=this.clock.now
+    let elapsed=this.elapsed+now-this.startedAt
+    if (this.repeating) elapsed%=this.duration
+    let start=now-elapsed
+    for (const segments of this.repeating ? [this.restored?.segments ?? this.segments,this.segments] : [this.restored?.segments ?? this.segments]) {
+      for (const s of segments) {
+        const end=start+s.duration,t=end>now && !(again && start<=now) ? edgeFraction(s.from.position,s.to.position) : undefined
+        if (t!==undefined && !(again && t===0)) {
+          const at=Math.max(now,Math.min(end,Math.floor(start+s.duration*t)+1))
+          this.edge=this.clock.scheduleTask(rootWatch(linkset,this.prim),at,()=>{
+            this.edge=undefined
+            this.update(this.clock.now)
+            linkset.rootPlaced()
+            this.watchEdge(true)
+          })
+          return
+        }
+        start=end
+      }
+    }
+  }
+
+  /** The object crossed into another region: the rest of the path follows in its coordinates. */
+  moveBy(delta: Vector): void {
+    const move=(t: Transform): Transform=>({position:addVec(t.position,delta),rotation:t.rotation})
+    const all=(segments: Segment[])=>segments.map(s=>({...s,from:move(s.from),to:move(s.to)}))
+    this.segments=all(this.segments)
+    this.held=move(this.held)
+    if (this.restored) this.restored.segments=all(this.restored.segments)
+    if (this.cancel) this.watchEdge()
   }
 
   private shift(segments: Segment[], held: Transform): Segment[] {
@@ -530,6 +573,7 @@ export class KeyframedMotion {
     if (this.restored?.anchor) {
       this.restored.segments=this.shift(this.restored.segments,this.restored.anchor)
       delete this.restored.anchor
+      this.watchEdge()
     }
     let elapsed=this.elapsed+now-this.startedAt
     const repeating=this.repeating
