@@ -255,15 +255,16 @@ describe('rezzing a no-copy object from inventory', () => {
   // i doll built a box whose prim read next 532480, took it, and set the item to next-owner copy
   // off in inventory. Worn from inventory, both readers read 2147483647 for MASK_BASE and MASK_OWNER
   // and 548864 for MASK_NEXT on attach. A control box whose item was left as taken read 532480.
-  it.each([[548864, 548864], [undefined, 532480]] as const)(
-    "keeps the owner's own prims' base and owner masks when worn, and gives them the item's next-owner mask %s",
-    async (itemNext, next) => {
+  // The third case is an item whose next-owner mask differs from the root's without an edit.
+  it.each([[548864, true, 548864], [undefined, false, 532480], [548864, false, 532480]] as const)(
+    "keeps the owner's own prims' base and owner masks when worn, with item next-owner mask %s, edited %s, giving %s",
+    async (itemNext, edited, next) => {
       const { rlva: f } = await loadRlvPair({ source: 'default { touch_start(integer n) { llOwnerSay(llGetObjectDesc()); } }' })
       const { linkset } = await loadLinkset({ world: f.world, region: f.avatar.region, owner: f.avatar.key, prims: [{ name: 'Box' }] })
       linkset.prims[0]!.permMask = { ...linkset.prims[0]!.permMask, next: 532480 }
       const saved = f.world.attemptAvatarTake(f.avatar, linkset.prims[0]!).object!
       const content = makeInventoryItem({ name: 'Box (chest)', type: InventoryType.OBJECT, object: saved })
-      if (itemNext) Object.assign(content, { permMask: { ...content.permMask, next: itemNext }, nextOwnerEdited: true })
+      if (itemNext) Object.assign(content, { permMask: { ...content.permMask, next: itemNext }, nextOwnerEdited: edited })
       seedRlvInventory(f.avatar, { sharedRootId: 'root', entries: [
         { id: 'root', parentId: null, kind: 'folder', name: '#RLV' },
         { id: 'folder', parentId: 'root', kind: 'folder', name: 'box' },

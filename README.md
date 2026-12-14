@@ -1897,13 +1897,14 @@ A copyable item stays in the buyer's inventory and can be rezzed again. A no-cop
 their inventory when it is rezzed, so a second rez of it returns `unsupported` with reason
 `item`. The item is no-copy when the buyer can't copy it, one of the object's prims, or anything in
 a prim's contents. An item seeded with its own masks (`content`) applies them to the rezzed object.
-When the saved object belongs to someone other than the avatar rezzing it, the item's base, owner
-and next-owner masks limit each prim's. Rezzed by its owner, each prim keeps its own base and owner
-masks, even when the item is no-copy because of something in its contents. Every prim gets the
-item's next-owner mask when `content.nextOwnerEdited` is set, as when the owner changed the item's
-next-owner permissions in inventory, and the root prim's next-owner mask otherwise, as for an item
-left as taken or a Take Copy of another avatar's object. Wearing the item with an RLV command applies its masks the same way, and the worn prims
-keep them through a detach and a later rez. An item seeded without its own masks leaves every
+When the saved object belongs to someone other than the avatar rezzing it, the item's base and
+owner masks limit each prim's, and every prim gets the item's next-owner mask. Rezzed by its owner,
+each prim keeps its own base and owner masks, even when the item is no-copy because of something in
+its contents. The owner's own item gives every prim its next-owner mask when
+`content.nextOwnerEdited` is set, as when the owner changed the item's next-owner permissions in
+inventory, and the root prim's next-owner mask otherwise, as for an item left as taken or a Take
+Copy of another avatar's object. Wearing the item with an RLV command applies its masks the same
+way, and the worn prims keep them through a detach and a later rez. An item seeded without its own masks leaves every
 prim's masks as they were saved.
 
 ## License
