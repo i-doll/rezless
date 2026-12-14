@@ -255,7 +255,10 @@ describe('rezzing a no-copy object from inventory', () => {
   // i doll built a box whose prim read next 532480, took it, and set the item to next-owner copy
   // off in inventory. Worn from inventory, both readers read 2147483647 for MASK_BASE and MASK_OWNER
   // and 548864 for MASK_NEXT on attach. A control box whose item was left as taken read 532480.
-  // The third case is an item whose next-owner mask differs from the root's without an edit.
+  // The third case, an unedited item whose next-owner mask is narrower than the root's, follows the
+  // current model (unedited items give every prim the root's mask). It isn't measured, and neither
+  // https://wiki.secondlife.com/wiki/Permission nor https://wiki.secondlife.com/wiki/LlGetObjectPermMask
+  // says which mask the worn prims get.
   it.each([[548864, true, 548864], [undefined, false, 532480], [548864, false, 532480]] as const)(
     "keeps the owner's own prims' base and owner masks when worn, with item next-owner mask %s, edited %s, giving %s",
     async (itemNext, edited, next) => {
@@ -577,8 +580,10 @@ describe("rezzing a Take Copy of another owner's object whose item is narrower t
     expect(f.buyer.viewer.inventory.snapshot().some(entry => entry.id === 'item')).toBe(narrowed !== 'readers')
   })
 
-  // The item's next-owner mask applies only when the owner changed it in inventory (#948), even
-  // when they set it to the mask the contents had already narrowed it to.
+  // The item's next-owner mask applies only when the owner changed it in inventory (#948). The
+  // edited case, set to the mask the contents had already narrowed it to, follows the current model.
+  // It isn't measured, and https://wiki.secondlife.com/wiki/Permission and
+  // https://wiki.secondlife.com/wiki/LlGetObjectPermMask don't say what an edit to the same value does.
   it.each([[false, FULL_NEXT], [true, 548864]] as const)(
     'gives every prim of the owner\'s own item, edited %s, next-owner mask %i', async (edited, next) => {
       const f = await furniture()
