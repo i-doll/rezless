@@ -1213,7 +1213,7 @@ export class Script {
     // Stopped scripts come out of inventory reset (without on_rez), clearing globals, memory limit, and sleep.
     const reset = !this.running && (!this.crashed || !this.crashedRunning) && !this.dead
     // Sleeping LSL handlers finish with their locals and detected data ahead of on_rez.
-    if (!opts.fresh && !reset && this.task?.lsl) this.carrySleepingHandler(copy, { ...this.task, lsl: this.task.lsl })
+    const lists = !opts.fresh && !reset && this.task?.lsl ? this.carrySleepingHandler(copy, { ...this.task, lsl: this.task.lsl }) : undefined
     if (!this.slua) copy.state.coverage = this.state.coverage
     if (opts.fresh) return copy
     copy.detachedInHandler = this.detachedInHandler
@@ -1244,7 +1244,7 @@ export class Script {
         }
       }
     } else {
-      copy.globals.restore(copyGlobals(this.globalValues(), copy.task ? copy.globalValues() : undefined))
+      copy.globals.restore(copyGlobals(this.globalValues(), lists))
       copy.state.currentState = this.state.currentState
     }
     copy.state.memory.limit = this.state.memory.limit
@@ -1764,10 +1764,12 @@ export class Script {
   }
 
   private begin(handler: EventHandler, args: ReadonlyArray<EvalResult>, payload: Record<string, unknown>): void {
+    const globals = this.globalValues()
     const lsl: LslRun = {
       handler, args, payload,
       state: this.state.currentState,
-      globals: this.globalValues(),
+      globals,
+      asleep: globals,
       journal: { names: [], results: [], replayed: 0 },
     }
     this.step({ run: this.runHandler(handler.name, () => this.runHandlerChain(handler, args, lsl.journal), payload), startedAt: this.now, wakeAt: 0, lsl })
@@ -1776,21 +1778,34 @@ export class Script {
   /**
    * Give `copy` the handler this script is asleep in, asleep at the same place. The copy runs
    * the handler again from the state it started in, taking each builtin's result from the
-   * journal instead of calling it, so nothing is said or done twice.
+   * journal instead of calling it, so nothing is said or done twice. Returns the copy's lists,
+   * which the handler's locals may hold too.
    */
-  private carrySleepingHandler(copy: Script, task: Task & { lsl: LslRun }): void {
-    const { handler, args, state, globals } = task.lsl
+  private carrySleepingHandler(copy: Script, task: Task & { lsl: LslRun }): ListCopies {
+    const { handler, args, state } = task.lsl
     // The copy gets the event's data, not the host's bookkeeping for the original's delivery.
     const payload = eventData(handler.name, task.lsl.payload)
-    copy.globals.restore(copyGlobals(globals))
+    const lists: ListCopies = new Map()
+    const globals = copyGlobals(task.lsl.globals, lists)
+    copy.globals.restore(globals)
     copy.state.currentState = state
-    const lsl: LslRun = { ...task.lsl, payload, journal: { names: [...task.lsl.journal.names], results: [...task.lsl.journal.results], replayed: 0 } }
+    const lsl: LslRun = { ...task.lsl, payload, globals, journal: { names: [...task.lsl.journal.names], results: [...task.lsl.journal.results], replayed: 0 } }
     const run = copy.runHandler(handler.name, () => copy.runHandlerChain(handler, args, lsl.journal), payload)
     // Only a global changed from outside while the handler slept can end the second run early.
     if (run.next().done || lsl.journal.replayed < lsl.journal.results.length) {
       throw new Error('cannot copy the sleeping handler: a second run does not reach its sleep')
     }
+    lsl.asleep = copy.globalValues()
+    // The second run made the handler's lists again, unless a global changed from outside in an earlier sleep.
+    const made = new Set(lists.values())
+    lsl.asleep.forEach(({ value: again }, i) => {
+      const { value } = task.lsl.asleep[i]!
+      if (!Array.isArray(value) || !Array.isArray(again) || lists.has(value) || made.has(again) || !sameList(value, again)) return
+      lists.set(value, again)
+      made.add(again)
+    })
     copy.task = { run, lsl, ...this.sleepIn(copy, task) }
+    return lists
   }
 
   /** `queued`, for a handler that wakes from a sleep: the queue as it was at the wake. */
@@ -1819,6 +1834,7 @@ export class Script {
       if (!outer) this.state.lifecycle.reset = false
     }
     if (!r.done) {
+      if (task.lsl) task.lsl.asleep = this.globalValues()
       this.task = { ...task, wakeAt: r.value.until, busy: r.value.busy === true, ...(r.value.busy && { spunUntil: r.value.until }) }
       this.linkset.clock.releaseAtWake(this, task.startedAt, queued)
       return
@@ -2297,6 +2313,8 @@ interface LslRun {
   /** The state and the globals the handler started in. */
   readonly state: string
   readonly globals: ReadonlyArray<EvalResult>
+  /** What the globals held when the handler last fell asleep. */
+  asleep: ReadonlyArray<EvalResult>
   readonly journal: Journal
 }
 
@@ -2461,19 +2479,14 @@ function copyValue(value: LslValue): LslValue {
   return typeof value === 'object' && !Array.isArray(value) ? { ...value } : value
 }
 
-/**
- * A copy of what a script's globals hold. A list that several of them hold is one list in the copy too. `made` is what
- * the copy's globals hold once it has run the handler the script is asleep in: a list that is the same there stays, as
- * the handler's locals may hold it too.
- */
-function copyGlobals(globals: ReadonlyArray<EvalResult>, made: ReadonlyArray<EvalResult> = []): ReadonlyArray<EvalResult> {
-  const lists = new Map<LslValue, LslValue>()
-  return globals.map(({ type, value }, i) => {
+/** A copied script's lists, each by the original's list that it is the copy of. */
+type ListCopies = Map<LslValue, LslValue>
+
+/** A copy of what a script's globals hold. A list that several of them hold, or that is in `lists`, has one copy. */
+function copyGlobals(globals: ReadonlyArray<EvalResult>, lists: ListCopies = new Map()): ReadonlyArray<EvalResult> {
+  return globals.map(({ type, value }) => {
     if (!Array.isArray(value)) return { type, value: copyValue(value) }
-    if (!lists.has(value)) {
-      const there = made[i]?.value
-      lists.set(value, Array.isArray(there) && sameList(value, there) ? there : copyList(value, copyValue))
-    }
+    if (!lists.has(value)) lists.set(value, copyList(value, copyValue))
     return { type, value: lists.get(value)! }
   })
 }

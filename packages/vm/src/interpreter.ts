@@ -372,8 +372,8 @@ function* execBlock(
     if (path.length > 1) nested = path.slice(1)
     else i++
   }
-  if (resume) land(resume)
   try {
+    if (resume) land(resume)
     while (i < block.body.length) {
       const stmt = block.body[i]!
       try {

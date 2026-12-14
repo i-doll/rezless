@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { loadLinkset, loadScript, World } from '../src/index.js'
+import type { LslValue, Script } from '../src/index.js'
 
 // Measured in Second Life (Mono, 2026-10-30), issue #115. The in-world probe
 // scripts weren't kept, so the calibration scripts below rebuild them from
@@ -467,6 +468,49 @@ describe('script memory: a copy of a script', () => {
     linkset.advanceTime(1000)
     expect(linkset.copy().allScripts()[0]!.usedMemory).toBe(s.usedMemory)
   })
+
+  /** A script asleep in a handler that has run `change`, and its object. */
+  async function asleep(globals: string, change: string, next = '') {
+    const source = `${globals} default { touch_start(integer n) { ${change} llSleep(10.0); ${next} llSleep(10.0); } }`
+    const { linkset, scripts } = await loadLinkset({ prims: [{ scripts: [{ name: 's', source: { source } }] }] })
+    const s = scripts['s']!
+    s.start()
+    const first = s.global('a')
+    linkset.clock.schedule(s, linkset.clock.now, 'touch_start', { num_detected: 1 })
+    linkset.advanceTime(500)
+    return { linkset, s, first }
+  }
+
+  // Each handler's local holds a list that a global holds or held, and a test may set a global while the handler sleeps.
+  it.each<[string, string, string, (s: Script, first: LslValue) => void, string]>([
+    ['a local and a global share a list', 'list a;', 'a = [1]; list l = a;', () => {}, 'a = [];'],
+    ['the global was set to an equal list', 'list a = [1];', 'list l = a;', (s) => s.setGlobal('a', [1]), 'a = [];'],
+    ['a global was set to another one’s equal list', 'list a = [1]; list b = a; list c = [1];', 'list l = a;', (s) => s.setGlobal('b', s.global('c')), 'a = [];'],
+    ['so was one declared before the global that shares', 'list b; list a = [1]; list c = [1];', 'b = a; list l = a;', (s) => s.setGlobal('b', s.global('c')), 'b = []; c = [];'],
+    ['so was one while another local holds that list', 'list a = [1]; list b = a; list c = [1];', 'list l = a; list m = c;', (s) => s.setGlobal('b', s.global('c')), 'b = []; c = [];'],
+    ['a global was set back to the list it started with', 'list a = [1];', 'list l = a; a = [];', (s, first) => s.setGlobal('a', first), 'a = [];'],
+  ])('holds as much as the original when it is asleep in a handler: %s', async (_, globals, change, set, next) => {
+    const { linkset, s, first } = await asleep(globals, change, next)
+    set(s, first)
+    const copy = linkset.copy()
+    const used = [linkset, copy, copy.copy()].map((object) => {
+      const script = object.allScripts()[0]!
+      const asleep = script.usedMemory
+      object.advanceTime(10_000)
+      return [asleep, script.usedMemory]
+    })
+    expect(used).toEqual([used[0], used[0], used[0]])
+  })
+
+  it.each([
+    ['two equal lists stay two', 'list a; list b; list c;', 'a = [1]; b = a; c = [1];'],
+    ['one list stays one', 'list a; list c = [1]; list b;', 'list l = c; b = [1];'],
+  ])('holds as much as the original when a global was set in an earlier sleep: %s', async (_, globals, change) => {
+    const { linkset, s } = await asleep(globals, change)
+    s.setGlobal('b', s.global('c'))
+    linkset.advanceTime(10_000)
+    expect(linkset.copy().allScripts()[0]!.usedMemory).toBe(s.usedMemory)
+  })
 })
 
 describe('script memory: stack', () => {
@@ -635,6 +679,27 @@ describe('script memory: Stack-Heap Collision', () => {
     )
     s.state.memory.releaseStack()
     expect(s.state.memory.used).toBe(before)
+  })
+
+  it('a jump into a block whose locals collide gives them back', async () => {
+    // Of two labels with one name, a jump goes to the last, so this one skips two declarations.
+    const s = await loadScript({
+      source: `
+        default {
+          touch_start(integer n) {
+            llSetMemoryLimit(llGetUsedMemory() + 20);
+            @on;
+            jump on;
+            { string a; string b; @on; }
+          }
+        }
+      `,
+      memoryLimit: true,
+    })
+    s.start()
+    const before = s.usedMemory
+    expect(() => s.fire('touch_start', { num_detected: 1 })).toThrow('Stack-Heap Collision')
+    expect(s.usedMemory).toBe(before)
   })
 
   it('a reset rebuilds the globals at the default limit', async () => {
