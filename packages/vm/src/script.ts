@@ -404,7 +404,10 @@ export class Script {
       source,
       coverage,
       // An SLua script's memory is its VM's to count and enforce.
-      memory: new Memory(codeBytes(ast) + fieldPadding(ast.globals), sluaSource === undefined && (this.memoryLimitSetting ?? false)),
+      memory: new Memory(
+        codeBytes(ast, options.functions) + fieldPadding(ast.globals),
+        sluaSource === undefined && (this.memoryLimitSetting ?? false),
+      ),
     }
     if (coverage) coverage.hitState('default')
 

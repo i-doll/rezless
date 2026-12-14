@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { parse } from '@rezless/parser'
 import { describe, it, expect } from 'vitest'
+import { Script } from '@rezless/vm'
+import type { FunctionSignature } from '@rezless/vm'
 import { loadScript } from '../src/index.js'
 
 /**
@@ -95,6 +97,34 @@ describe('the memory an LSL script starts with', () => {
     const at = parse(source, file).script.states[0]!.loc.offset
     const idle = `state original${source.slice(at + 'default'.length)}`.replace(/\bstate\s+default\b/g, 'state original')
     expect(await reading(`${source.slice(0, at)}${REPORT}\n${idle}`)).toBe(bytes)
+  })
+
+  // A test can declare functions that the LSL definitions lack. Each counts like one of Second Life's with a name as long
+  // and the same types.
+  const DECLARED: ReadonlyArray<readonly [string, FunctionSignature, string]> = [
+    ['llSetText', { params: ['string', 'vector', 'float'] }, '#("", ZERO_VECTOR, 1);'],
+    ['llSubStringIndex', { returns: 'integer', params: ['string', 'string'] }, 'f = #("", "") + 1.5;'],
+    ['llVecDist', { returns: 'float', params: ['vector', 'vector'] }, 'f = 2 - #(ZERO_VECTOR, ZERO_VECTOR);'],
+    ['llGetSubString', { returns: 'string', params: ['string', 'integer', 'integer'] }, 's = "" + #("", 0, 1);'],
+    ['llGetOwnerKey', { returns: 'key', params: ['key'] }, 'k = #("");'],
+    ['llRot2Fwd', { returns: 'vector', params: ['rotation'] }, 'v = #(ZERO_ROTATION) * 2;'],
+    ['llEuler2Rot', { returns: 'rotation', params: ['vector'] }, 'r = #(ZERO_VECTOR) / ZERO_ROTATION;'],
+    ['llCSV2List', { returns: 'list', params: ['string'] }, 'l = #("") + 1;'],
+  ]
+  const calling = (name: string, statement: string) => `
+    default { state_entry() { float f; string s; key k; vector v; rotation r; list l; ${repeat(statement.replaceAll('#', name), 513)} } }
+  `
+  it.each(DECLARED)('counts a declared function like %s', async (name, signature, statement) => {
+    const declared = `x${name.slice(1)}`
+    const known = await loadScript({ source: calling(name, statement) })
+    const s = await loadScript({ source: calling(declared, statement), functions: { [declared]: signature } })
+    expect(s.usedMemory).toBe(known.usedMemory)
+  })
+
+  it('counts a script again when it is given other functions', () => {
+    const { script } = parse(calling('xlSetText', '#("", ZERO_VECTOR, 1);'), 'declared.lsl')
+    const started = (params: FunctionSignature['params']) => new Script(script, { functions: { xlSetText: { params } } }).usedMemory
+    expect(started(['string', 'vector', 'float']) - started(['string', 'vector', 'integer'])).toBe(512)
   })
 
   it('counts a row of 1500 operators without running out of stack', async () => {

@@ -3,18 +3,24 @@ import { CONSTANT_TABLE } from './generated/constants_table.js'
 import { BUILTIN_SPECS } from './generated/functions.js'
 import type { BuiltinSpec } from './generated/functions.js'
 import { own } from './own.js'
+import type { FunctionSignature } from './script.js'
 
-/** The memory a script's code takes: its assembly, in whole 512-byte blocks. Copies of a script share its tree. */
-export function codeBytes(ast: Ast): number {
-  let bytes = sizes.get(ast)
-  if (bytes === undefined) {
-    bytes = Math.ceil(assemblyBytes(ast) / BLOCK) * BLOCK
-    sizes.set(ast, bytes)
-  }
+/** The functions outside the LSL definitions that a script may call. */
+type DeclaredFunctions = Readonly<Record<string, FunctionSignature>>
+
+/**
+ * The memory a script's code takes: its assembly, in whole 512-byte blocks. Copies of a script share its tree and its
+ * declared functions.
+ */
+export function codeBytes(ast: Ast, functions?: DeclaredFunctions): number {
+  const known = sizes.get(ast)
+  if (known && known.functions === functions) return known.bytes
+  const bytes = Math.ceil(assemblyBytes(ast, functions) / BLOCK) * BLOCK
+  sizes.set(ast, { functions, bytes })
   return bytes
 }
 
-const sizes = new WeakMap<Ast, number>()
+const sizes = new WeakMap<Ast, { readonly functions: DeclaredFunctions | undefined; readonly bytes: number }>()
 
 /**
  * The size of the .NET assembly a script compiles to.
@@ -26,8 +32,8 @@ const sizes = new WeakMap<Ast, number>()
  * readings in Second Life (main grid, LSL Mono, 2026-12-14): the numbers below are the ones that give every reading.
  * code-size.test.ts has 536 of them.
  */
-export function assemblyBytes(ast: Ast): number {
-  return new Compiler(ast).fileSize()
+export function assemblyBytes(ast: Ast, functions: DeclaredFunctions = {}): number {
+  return new Compiler(ast, functions).fileSize()
 }
 
 const BLOCK = 512
@@ -170,7 +176,10 @@ class Compiler {
   private readonly functions: ReadonlyMap<string, { readonly returns: Ty; readonly params: ReadonlyArray<TypeName> }>
   private method: Method = newMethod('', [], 'void')
 
-  constructor(private readonly ast: Ast) {
+  constructor(
+    private readonly ast: Ast,
+    private readonly declared: DeclaredFunctions,
+  ) {
     this.functions = new Map(
       ast.functions.map((f) => [f.name, { returns: f.returnType ?? 'void', params: f.params.map((p) => p.typeName) }]),
     )
@@ -714,9 +723,7 @@ class Compiler {
 
   private callExpression(name: string, args: ReadonlyArray<Expression>): Value {
     const mine = this.functions.get(name)
-    const spec = own(BUILTIN_SPECS as Record<string, BuiltinSpec>, name)
-    const params: ReadonlyArray<Ty> = mine?.params ?? spec?.params.map((p) => p.type as Ty) ?? []
-    const returns = mine ? mine.returns : ((spec?.returnType ?? 'void') as Ty)
+    const { params, returns } = mine ?? this.libraryFunction(name)
     if (mine) this.method.code += 1
     this.pushAll(args, mine ? ['script'] : [], (a, i) => {
       const v = this.expression(a)
@@ -731,6 +738,14 @@ class Compiler {
     } else this.call('Library', name, returns, params)
     this.pause(mine !== undefined, returns)
     return { type: returns, net: returns }
+  }
+
+  /** A library function's types. One that the test declares counts like Second Life's own. */
+  private libraryFunction(name: string): { readonly returns: Ty; readonly params: ReadonlyArray<Ty> } {
+    const spec = own(BUILTIN_SPECS as Record<string, BuiltinSpec>, name)
+    if (spec) return { returns: spec.returnType as Ty, params: spec.params.map((p) => p.type as Ty) }
+    const declared = own(this.declared, name)
+    return { returns: declared?.returns ?? 'void', params: declared?.params ?? [] }
   }
 
   /**
@@ -844,8 +859,7 @@ class Compiler {
       case 'RotationLiteral': return 'rotation'
       case 'ListLiteral': return 'list'
       case 'Identifier': return this.find(e.name)?.type ?? ((own(CONSTANT_TABLE, e.name)?.type ?? 'integer') as Ty)
-      case 'CallExpression':
-        return this.functions.get(e.callee)?.returns ?? ((own(BUILTIN_SPECS as Record<string, BuiltinSpec>, e.callee)?.returnType ?? 'void') as Ty)
+      case 'CallExpression': return (this.functions.get(e.callee) ?? this.libraryFunction(e.callee)).returns
       case 'CastExpression': return e.targetType
       case 'UpdateExpression': case 'PrintExpression': return this.typeOf(e.argument)
       case 'AssignmentExpression': return this.typeOf(e.target)
