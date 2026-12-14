@@ -849,7 +849,8 @@ export class Linkset {
    * region's coordinates, as crossing a border does. The object moves at once and its scripts
    * pause for 75 ms: llGetTime, timers, repeating sensors and sleeps stand still and events wait. They carry their
    * state over, lose every URL with no event, and get changed(CHANGED_REGION) after the events
-   * already queued.
+   * already queued. Avatars seated on it go too, and their attachments' scripts lose every URL and
+   * get changed(CHANGED_REGION) after the object's.
    */
   moveToRegion(name: string, position: Vector): void {
     if (this.dead) throw new Error('moveToRegion: the object has been removed')
@@ -886,6 +887,15 @@ export class Linkset {
       script.pauseFor(CROSSING_PAUSE_MS)
       delaySensors(script, CROSSING_PAUSE_MS)
       view.busyUntilMs = Math.max(view.busyUntilMs, resumeAt)
+    }
+    // In-world: a sitter's attachments lost their URLs and got changed(CHANGED_REGION) after the seat's.
+    const sitters = new Set(this.sitters().map(avatar => avatar.key.toLowerCase()))
+    for (const worn of this.world?.linksets ?? []) {
+      if (worn.dead || !worn.attachment || !sitters.has(worn.attachment.avatar.toLowerCase())) continue
+      for (const script of worn.allScripts()) {
+        script.releaseUrls()
+        if (script.running) this.clock.schedule(script, resumeAt, 'changed', { changes: CHANGED_REGION })
+      }
     }
   }
 
