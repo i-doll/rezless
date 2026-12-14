@@ -532,10 +532,13 @@ collisions with the owner. `REZ_FLAG_NO_COLLIDE_FAMILY` on either of two objects
 from one rezzer hides their collisions with each other, and on a rezzer or an
 object it rezzed hides their collisions with each other. A hidden collision
 deletes nothing.
-`REZ_FLAG_DIE_ON_NO_REZZER` and `STATUS_DIE_ON_NO_REZZER` compile but do
-nothing, and the status reads `FALSE`. The grid where they were measured had a
-server too old to know them: it refused to compile the names and ignored the
-values.
+An object rezzed with `REZ_FLAG_DIE_ON_NO_REZZER`, or one that sets
+`STATUS_DIE_ON_NO_REZZER`, is deleted when the object that rezzed it dies, is
+taken or is detached, or its wearer logs off. A no-copy one goes back to its
+owner's inventory instead and is listed in `world.returnedLinksets`. A script
+reset keeps the status. Taking the object and rezzing it again, duplicating it
+or wearing it clears it, and a worn object can't set it.
+`llGetStatus` reads this bit before every other flag in a mask.
 Temporary objects expire after exactly 60 seconds of virtual time, without
 simulator cleanup jitter. Clearing temporary status cancels expiry; re-enabling
 it starts a new countdown. Setting it true again keeps the current deadline.

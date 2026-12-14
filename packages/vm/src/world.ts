@@ -399,6 +399,14 @@ export class World {
     return this.removed
   }
   private readonly removed: Linkset[] = []
+  /**
+   * Objects this world returned to their owner's inventory, as saved there, in the order they
+   * went: a no-copy die-on-no-rezzer object whose rezzer has gone.
+   */
+  get returnedLinksets(): readonly Linkset[] {
+    return this.returned
+  }
+  private readonly returned: Linkset[] = []
   /** Targets without scripts to execute. Returned entities may be moved between scans. */
   readonly objects: WorldEntity[] = []
   readonly avatars: WorldAvatar[] = []
@@ -423,6 +431,11 @@ export class World {
   /** @internal Record a linkset deleted from this world. */
   recordRemoved(linkset: Linkset): void {
     this.removed.push(linkset)
+  }
+
+  /** @internal Record an object returned to its owner's inventory. */
+  recordReturned(saved: Linkset): void {
+    this.returned.push(saved)
   }
 
   /** Play a prepared gesture, recording its outcome and any emitted chat. */

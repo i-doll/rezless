@@ -204,6 +204,7 @@ function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey,
     if (o.flags & C.REZ_FLAG_PHYSICAL) root.setStatus(C.STATUS_PHYSICS, true)
     if (o.flags & C.REZ_FLAG_PHANTOM) root.setStatus(C.STATUS_PHANTOM, true)
     if (o.flags & C.REZ_FLAG_BLOCK_GRAB_OBJECT) root.setStatus(C.STATUS_BLOCK_GRAB_OBJECT, true)
+    if (o.flags & C.REZ_FLAG_DIE_ON_NO_REZZER) root.setStatus(C.STATUS_DIE_ON_NO_REZZER, true)
     root.params.tempOnRez ||= !!(o.flags & C.REZ_FLAG_TEMP)
   }
   if (o.locks) {
@@ -253,7 +254,8 @@ function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey,
   object.applyStoppedPastWearChanges()
   for (const script of ctx.prim.scripts) {
     if (script.running) ctx.linkset.clock.schedule(script, ctx.linkset.clock.now, 'object_rez', { id: key })
-  }
+  }  const rezzer = ctx.prim.linkset
+  if (root.statusFlags & C.STATUS_DIE_ON_NO_REZZER && (!rezzer || rezzer.dead || !rezzer.peers.includes(rezzer))) object.orphaned()
 }
 
 function legacy(atRoot: boolean): BuiltinImpl {

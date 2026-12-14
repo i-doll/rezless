@@ -15,6 +15,13 @@ import { loadLinkset } from '../src/index.js'
 // BLOCK_GRAB, SANDBOX, ROTATE_Z, ROTATE_Y, ROTATE_X, PHANTOM, PHYSICS. Other bits
 // (CAST_SHADOWS, DIE_ON_NO_REZZER, 0x2000 and up, the sign bit) are ignored, so a mask
 // holding none of the eleven reads 0.
+//
+// That server predates STATUS_DIE_ON_NO_REZZER (0x1000). On the main grid, in BlueSteel Sandbox 1
+// (Second Life RC BlueSteel, server 2026-11-24.45447161591, 2026-12-14), a prim read
+// llGetStatus(0x1000 | g) for each other single bit g of 1 to 0x80000000, twice: 1 with only
+// 0x1000 set and 0 with only g set. So the region reads 0x1000 before every other flag, and a mask
+// holding it reads that bit. The rows below are the Aditi reads; `mainGrid` turns them into the
+// main-grid reads, where 0x1000 is never set and every mask holding it reads 0.
 
 const MASKS = ['0', '1', '2', '4', '8', '16', '32', '64', '128', '256', '512', '1024', '2048', '4096', '8192',
   '3', '6', '14', '15', '18', '48', '80', '0xFFFF', '-1', '-2', '0x7FFFFFFF', '0x80000000', '0x1FFF', '0x10000']
@@ -61,6 +68,8 @@ async function object() {
 }
 
 const row = (bits: string) => bits.split(',').map(Number)
+const holdsDie = (mask: string) => ((Number(mask) | 0) & 0x1000) !== 0
+const mainGrid = (masks: string[], bits: number[]) => bits.map((bit, i) => (holdsDie(masks[i]!) ? 0 : bit))
 
 describe('llGetStatus with several flags', () => {
   // Each case: the commands sent in-world, then the row every script read for MASKS.
@@ -88,13 +97,22 @@ describe('llGetStatus with several flags', () => {
   ])('reads the first flag of the mask in the region\'s order: %s', async (_name, commands, expected) => {
     const read = await object()
     for (const command of commands) read(command)
-    const want = row(expected)
+    const want = mainGrid(MASKS, row(expected))
     expect(read()).toEqual([want, want, want])
+  })
+
+  // In-world (Aditi, before the flag): with the seven flags set, 0xFFFF, -1, -2 and 0x7FFFFFFF read 1.
+  // The main grid reads them as STATUS_DIE_ON_NO_REZZER, which is not set: 0.
+  it.fails('reads masks holding 0x1000 by the other flags, as the Aditi server without the flag did', async () => {
+    const read = await object()
+    for (const command of ['set 16 1', 'set 32 1', 'set 64 1', 'set 128 1', 'set 256 1', 'set 1024 1', 'set 2048 1']) read(command)
+    const aditi = row('0,0,1,1,1,1,1,1,1,1,0,1,1,0,0,1,1,1,1,1,1,1,1,1,1,1,0,1,0')
+    expect(read()[0]).toEqual(aditi)
   })
 
   // In-world: each settable flag on its own (every other flag cleared), read with each
   // single bit added to it. A 1 in column g means flag f wins over g: g comes later in the
-  // order or is ignored. CAST_SHADOWS and DIE_ON_NO_REZZER never read 1.
+  // order or is ignored. CAST_SHADOWS never read 1.
   const OTHERS = ['1', '2', '4', '8', '16', '32', '64', '128', '256', '512', '1024', '2048', '4096', '8192', '0x10000', '0x80000000']
   it.each([
     [1, '1,0,0,0,0,0,0,0,0,1,0,0,1,1,1,1'],
@@ -115,8 +133,8 @@ describe('llGetStatus with several flags', () => {
         for (i = 0; i < llGetListLength(G); ++i) read += [llGetStatus(${flag} | llList2Integer(G, i))];
         read += [llGetStatus(-1), llGetStatus(0xFFFF), llGetStatus(${flag})]; } }` } }] }] })
     o.scripts['s']!.start()
-    // In-world: -1 and 0xFFFF read 1 only when DIE_AT_NO_ENTRY was the flag set.
-    const all = flag === 2048 ? 1 : 0
-    expect(o.scripts['s']!.global('read')).toEqual([...row(expected), all, all, 1])
+    // In-world (Aditi): -1 and 0xFFFF read 1 only when DIE_AT_NO_ENTRY was the flag set. The
+    // main grid reads them, and flag | 0x1000, as STATUS_DIE_ON_NO_REZZER, which is not set.
+    expect(o.scripts['s']!.global('read')).toEqual([...mainGrid(OTHERS, row(expected)), 0, 0, 1])
   })
 })
