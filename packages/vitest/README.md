@@ -489,7 +489,10 @@ and the rezzing prim receives `object_rez` with the new root key. An inventory
 item made with `makeInventoryItem({ name, type: InventoryType.OBJECT, object:
 savedLinkset })` supplies an existing linkset instead of an inline definition.
 Either way, `llGetInventoryCreator` on the item reads the creator of the
-object's root prim.
+object's root prim, and an item made without a `permMask` takes its next-owner
+mask from the root prim. Given to another owner, the item's base and owner masks
+are cut to that mask, so an object whose root has no next-owner copy arrives
+no-copy and a rez uses it up.
 
 Give an object definition an `experience` to compile its scripts with one, so
 the rezzed copy can use experience functions such as
@@ -532,10 +535,13 @@ collisions with the owner. `REZ_FLAG_NO_COLLIDE_FAMILY` on either of two objects
 from one rezzer hides their collisions with each other, and on a rezzer or an
 object it rezzed hides their collisions with each other. A hidden collision
 deletes nothing.
-`REZ_FLAG_DIE_ON_NO_REZZER` and `STATUS_DIE_ON_NO_REZZER` compile but do
-nothing, and the status reads `FALSE`. The grid where they were measured had a
-server too old to know them: it refused to compile the names and ignored the
-values.
+An object rezzed with `REZ_FLAG_DIE_ON_NO_REZZER`, or one that sets
+`STATUS_DIE_ON_NO_REZZER`, is deleted when the object that rezzed it dies, is
+taken or is detached, or its wearer logs off. A no-copy one goes back to its
+owner's inventory instead and is listed in `world.returnedLinksets`. A script
+reset keeps the status. Taking the object and rezzing it again, duplicating it
+or wearing it clears it, and a worn object can't set it.
+`llGetStatus` reads this bit before every other flag in a mask.
 Temporary objects expire after exactly 60 seconds of virtual time, without
 simulator cleanup jitter. Clearing temporary status cancels expiry; re-enabling
 it starts a new countdown. Setting it true again keeps the current deadline.
@@ -585,6 +591,8 @@ goes off-world. A looping motion that crosses starts its later cycles where the
 cycle it crossed in ends.
 An object rezzed more than 1 m past the edge does the same: it is rezzed there in
 the rezzer's region, gets `on_rez` there, and then crosses or goes off-world.
+Avatars seated on a crossing object go with it. Their attachments' scripts lose
+their URLs too and get `changed(CHANGED_REGION)` after the object's scripts.
 
 A third argument to `addRegion` sets what scripts read about the region:
 `flags`, `agentCount`, `fps` (a finite number from 0, default 45),
@@ -1545,8 +1553,13 @@ buyer should get. The take and the rez go through the avatars' viewers, so RLV r
 A copyable item stays in the buyer's inventory and can be rezzed again. A no-copy item leaves
 their inventory when it is rezzed, so a second rez of it returns `unsupported` with reason
 `item`. The item is no-copy when the buyer can't copy it, one of the object's prims, or anything in
-a prim's contents. An item seeded with its own masks (`content`) limits the base and owner masks
-of every prim of the rezzed object to the item's base and owner masks.
+a prim's contents. An item seeded with its own masks (`content`) gives every prim of the rezzed
+object the item's next-owner mask. When the saved object belongs to someone other than the avatar
+rezzing it, the item's base and owner masks also limit each prim's. Rezzed by its owner, each prim
+keeps its own base and owner masks, even when the item is no-copy because of something in its
+contents. Wearing the item with an RLV command applies its masks the same way, and the worn prims
+keep them through a detach and a later rez. An item seeded without its own masks leaves every
+prim's masks as they were saved.
 
 ### Avatar movement restrictions
 
@@ -2446,7 +2459,7 @@ the rez calls and `llSetScriptState`, `llResetOtherScript` and
 * **object reads**: `llKey2Name`, `llGetObjectDetails`, `llGetObjectLinkKey`, `llGetObjectPrimCount`, `llGetObjectMass`, `llGetBoundingBox`, `llGetGeometricCenter` (any prim in the caller's region; `llKey2Name` returns local avatar legacy names; `llGetObjectDetails` also reads local avatars, including seated roots and avatar resource totals), `llGetObjectPermMask` (the base and owner masks ANDed over every prim's `permMask`, and the root prim's group, everyone and next-owner masks; a test can set `permMask` to make an object no-modify or restrict its next owner; linking, unlinking, gifts and remote script loads treat a linkset as no-modify when any of its prims is)
 * **environment**: `llGetEnvironment` (region values configured by parameter number), `llSetEnvironment`, `llReplaceEnvironment`, `llSetAgentEnvironment`, `llReplaceAgentEnvironment`, `llGetDayLength`, `llGetDayOffset`, `llGetRegionDayLength`, `llGetRegionDayOffset`, `llGetRegionTimeOfDay` (seconds into the region's day, moving with the virtual clock), `llGetSunRotation`, `llGetSunDirection`, `llGetMoonRotation`, `llGetMoonDirection` and their `llGetRegion*` forms
 * **ground, water and wind**: `llModifyLand` (levelling and reverting only) and `llSetGroundTexture`, `llGround` (interpolated between whole-metre heights), `llGroundNormal`, `llGroundSlope`, `llGroundContour`, `llWater` and `llWind`, read from the region's `ground`, `water` and `wind` settings
-* **HTTP**: `llHTTPRequest`, `llHTTPResponse`, `llRequestURL`, `llRequestSecureURL`, `llReleaseURL`, `llGetFreeURLs` (20000 per region for rezzed objects; 38 per avatar, shared by everything it wears), `llGetHTTPHeader`, `llSetContentType` — send requests to a script's URL with `s.sendHttpRequest`; one it doesn't answer gets a 504 after 25 seconds. A script loses its URLs, with no event, when its object is rezzed, detached, worn into another region by a teleport, or moved into another region (`linkset.moveToRegion`, or a position past the region's edge), and when `world.restartRegion(name)` restarts its region; the restart also fires `changed(CHANGED_REGION_START)` at every script in the region. Requests to a lost URL get a 404. An object whose URLs don't fit in its wearer's free URLs can't be worn from the ground: it stays rezzed and keeps them. An object, rezzed or worn, that has made 4 URL requests in the last 3 seconds gets `URL_REQUEST_DENIED` for the next one, which takes no URL. Every request counts, granted or denied, from `llRequestURL` and `llRequestSecureURL` in any of the object's scripts. Linking keeps the root prim's count; prims unlinked from the root start with none
+* **HTTP**: `llHTTPRequest`, `llHTTPResponse`, `llRequestURL`, `llRequestSecureURL`, `llReleaseURL`, `llGetFreeURLs` (20000 per region for rezzed objects; 38 per avatar, shared by everything it wears), `llGetHTTPHeader`, `llSetContentType` — send requests to a script's URL with `s.sendHttpRequest`; one it doesn't answer gets a 504 after 25 seconds. A script loses its URLs, with no event, when its object is rezzed, detached, worn into another region by a teleport or by an avatar seated on a crossing object, or moved into another region (`linkset.moveToRegion`, or a position past the region's edge), and when `world.restartRegion(name)` restarts its region; the restart also fires `changed(CHANGED_REGION_START)` at every script in the region. Requests to a lost URL get a 404. An object whose URLs don't fit in its wearer's free URLs can't be worn from the ground: it stays rezzed and keeps them. An object, rezzed or worn, that has made 4 URL requests in the last 3 seconds gets `URL_REQUEST_DENIED` for the next one, which takes no URL. Every request counts, granted or denied, from `llRequestURL` and `llRequestSecureURL` in any of the object's scripts. Linking keeps the root prim's count; prims unlinked from the root start with none
 * **email**: `llEmail`, `llGetNextEmail`, `llTargetedEmail` (each send sleeps 20 seconds) — mail to `<key>@lsl.secondlife.com` reaches that prim's queue, which holds 101 mails; queue a test's mail with `s.deliverEmail`
 * **pathfinding**: `llCreateCharacter`, `llUpdateCharacter`, `llDeleteCharacter`, `llEvade`, `llExecCharacterCmd`, `llFleeFrom`, `llNavigateTo`, `llPatrolPoints`, `llPursue`, `llWanderWithin`, `llGetClosestNavPoint`, `llGetStaticPath`. Inspect `s.character.options` for explicit requested configuration and `s.character.commands` for command history. The character belongs to the object and survives script resets. `s.pathUpdate(type)` sends an event with an empty reserved list to the root prim's scripts. Movement, capsule fitting, option clamping and navmesh baking are not simulated. Set fixed query answers with `s.setNavigationResults({ closestNavPoint: [point], staticPath: [start, end, 0] })`, or use `s.mock` for answers that depend on query arguments. Without fixtures, closest-point queries return `[]` and static-path queries return `[PU_FAILURE_INVALID_GOAL]`; an out-of-range static-path radius returns `[]`.
 * **sound**: `llPlaySound`, `llLoopSound`, `llLoopSoundMaster`, `llLoopSoundSlave`, `llPlaySoundSlave`, `llTriggerSound`, `llTriggerSoundLimited`, `llStopSound`, `llPreloadSound`, `llAdjustSoundVolume`, `llSetSoundQueueing`, `llSetSoundRadius`, and the `llLinkPlaySound`, `llLinkStopSound`, `llLinkAdjustSoundVolume`, `llLinkSetSoundQueueing`, `llLinkSetSoundRadius` variants. Inspect `prims[i].sound` from `loadLinkset`, or `world.avatars[i].sound` for an avatar a link variant reached: `current` holds the last attached request or `null` after stop, `queueing` and `radius` hold settings, and `triggers` and `preloads` record one-shot requests. A name is looked up in the calling prim's inventory before it is taken as a UUID, and UUIDs work without inventory. An item of another type with that name makes the call fail. Volume records the documented 0–1 range, while radius records the requested value. Audio playback, duration, queue progression, synchronization and effective audibility limits are not simulated.

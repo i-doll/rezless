@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { InventoryType, loadLinkset, makeInventoryItem, seedRlvInventory, World } from '../src/index.js'
+import { InventoryType, loadLinkset, loadRlvPair, makeInventoryItem, respondRlvInventoryOffer, seedRlvInventory, World } from '../src/index.js'
 import type { InventoryItem, Linkset, Script, WorldAvatar } from '../src/index.js'
 
 // A gift or a copy sale, through the public avatar route only: the owner takes the object (or a
@@ -59,6 +59,28 @@ function rezFromInventory(f: Furniture, avatar: WorldAvatar, saved: Linkset) {
 }
 
 const log = (object: Linkset) => object.allScripts()[0]!.global('log') as string[]
+
+/** An LSL and an SLua reader of llGetObjectPermMask, each category with and without MASK_COMBINED. */
+const reader = (name: string) => [
+  { name: `${name}-lsl`, source: { source: `list read;
+    default { link_message(integer s, integer n, string m, key id) {
+      read = []; integer c;
+      for (c = 0; c <= 4; ++c) read += [llGetObjectPermMask(c), llGetObjectPermMask(c | MASK_COMBINED)];
+    } }` } },
+  { name: `${name}-slua`, language: 'slua' as const, source: { source: `LLEvents:on("link_message", function()
+      local o = {}
+      for c = 0, 4 do
+        table.insert(o, ll.GetObjectPermMask(c))
+        table.insert(o, ll.GetObjectPermMask(bit32.bor(c, MASK_COMBINED)))
+      end
+      ll.OwnerSay(table.concat(o, ","))
+    end)` } },
+]
+const readAll = (scripts: readonly Script[]) => scripts.map(script => {
+  script.fire('link_message', { sender_num: 0, num: 0, str: '', id: NULL_KEY })
+  script.linkset.advanceTime(1)
+  return script.language === 'slua' ? script.chat.at(-1)!.text.split(',').map(Number) : script.global('read')
+})
 
 describe('taking an object and rezzing it as another owner', () => {
   it('gives the object away: on_rez, then changed(CHANGED_OWNER), with no permissions', async () => {
@@ -136,7 +158,8 @@ describe('rezzing a no-copy object from inventory', () => {
   it('rezzes an item whose content has no PERM_COPY, and takes it out of inventory', async () => {
     const f = await furniture()
     const take = f.world.attemptAvatarTake(f.owner, f.linkset.prims[0]!)
-    seed(f.buyer, take.object!, makeInventoryItem({ name: 'furniture', type: InventoryType.OBJECT, object: take.object!, permMask: { owner: 0 } }))
+    seed(f.buyer, take.object!, makeInventoryItem({ name: 'furniture', type: InventoryType.OBJECT, object: take.object!,
+      permMask: { ...take.object!.prims[0]!.permMask, owner: 0 } }))
     const rezzed = rezOnce(f, take.object!)
     // In-world: the box rezzed from the no-copy item read owner copy off, so it can't be duplicated.
     expect(rezzed.prims[0]!.permMask.owner & PERM_COPY).toBe(0)
@@ -152,27 +175,6 @@ describe('rezzing a no-copy object from inventory', () => {
   // - Full-permission control: 581632. Copyable gifts too: each prim read the same after unlinking.
   // - Next-owner modify off: 565248. fivebot could not unlink it: no modify permission.
   // - Next-owner transfer off: 573440. Each prim read the same after unlinking.
-  const reader = (name: string) => [
-    { name: `${name}-lsl`, source: { source: `list read;
-      default { link_message(integer s, integer n, string m, key id) {
-        read = []; integer c;
-        for (c = 0; c <= 4; ++c) read += [llGetObjectPermMask(c), llGetObjectPermMask(c | MASK_COMBINED)];
-      } }` } },
-    { name: `${name}-slua`, language: 'slua' as const, source: { source: `LLEvents:on("link_message", function()
-        local o = {}
-        for c = 0, 4 do
-          table.insert(o, ll.GetObjectPermMask(c))
-          table.insert(o, ll.GetObjectPermMask(bit32.bor(c, MASK_COMBINED)))
-        end
-        ll.OwnerSay(table.concat(o, ","))
-      end)` } },
-  ]
-  const readAll = (scripts: readonly Script[]) => scripts.map(script => {
-    script.fire('link_message', { sender_num: 0, num: 0, str: '', id: NULL_KEY })
-    script.linkset.advanceTime(1)
-    return script.language === 'slua' ? script.chat.at(-1)!.text.split(',').map(Number) : script.global('read')
-  })
-
   it.each([
     ['next-owner copy off', 548864, 532480, true],
     ['full permissions', 581632, 581632, true],
@@ -180,13 +182,13 @@ describe('rezzing a no-copy object from inventory', () => {
     ['next-owner transfer off', 573440, 573440, true],
   ] as const)("gives every prim of a linkset rezzed from a gift with %s the item's base and owner masks", async (_, mask, combinedNext, unlinks) => {
     const f = await furniture()
-    const { linkset } = await loadLinkset({ world: f.world, region: 'home', owner: BUYER,
+    const { linkset } = await loadLinkset({ world: f.world, region: 'home', owner: OWNER,
       prims: [{ scripts: reader('root') }, { scripts: reader('child') }] })
     for (const prim of linkset.prims) {
       prim.permMask = { ...prim.permMask, next: mask }
       for (const item of prim.inventory) item.permMask = { ...item.permMask, next: combinedNext }
     }
-    const saved = f.world.attemptAvatarTake(f.buyer, linkset.prims[0]!).object!
+    const saved = f.world.attemptAvatarTake(f.owner, linkset.prims[0]!).object!
     seed(f.buyer, saved, makeInventoryItem({ name: 'furniture', type: InventoryType.OBJECT, object: saved,
       permMask: { base: mask, owner: mask, group: 0, everyone: 0, next: mask } }))
     const rezzed = f.world.attemptAvatarRez(f.buyer, 'item', { x: 10, y: 10, z: 20 }).object!
@@ -197,6 +199,128 @@ describe('rezzing a no-copy object from inventory', () => {
     if (!unlinks) return
     rezzed.breakOff(rezzed.prims[1]!)
     expect(readAll(scripts)).toEqual(Array(4).fill(row))
+  })
+
+  // In-world (Aditi, SLua Tideland, 2026-12-14, two runs, an LSL and an SLua reader in the box):
+  // fivebot gave i doll a box with next-owner copy off. Worn from inventory, both readers read
+  // 548864 for MASK_BASE, MASK_OWNER and MASK_NEXT on on_rez and attach. Detached and rezzed, they
+  // read 548864 again, and the no-copy item left inventory. This test checks the prims' masks.
+  it("gives a gift's prims the item's masks when it is worn, and keeps them through a detach and a rez", async () => {
+    const { rlva: f } = await loadRlvPair({ source: 'default { touch_start(integer n) { llOwnerSay(llGetObjectDesc()); } }' })
+    const mask = 548864
+    const { linkset } = await loadLinkset({ world: f.world, region: f.avatar.region, owner: OWNER, prims: [{ name: 'Gift' }] })
+    const saved = f.world.attemptAvatarTake(f.world.addAvatar({ region: f.avatar.region, key: OWNER, username: 'giver' }), linkset.prims[0]!).object!
+    seedRlvInventory(f.avatar, { sharedRootId: 'root', entries: [
+      { id: 'root', parentId: null, kind: 'folder', name: '#RLV' },
+      { id: 'folder', parentId: 'root', kind: 'folder', name: 'gift' },
+      { id: 'item', parentId: 'folder', kind: 'item', name: 'Gift (chest)', assetType: 'object', object: saved,
+        content: makeInventoryItem({ name: 'Gift (chest)', type: InventoryType.OBJECT, object: saved,
+          permMask: { base: mask, owner: mask, group: 0, everyone: 0, next: mask } }) },
+    ] })
+    f.script.start()
+    f.script.host.description = '@attach:gift=force'
+    f.script.fire('touch_start', { num_detected: 1 })
+    f.script.advanceTime(100)
+    const worn = f.world.linksets.find(l => l.attachment)!
+    expect(worn.owner).toBe(f.avatar.key)
+    expect(worn.prims[0]!.permMask).toMatchObject({ base: mask, owner: mask, next: mask })
+    worn.detachFromAvatar()
+    const rez = f.world.attemptAvatarRez(f.avatar, 'item', { x: 10, y: 10, z: 20 })
+    expect(rez.status).toBe('rezzed')
+    expect(rez.object!.prims[0]!.permMask).toMatchObject({ base: mask, owner: mask, next: mask })
+    expect(f.avatar.viewer.inventory.snapshot().some(entry => entry.id === 'item')).toBe(false)
+  })
+
+  // In-world (Aditi, SLua Tideland, two runs each, an LSL and an SLua reader): on 2026-12-12 an
+  // owner's box whose prim read next 532480 still read 532480 after it was taken and rezzed from an
+  // item left as taken. On 2026-12-14 a box of fivebot's with prim next 532480, placed in a prim,
+  // read llGetInventoryPermMask 2147483647, 2147483647, 532480 there. An object item's next-owner
+  // mask starts as its root prim's.
+  it("keeps a given object's next-owner mask when its item was never changed", async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    const buyer = world.addAvatar({ region: 'home', key: BUYER, username: 'buyer', viewer: { profile: 'rlv' } })
+    const { scripts } = await loadLinkset({ world, region: 'home', owner: OWNER, prims: [{
+      objects: { Gift: { prims: [{ permMask: { next: 532480 } }] } },
+      scripts: [{ name: 'give', source: { source: `default { state_entry() { llGiveInventoryList("${BUYER}", "Box", ["Gift"]); } }` } }],
+    }] })
+    scripts.give!.start()
+    const result = respondRlvInventoryOffer(buyer, scripts.give!.inventoryOffers[0]!, { accept: true })
+    const entry = buyer.viewer.inventory.snapshot().find(e => e.parentId === result.folderId)!
+    const rezzed = world.attemptAvatarRez(buyer, entry.id, { x: 10, y: 10, z: 20 }).object!
+    expect(rezzed.prims[0]!.permMask).toMatchObject({ base: 532480, owner: 532480, next: 532480 })
+  })
+
+  // In-world (Aditi, SLua Tideland, 2026-12-14, two runs, an LSL and an SLua reader in the box):
+  // i doll built a box whose prim read next 532480, took it, and set the item to next-owner copy
+  // off in inventory. Worn from inventory, both readers read 2147483647 for MASK_BASE and MASK_OWNER
+  // and 548864 for MASK_NEXT on attach. A control box whose item was left as taken read 532480.
+  it.each([[548864, 548864], [undefined, 532480]] as const)(
+    "keeps the owner's own prims' base and owner masks when worn, and gives them the item's next-owner mask %s",
+    async (itemNext, next) => {
+      const { rlva: f } = await loadRlvPair({ source: 'default { touch_start(integer n) { llOwnerSay(llGetObjectDesc()); } }' })
+      const { linkset } = await loadLinkset({ world: f.world, region: f.avatar.region, owner: f.avatar.key, prims: [{ name: 'Box' }] })
+      linkset.prims[0]!.permMask = { ...linkset.prims[0]!.permMask, next: 532480 }
+      const saved = f.world.attemptAvatarTake(f.avatar, linkset.prims[0]!).object!
+      const content = makeInventoryItem({ name: 'Box (chest)', type: InventoryType.OBJECT, object: saved })
+      if (itemNext) content.permMask = { ...content.permMask, next: itemNext }
+      seedRlvInventory(f.avatar, { sharedRootId: 'root', entries: [
+        { id: 'root', parentId: null, kind: 'folder', name: '#RLV' },
+        { id: 'folder', parentId: 'root', kind: 'folder', name: 'box' },
+        { id: 'item', parentId: 'folder', kind: 'item', name: 'Box (chest)', assetType: 'object', object: saved, content },
+      ] })
+      f.script.start()
+      f.script.host.description = '@attach:box=force'
+      f.script.fire('touch_start', { num_detected: 1 })
+      f.script.advanceTime(100)
+      const worn = f.world.linksets.find(l => l.attachment)!
+      expect(worn.prims[0]!.permMask).toMatchObject({ base: 0x7fffffff, owner: 0x7fffffff, next })
+    })
+
+  // In-world (Aditi, SLua Tideland, 2026-12-14, two runs): fivebot's prim held fivebot's box,
+  // whose prim read next 532480, and read the item as 2147483647, 2147483647, 532480 (base, owner,
+  // next). It gave the box with llGiveInventory to a prim of i doll's that allowed drops. That prim
+  // read 532480, 532480, 532480, and llRezObject took the no-copy item out of its contents.
+  it('gives a prim of another owner a no-copy object item that llRezObject uses up', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    const receiver = await loadLinkset({ world, region: 'home', owner: BUYER, prims: [{ scripts: [{ name: 'receiver', source: { source: `
+      string G = "Gift";
+      string m() { return (string)llGetInventoryPermMask(G, MASK_BASE) + "," + (string)llGetInventoryPermMask(G, MASK_OWNER) + "," + (string)llGetInventoryPermMask(G, MASK_NEXT); }
+      list log;
+      default {
+        state_entry() { llAllowInventoryDrop(TRUE); }
+        touch_start(integer n) {
+          log += m(); llRezObject(G, llGetPos() + <0, 0, 0.6>, ZERO_VECTOR, ZERO_ROTATION, 0); log += llGetInventoryType(G); }
+      }` } }] }] })
+    receiver.scripts.receiver!.start()
+    const giver = await loadLinkset({ world, region: 'home', owner: OWNER, prims: [{
+      objects: { Gift: { prims: [{ permMask: { next: 532480 } }] } },
+      scripts: [{ name: 'giver', source: { source: `list log; default { state_entry() {
+        log += (string)llGetInventoryPermMask("Gift", MASK_BASE) + "," + (string)llGetInventoryPermMask("Gift", MASK_OWNER) + "," + (string)llGetInventoryPermMask("Gift", MASK_NEXT);
+        llGiveInventory("${receiver.linkset.prims[0]!.key}", "Gift"); } }` } }],
+    }] })
+    giver.scripts.giver!.start()
+    giver.linkset.advanceTime(5)
+    receiver.scripts.receiver!.fire('touch_start', { num_detected: 1 })
+    receiver.linkset.advanceTime(5)
+    expect(giver.scripts.giver!.global('log')).toEqual(['2147483647,2147483647,532480'])
+    expect(receiver.scripts.receiver!.global('log')).toEqual(['532480,532480,532480', -1])
+  })
+
+  // In-world (Aditi, SLua Tideland, 2026-12-14, two runs, an LSL and an SLua reader in each prim):
+  // i doll linked a root whose prim read next 532480 to a child that read 557056, took the
+  // linkset and rezzed it. Both prims read 532480 for MASK_NEXT, and base and owner stayed full.
+  it("gives every prim of the owner's own linkset the root's next-owner mask on rez", async () => {
+    const f = await furniture()
+    const { linkset } = await loadLinkset({ world: f.world, region: 'home', owner: OWNER, prims: [{}, {}] })
+    linkset.prims[0]!.permMask = { ...linkset.prims[0]!.permMask, next: 532480 }
+    linkset.prims[1]!.permMask = { ...linkset.prims[1]!.permMask, next: 557056 }
+    const saved = f.world.attemptAvatarTake(f.owner, linkset.prims[0]!).object!
+    seedRlvInventory(f.owner, { sharedRootId: null, entries: [{ id: 'item', kind: 'item', parentId: null, name: 'linkset', object: saved,
+      assetType: 'object', content: makeInventoryItem({ name: 'linkset', type: InventoryType.OBJECT, object: saved }) }] })
+    const rezzed = f.world.attemptAvatarRez(f.owner, 'item', { x: 10, y: 10, z: 20 }).object!
+    for (const prim of rezzed.prims) expect(prim.permMask).toMatchObject({ base: 0x7fffffff, owner: 0x7fffffff, next: 532480 })
   })
 
   it('takes a linkset with a no-copy child prim out of inventory when it is rezzed', async () => {
@@ -301,5 +425,84 @@ describe('taking a copy of a no-copy object', () => {
     expect(take.status).toBe('taken')
     expect(take.object!.prims).toHaveLength(2)
     expect(object.dead).toBe(false)
+  })
+})
+
+describe("rezzing the owner's own item whose masks are narrower than its prims", () => {
+  // https://wiki.secondlife.com/wiki/LlGetObjectPermMask
+  // https://wiki.secondlife.com/wiki/Permission
+  // In-world (Aditi, SLua Tideland, 2026-12-12, two runs each, an LSL and an SLua reader in every
+  // prim): one probe avatar gave the other a box and a notecard with next-owner copy off, the same
+  // with next-owner transfer off, and a notecard with next-owner modify off. The receiver built
+  // objects of their own with them, took each, and rezzed it, took it and rezzed it again.
+  // - Their own box holding the no-copy notecard was taken into a no-copy item: it left inventory
+  //   when rezzed, and inventory refused to copy it. Holding the no-transfer notecard, the item's
+  //   next-owner permissions could not be changed for want of transfer. The box still read
+  //   MASK_BASE and MASK_OWNER 2147483647, group and everyone 0, before the take and after each
+  //   rez, as did a control box and the box holding the no-modify notecard.
+  // - Their own root linked with the no-copy box as its child read 548864 for base and owner in
+  //   both prims while linked, before the take and after each rez. Unlinked after the rez, the
+  //   root read 2147483647 and the child 548864.
+  // - Setting the item's next-owner permissions in inventory gave every prim that MASK_NEXT on
+  //   the rez, wider or narrower than the prims had: a box that read 532480 read 548864 after its
+  //   item was set to next-owner copy off, and 557056 after it was set to modify and transfer off.
+  const PERM_ALL = 0x7fffffff
+  const MOVE_TRANSFER = 532480
+  const masks = (scripts: readonly Script[]) => readAll(scripts.concat().sort((a, b) => a.scriptName.localeCompare(b.scriptName)))
+    .map(row => [row[0], row[2], row[4], row[6], row[8]])
+
+  function rezOwn(f: Furniture, saved: Linkset, permMask: Partial<InventoryItem['permMask']>) {
+    seedRlvInventory(f.owner, { sharedRootId: null, entries: [{ id: 'item', kind: 'item', parentId: null, name: 'box', object: saved,
+      assetType: 'object', content: makeInventoryItem({ name: 'box', type: InventoryType.OBJECT, object: saved,
+        permMask: { base: PERM_ALL, owner: PERM_ALL, group: 0, everyone: 0, next: MOVE_TRANSFER, ...permMask } }) }] })
+    const rez = f.world.attemptAvatarRez(f.owner, 'item', { x: 10, y: 10, z: 20 })
+    expect(rez.status).toBe('rezzed')
+    rez.object!.advanceTime(100)
+    return rez.object!
+  }
+
+  async function ownBox(f: Furniture) {
+    const { linkset } = await loadLinkset({ world: f.world, region: 'home', owner: OWNER, prims: [{ scripts: reader('box') }] })
+    linkset.prims[0]!.permMask = { ...linkset.prims[0]!.permMask, next: MOVE_TRANSFER }
+    return linkset
+  }
+
+  it.each([
+    ['no-copy', PERM_COPY, 548864],
+    ['no-transfer', PERM_TRANSFER, MOVE_TRANSFER],
+  ] as const)("keeps the base and owner masks of a box holding a %s notecard, rezzed by its owner", async (_, bit, next) => {
+    const f = await furniture()
+    const box = await ownBox(f)
+    box.prims[0]!.inventory.push(makeInventoryItem({ name: 'card', type: InventoryType.NOTECARD,
+      permMask: { base: PERM_ALL & ~bit, owner: PERM_ALL & ~bit, group: 0, everyone: 0, next: PERM_ALL & ~bit } }))
+    const saved = f.world.attemptAvatarTake(f.owner, box.prims[0]!).object!
+    const rezzed = rezOwn(f, saved, { owner: PERM_ALL & ~bit, next })
+    expect(masks(rezzed.allScripts())).toEqual(Array(2).fill([PERM_ALL, PERM_ALL, 0, 0, next]))
+    // In-world: only the no-copy item left inventory when it was rezzed.
+    expect(f.owner.viewer.inventory.snapshot().some(entry => entry.id === 'item')).toBe(bit !== PERM_COPY)
+  })
+
+  it('keeps the root of a linkset with a no-copy child at its own masks once unlinked', async () => {
+    const f = await furniture()
+    const { linkset } = await loadLinkset({ world: f.world, region: 'home', owner: OWNER,
+      prims: [{ scripts: reader('a-root') }, { scripts: reader('b-child') }] })
+    linkset.prims[0]!.permMask = { ...linkset.prims[0]!.permMask, next: MOVE_TRANSFER }
+    linkset.prims[1]!.permMask = { ...linkset.prims[1]!.permMask, base: 548864, owner: 548864, next: MOVE_TRANSFER }
+    const saved = f.world.attemptAvatarTake(f.owner, linkset.prims[0]!).object!
+    const rezzed = rezOwn(f, saved, { base: 548864, owner: 548864 })
+    const scripts = rezzed.allScripts().concat()
+    expect(masks(scripts)).toEqual(Array(4).fill([548864, 548864, 0, 0, MOVE_TRANSFER]))
+    rezzed.breakOff(rezzed.prims[1]!)
+    expect(masks(scripts)).toEqual([
+      [PERM_ALL, PERM_ALL, 0, 0, MOVE_TRANSFER], [PERM_ALL, PERM_ALL, 0, 0, MOVE_TRANSFER],
+      [548864, 548864, 0, 0, MOVE_TRANSFER], [548864, 548864, 0, 0, MOVE_TRANSFER],
+    ])
+  })
+
+  it.each([548864, 557056])("gives every prim the item's next-owner mask %i when its owner rezzes it", async (next) => {
+    const f = await furniture()
+    const box = await ownBox(f)
+    const saved = f.world.attemptAvatarTake(f.owner, box.prims[0]!).object!
+    expect(masks(rezOwn(f, saved, { next }).allScripts())).toEqual(Array(2).fill([PERM_ALL, PERM_ALL, 0, 0, next]))
   })
 })

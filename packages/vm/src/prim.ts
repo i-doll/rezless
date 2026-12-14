@@ -516,8 +516,9 @@ export class Prim {
   setStatus(flag: number, value: boolean): void {
     const physical = this.statusFlags & STATUS_PHYSICS
     // In-world, STATUS_CAST_SHADOWS read FALSE after TRUE was set from the root or a child,
-    // and so did STATUS_DIE_ON_NO_REZZER on a server that predates it.
-    if (value) this.statusFlags |= flag & ~(STATUS_CAST_SHADOWS | STATUS_DIE_ON_NO_REZZER)
+    // and STATUS_DIE_ON_NO_REZZER read FALSE after TRUE was set in a worn object.
+    const ignored = STATUS_CAST_SHADOWS | (this.linkset?.attachment ? STATUS_DIE_ON_NO_REZZER : 0)
+    if (value) this.statusFlags |= flag & ~ignored
     else this.statusFlags &= ~flag
     if (this.volumeDetect) this.statusFlags |= STATUS_PHANTOM
     if ((this.statusFlags & STATUS_PHYSICS) !== physical) this.linkset?.recountScripts()

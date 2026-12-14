@@ -159,7 +159,7 @@ function rez(ctx: CallContext, name: string, o: Options): string {
   if (item.type !== InventoryType.OBJECT || !stored?.prims.length) return key
   const origin = ctx.prim.regionPosition()
   const reach = 10 + Math.hypot(ctx.prim.params.size.x, ctx.prim.params.size.y, ctx.prim.params.size.z) / 2
-  if (Math.hypot(o.position.x - origin.x, o.position.y - origin.y, o.position.z - origin.z) > reach) return NULL_KEY
+  if (Math.hypot(o.position.x - origin.x, o.position.y - origin.y, o.position.z - origin.z) > reach) return ''
   const copyable = !!(item.permMask.owner & C.PERM_COPY)
   if (!copyable) {
     ctx.prim.inventory.splice(ctx.prim.inventory.indexOf(item), 1)
@@ -204,6 +204,7 @@ function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey,
     if (o.flags & C.REZ_FLAG_PHYSICAL) root.setStatus(C.STATUS_PHYSICS, true)
     if (o.flags & C.REZ_FLAG_PHANTOM) root.setStatus(C.STATUS_PHANTOM, true)
     if (o.flags & C.REZ_FLAG_BLOCK_GRAB_OBJECT) root.setStatus(C.STATUS_BLOCK_GRAB_OBJECT, true)
+    if (o.flags & C.REZ_FLAG_DIE_ON_NO_REZZER) root.setStatus(C.STATUS_DIE_ON_NO_REZZER, true)
     root.params.tempOnRez ||= !!(o.flags & C.REZ_FLAG_TEMP)
   }
   if (o.locks) {
@@ -254,7 +255,8 @@ function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey,
   object.rootPlaced()
   for (const script of ctx.prim.scripts) {
     if (script.running) ctx.linkset.clock.schedule(script, ctx.linkset.clock.now, 'object_rez', { id: key })
-  }
+  }  const rezzer = ctx.prim.linkset
+  if (root.statusFlags & C.STATUS_DIE_ON_NO_REZZER && (!rezzer || rezzer.dead || !rezzer.peers.includes(rezzer))) object.orphaned()
 }
 
 function legacy(atRoot: boolean): BuiltinImpl {
