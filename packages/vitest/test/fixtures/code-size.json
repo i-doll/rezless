@@ -496,6 +496,7 @@
     ["packages/vitest/test/json-reader/empty-members.lsl",18814],
     ["packages/vitest/test/json-reader/objects-and-arrays.lsl",22362],
     ["packages/vitest/test/json-reader/strings-brackets-numbers.lsl",25606],
+    ["packages/vitest/test/json-reader/whitespace-and-writes.lsl",15136],
     ["packages/vm/test/slua-conformance/fixtures/accessors.lsl",4388],
     ["packages/vm/test/slua-conformance/fixtures/add.lsl",4388],
     ["packages/vm/test/slua-conformance/fixtures/ares_type.lsl",5412],

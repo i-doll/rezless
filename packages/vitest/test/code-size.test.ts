@@ -234,9 +234,8 @@ describe('the memory an LSL script starts with', () => {
   })
 
   // Each was measured whole but idle: its default state renamed, with one in front that only reports.
-  // json-reader/whitespace-and-writes.lsl is left out. It read 15136 in-world, 6 bytes more than here:
-  // it has a tab in a string, which Second Life makes four spaces. So is experience-kv/visitor-counter.lsl,
-  // which wasn't measured: it has a global of the name the old default state gets.
+  // experience-kv/visitor-counter.lsl is left out. It wasn't measured: it has a global of the name the old
+  // default state gets.
   it.each(measured.files)('%s', async (file, bytes) => {
     const source = readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8')
     const at = parse(source, file).script.states[0]!.loc.offset
