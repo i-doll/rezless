@@ -233,6 +233,22 @@ describe('an LSL handler asleep when its object is copied', () => {
     expect(() => made.linkset.copy()).toThrow('cannot copy the sleeping handler: a second run does not reach its sleep')
   })
 
+  // The copy has run the handler up to its sleep by then, and has the list the handler set.
+  it.each([
+    ['another list', 'g = [1]; h = [2];', '2'],
+    ['a list of another type', 'g = [1]; h = [1.0];', '1.000000'],
+    ['another vector', 'g = [<(float)"inf", 0.0, 0.0>]; h = [<(float)"nan", 0.0, 0.0>];', '<NaN, 0.000000, 0.000000>'],
+  ])('copies what a test put in a global while the handler slept: %s', async (_, lists, said) => {
+    const f = await fixture()
+    const made = await make(f, `list g; list h; default { touch_start(integer n) { ${lists} llSleep(10.0); llOwnerSay((string)g); } }`)
+    queue(f, made.script, 'touch_start', touched)
+    made.linkset.advanceTime(500)
+    made.script.setGlobal('g', made.script.global('h'))
+    const copied = made.linkset.copy({ world: f.world, region: 'home' })
+    made.linkset.advanceTime(11_000)
+    expect([made.script, copied.allScripts()[0]!].map((s) => s.chat.map((c) => c.text))).toEqual([[said], [said]])
+  })
+
   // In-world: a sleep did not run down while a worn object was in inventory (see the detach
   // test below). A copy rezzed from the detached object's item has the same sleep left.
   it('has the sleep left that a detached object went into inventory with', async () => {

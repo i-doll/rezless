@@ -170,11 +170,14 @@ export function concatLists(...lists: ReadonlyArray<LslValue>[]): ReadonlyArray<
 
 /** Whether two lists have the same elements, of the same types. */
 export function sameList(a: ReadonlyArray<LslValue>, b: ReadonlyArray<LslValue>): boolean {
-  return a.length === b.length && a.every((v, i) => {
-    const w = b[i]!
-    const same = typeof v === 'object' ? JSON.stringify(v) === JSON.stringify(w) : Object.is(v, w)
-    return same && listElementType(a, i) === listElementType(b, i)
-  })
+  return a.length === b.length && a.every((v, i) => sameValue(v, b[i]!) && listElementType(a, i) === listElementType(b, i))
+}
+
+/** Whether two elements are the same, a vector's or rotation's parts one by one. */
+function sameValue(a: LslValue, b: LslValue): boolean {
+  if (typeof a !== 'object' || typeof b !== 'object') return Object.is(a, b)
+  const parts: number[] = Object.values(b)
+  return Object.values(a).every((n, i) => Object.is(n, parts[i]))
 }
 
 /** `list` again, each element through `copy`, with its element types, starting texts and room. */
