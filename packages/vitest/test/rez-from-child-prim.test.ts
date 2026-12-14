@@ -112,7 +112,10 @@ it('treats the whole rezzing linkset as family', async () => {
 // without a collision event; unflagged objects rezzed the same way raised collision_start. After
 // the unlink, llDerezObject returned 1 from the unlinked prim for its object and 0 from the old
 // root, and 1 from the old root for the root's object and 0 from the unlinked prim (two runs,
-// LSL Mono and SLua).
+// LSL Mono and SLua). OBJECT_REZZER_KEY read the unlinked prim's key after the unlink in one SLua
+// run only; the wiki's llGetObjectDetails caveats cover delinked prims on servers before
+// 17.11.11.510664 only and don't say what an object's rezzer key reads after its rezzing prim is
+// unlinked.
 it('keeps family and the rezzing prim after the rezzing prim is unlinked', async () => {
   const f = await fixture()
   const fromRoot = f.rez(f.root, C.REZ_FLAG_NO_COLLIDE_FAMILY)
