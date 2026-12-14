@@ -127,6 +127,11 @@ export interface InventoryItem {
   /** Virtual ms timestamp (relative to the linkset clock) when added. */
   acquireTimeMs: number
   permMask: PermMask
+  /**
+   * An object item whose next-owner permissions its owner changed in inventory. Rezzed or worn
+   * by that owner, every prim takes the item's next-owner mask; otherwise each takes its root's.
+   */
+  nextOwnerEdited?: boolean
   /** Set when type === INVENTORY_SCRIPT. */
   script?: import('./script.js').Script
   /** Set when type === INVENTORY_NOTECARD. */
@@ -188,6 +193,7 @@ export function makeInventoryItem(
     acquireTimeMs: partial.acquireTimeMs ?? 0,
     permMask: partial.permMask ?? { ...DEFAULT_PERMS, next: partial.object?.prims[0]?.permMask.next ?? DEFAULT_PERMS.next },
   }
+  if (partial.nextOwnerEdited !== undefined) item.nextOwnerEdited = partial.nextOwnerEdited
   if (partial.script !== undefined) item.script = partial.script
   if (partial.notecardLines !== undefined) item.notecardLines = partial.notecardLines
   if (partial.hasEmbeddedItems !== undefined) item.hasEmbeddedItems = partial.hasEmbeddedItems

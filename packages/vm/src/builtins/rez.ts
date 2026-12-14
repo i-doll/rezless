@@ -172,7 +172,8 @@ function rez(ctx: CallContext, name: string, o: Options): string {
       ...(ctx.linkset.world ? { world: ctx.linkset.world } : {}),
       ...(ctx.linkset.region !== undefined ? { region: ctx.linkset.region } : {}),
     },
-    rezzerKey: ctx.linkset.prims[0]!.key,
+    rezzerKey: ctx.prim.key,
+    rezzerRootKey: ctx.linkset.prims[0]!.key,
     inherited: o.inherit ? { ...ctx.linkset.rez?.velocity ?? ctx.linkset.world?.sensorProperties.get(ctx.linkset)?.velocity ?? ZERO_VECTOR } : undefined,
   }
   const hold = rezHoldFor(ctx.linkset, item.name)
@@ -189,11 +190,12 @@ interface Call {
   copyable: boolean
   copy: LinksetOptions
   rezzerKey: string
+  rezzerRootKey: string
   inherited: Vector | undefined
 }
 
 /** Make the object a rez call asked for, start it, or let `hold` start it, and tell the rezzer's scripts. */
-function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey, inherited }: Call, o: Options, hold?: RezHold): void {
+function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey, rezzerRootKey, inherited }: Call, o: Options, hold?: RezHold): void {
   const object = stored.copy(copy, ctx.linkset)
   const root = object.prims[0]!
   root.key = key
@@ -217,7 +219,7 @@ function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey,
   const scale = Math.max(1, Math.abs(velocity.x) / 200, Math.abs(velocity.y) / 200, Math.abs(velocity.z) / 200)
   velocity = root.statusFlags & C.STATUS_PHYSICS ? { x: velocity.x / scale, y: velocity.y / scale, z: velocity.z / scale } : { ...ZERO_VECTOR }
   object.rez = {
-    rezzer: ctx.prim, rezzerKey, item,
+    rezzer: ctx.prim, rezzerKey, rezzerRootKey, item,
     copyable, flags: o.flags ?? 0,
     velocity, acceleration: o.acceleration, accelerationLocal: o.accelerationLocal,
   }
@@ -295,7 +297,7 @@ export const llDerezObject: BuiltinImpl = (ctx, args) => {
   if (![C.DEREZ_DIE, C.DEREZ_MAKE_TEMP, C.DEREZ_TO_INVENTORY].includes(mode)) return 0
   const target = ctx.linkset.peers.find(l => !l.dead && l.prims[0]?.key.toLowerCase() === id && l.region === ctx.linkset.region)
   const provenance = target?.rez
-  if (!target || !provenance || !provenance.copyable || target.owner !== ctx.linkset.owner || provenance.rezzerKey !== ctx.linkset.prims[0]!.key) return 0
+  if (!target || !provenance || !provenance.copyable || target.owner !== ctx.linkset.owner || provenance.rezzerKey !== ctx.prim.key) return 0
   if (mode === C.DEREZ_MAKE_TEMP) {
     // Turning temporary makes the region count the scripts again, as PRIM_TEMP_ON_REZ does.
     if (!target.prims[0]!.params.tempOnRez) target.recountScripts()

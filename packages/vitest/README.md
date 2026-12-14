@@ -511,8 +511,9 @@ size-dependent reach, placement and parameter rules. `llDerezObject` removes an
 object, marks it temporary, or saves it back into its source inventory item.
 An inventory item that isn't an object rezzes nothing and says nothing, though
 `llRezObjectWithParams` still returns a key; a notecard that was never saved
-fails like a missing object. Only the original rezzer can derez its copyable
-objects. Saved objects retain script globals, LSL state, listeners and timers.
+fails like a missing object. Only the prim whose script rezzed a copyable
+object can derez it, also after that prim is unlinked, and `OBJECT_REZZER_KEY`
+reads that prim's key. Saved objects retain script globals, LSL state, listeners and timers.
 Save objects between handlers; suspended handler continuations are not restored.
 
 `llGetVel` reads initial velocity unless a physics fixture overrides it;
@@ -532,8 +533,10 @@ collision flags act on collisions a test fires. An object rezzed with
 avatar or the ground, before its handler runs and whatever its collision
 filter; one that detects volume is not deleted. `REZ_FLAG_NO_COLLIDE_OWNER` hides
 collisions with the owner. `REZ_FLAG_NO_COLLIDE_FAMILY` on either of two objects
-from one rezzer hides their collisions with each other, and on a rezzer or an
-object it rezzed hides their collisions with each other. A hidden collision
+rezzed by one object, from any of its prims, hides their collisions with each
+other, and on a rezzer or an object it rezzed hides their collisions with each
+other. An object rezzed by a child prim stays family with the old root, with the
+root's objects and with that prim after the prim is unlinked. A hidden collision
 deletes nothing.
 An object rezzed with `REZ_FLAG_DIE_ON_NO_REZZER`, or one that sets
 `STATUS_DIE_ON_NO_REZZER`, is deleted when the object that rezzed it dies, is
@@ -1475,7 +1478,8 @@ sitting on the object is stood up either way. Worn objects, a take of an object 
 owner, a copy of one that everyone may not copy (prims and contents), a copy of one the owner
 can't copy (a prim or anything in a prim's contents), and a take of the seat the avatar sits on
 are `unsupported`: no viewer offers that Take. A copy taken by another avatar is theirs, with
-next-owner permissions, and the original's scripts get `changed(CHANGED_OWNER)`, or one
+next-owner permissions, and an item in its contents that they can't both copy and transfer no
+longer lets everyone copy it. The original's scripts get `changed(CHANGED_OWNER)`, or one
 `changed(CHANGED_LINK | CHANGED_OWNER)` when the copy stood up an avatar sitting on it. The
 refusals follow the viewers' menu code. Firestorm RLVa 2.4.2 blocks both under `interact`, and
 under `fartouch` when the prim's center is past the reach and the clicked point (`offset` from
@@ -1554,12 +1558,15 @@ buyer should get. The take and the rez go through the avatars' viewers, so RLV r
 A copyable item stays in the buyer's inventory and can be rezzed again. A no-copy item leaves
 their inventory when it is rezzed, so a second rez of it returns `unsupported` with reason
 `item`. The item is no-copy when the buyer can't copy it, one of the object's prims, or anything in
-a prim's contents. An item seeded with its own masks (`content`) gives every prim of the rezzed
-object the item's next-owner mask. When the saved object belongs to someone other than the avatar
-rezzing it, the item's base and owner masks also limit each prim's. Rezzed by its owner, each prim
-keeps its own base and owner masks, even when the item is no-copy because of something in its
-contents. Wearing the item with an RLV command applies its masks the same way, and the worn prims
-keep them through a detach and a later rez. An item seeded without its own masks leaves every
+a prim's contents. An item seeded with its own masks (`content`) applies them to the rezzed object.
+When the saved object belongs to someone other than the avatar rezzing it, the item's base and
+owner masks limit each prim's, and every prim gets the item's next-owner mask. Rezzed by its owner,
+each prim keeps its own base and owner masks, even when the item is no-copy because of something in
+its contents. The owner's own item gives every prim its next-owner mask when
+`content.nextOwnerEdited` is set, as when the owner changed the item's next-owner permissions in
+inventory, and the root prim's next-owner mask otherwise, as for an item left as taken or a Take
+Copy of another avatar's object. Wearing the item with an RLV command applies its masks the same
+way, and the worn prims keep them through a detach and a later rez. An item seeded without its own masks leaves every
 prim's masks as they were saved.
 
 ### Avatar movement restrictions

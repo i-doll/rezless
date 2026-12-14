@@ -177,7 +177,12 @@ export function attemptAvatarTake(world: World, avatar: WorldAvatar, prim: Prim,
   const object = linkset.copy({ owner: avatar.key })
   for (const prim of object.prims) {
     prim.permMask = nextOwnerMask(prim.permMask)
-    for (const item of prim.inventory) Object.assign(item, forNextOwner(item))
+    for (const item of prim.inventory) {
+      Object.assign(item, forNextOwner(item))
+      // In-world: in the taker's copy, llGetInventoryPermMask read everyone 0 for a notecard they
+      // couldn't transfer and for scripts they couldn't copy; the other items kept everyone copy.
+      if (!(item.permMask.owner & PERM_COPY && item.permMask.owner & PERM_TRANSFER)) item.permMask = { ...item.permMask, everyone: item.permMask.everyone & ~PERM_COPY }
+    }
   }
   // In-world: the original's scripts got changed(CHANGED_OWNER) when another avatar took a copy,
   // after the events already waiting, and still read their old owner. A copy taken by the owner
@@ -274,16 +279,19 @@ function ownerCanCopy(linkset: Linkset): boolean {
  * In-world: every prim of a linkset rezzed from a gift read the item's base and owner masks,
  * copyable or not (no-copy, full, no-modify and no-transfer gifts), and kept them after unlinking.
  * A worn gift read them while worn, and again when rezzed after a detach. Rezzed by the owner who
- * took it, each prim kept its own base and owner masks, even from a no-copy or no-transfer item.
- * Either way every prim read the item's next-owner mask.
+ * took it, each prim kept its own base and owner masks, even from a no-copy or no-transfer item,
+ * and read the item's next-owner mask if they had changed it in inventory. An item left as taken,
+ * a Take Copy of another owner's object included, gave every prim the root's next-owner mask, even
+ * when the item's was narrower because of its contents.
  */
 export function applyItemMasks(object: Linkset, saved: Linkset, item: RlvInventoryEntry, avatar: WorldAvatar) {
   if (!item.content) return
   const { base, owner, next } = item.content.permMask
   const gift = saved.owner.toLowerCase() !== avatar.key.toLowerCase()
+  const ownNext = item.content.nextOwnerEdited ? next : saved.prims[0]?.permMask.next ?? next
   for (const prim of object.prims) prim.permMask = gift
     ? { ...prim.permMask, base: prim.permMask.base & base, owner: prim.permMask.owner & owner, next }
-    : { ...prim.permMask, next }
+    : { ...prim.permMask, next: ownNext }
 }
 
 /**
