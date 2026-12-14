@@ -535,8 +535,8 @@ filter; one that detects volume is not deleted. `REZ_FLAG_NO_COLLIDE_OWNER` hide
 collisions with the owner. `REZ_FLAG_NO_COLLIDE_FAMILY` on either of two objects
 rezzed by one object, from any of its prims, hides their collisions with each
 other, and on a rezzer or an object it rezzed hides their collisions with each
-other. An object rezzed by a child prim stays family with the old root and with
-that prim after the prim is unlinked. A hidden collision
+other. An object rezzed by a child prim stays family with the old root, with the
+root's objects and with that prim after the prim is unlinked. A hidden collision
 deletes nothing.
 `REZ_FLAG_DIE_ON_NO_REZZER` and `STATUS_DIE_ON_NO_REZZER` compile but do
 nothing, and the status reads `FALSE`. The grid where they were measured had a

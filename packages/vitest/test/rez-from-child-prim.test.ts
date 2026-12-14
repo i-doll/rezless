@@ -88,13 +88,14 @@ it('treats objects rezzed by different prims of one linkset as family', async ()
   expect([seen(falling), seen(resting)]).toEqual([[], []])
   const plain = f.rez(f.root), dropped = f.rez(f.child, C.REZ_FLAG_PHYSICAL)
   hit(dropped, plain.prims[0]!.key)
-  expect(seen(dropped)).toEqual([plain.prims[0]!.key])
+  hit(plain, dropped.prims[0]!.key)
+  expect([seen(dropped), seen(plain)]).toEqual([[plain.prims[0]!.key], [dropped.prims[0]!.key]])
 })
 
 // In-world: no-collide-family objects rezzed by the child prim came to rest on the root prim and on
 // the child prim without a collision event in either; one rezzed by the root came to rest on the
 // child prim the same way. An unflagged object rezzed by the child prim raised collision_start on
-// landing on the root prim, in its own script and in the root's.
+// landing on the root prim.
 it('treats the whole rezzing linkset as family', async () => {
   const f = await fixture()
   const fromChild = f.rez(f.child, FAMILY), fromRoot = f.rez(f.root, FAMILY), plain = f.rez(f.child, C.REZ_FLAG_PHYSICAL)
@@ -115,12 +116,14 @@ it('keeps family and the rezzing prim after the rezzing prim is unlinked', async
   const f = await fixture()
   const fromRoot = f.rez(f.root, C.REZ_FLAG_NO_COLLIDE_FAMILY)
   const [sibling, onRoot, onChild, kept] = [f.rez(f.child, FAMILY), f.rez(f.child, FAMILY), f.rez(f.child, FAMILY), f.rez(f.child)]
+  const plainRest = f.rez(f.root), plainDrop = f.rez(f.child, C.REZ_FLAG_PHYSICAL)
   f.rezzer.breakOff(f.childPrim)
   expect(f.childPrim.linkset).not.toBe(f.rezzer)
   hit(sibling, fromRoot.prims[0]!.key)
   hit(onRoot, f.rootPrim.key)
   hit(onChild, f.childPrim.key)
-  expect([seen(sibling), seen(onRoot), seen(onChild)]).toEqual([[], [], []])
+  hit(plainDrop, plainRest.prims[0]!.key)
+  expect([seen(sibling), seen(onRoot), seen(onChild), seen(plainDrop)]).toEqual([[], [], [], [plainRest.prims[0]!.key]])
   expect(f.rezzerOf(f.root, kept)).toBe(f.childPrim.key)
   expect([f.derez(f.root, kept), f.derez(f.child, kept)]).toEqual([0, 1])
 })
