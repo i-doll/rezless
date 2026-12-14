@@ -948,7 +948,7 @@ export class World {
   }
 
   private readonly arrivals = new WeakMap<WorldAvatar, { bits: number }>()
-  private readonly departures = new WeakMap<WorldAvatar, Map<string, { info: number, until: number, position: Vector, rotation: Rotation }>>()
+  private readonly departures = new WeakMap<WorldAvatar, Map<string, { info: number, animation: string, until: number, position: Vector, rotation: Rotation }>>()
 
   /** @internal Transient llGetAgentInfo bits seen as "Init" while departing `region` (0.04-0.41 s, modeled as 200 ms, keeping AGENT_FLYING and llGetAgentSize), or undefined. */
   departingAvatarInfo(avatar: WorldAvatar, region: string): number | undefined {
@@ -956,7 +956,12 @@ export class World {
     return departure && this.clock.now < departure.until && avatar.region !== region ? departure.info : undefined
   }
 
-  /** @internal Whether `avatar` has ever teleported out of `region`. */
+  /** @internal What llGetAnimation reads while `avatar` departs `region`: "Init" after a teleport, its seated state when carried. */
+  departingAvatarAnimation(avatar: WorldAvatar, region: string): string | undefined {
+    return this.departingAvatarInfo(avatar, region) === undefined ? undefined : this.departures.get(avatar)!.get(region)!.animation
+  }
+
+  /** @internal Whether `avatar` has ever teleported or been carried out of `region`. */
   hasLeft(avatar: WorldAvatar, region: string | undefined): boolean {
     return region !== undefined && !!this.departures.get(avatar)?.has(region)
   }
@@ -1007,17 +1012,30 @@ export class World {
     }
   }
 
+  private depart(avatar: WorldAvatar, to: string, info: number, animation: string): void {
+    let departures = this.departures.get(avatar)
+    if (!departures) this.departures.set(avatar, departures = new Map())
+    departures.set(avatar.region, { info, animation, until: this.clock.now + 200, position: { ...avatar.position }, rotation: { ...avatar.rotation } })
+    this.leave(avatar, avatar.region, to)
+  }
+
+  /**
+   * @internal `avatar`'s seat is about to carry it over a border into `to`. The region it leaves
+   * keeps it as after a teleport, but for that moment reads it seated, not on the object, still in its animation.
+   */
+  carryAvatar(avatar: WorldAvatar, to: string): void {
+    if (avatar.region === to) return
+    this.depart(avatar, to, avatar.info & ~AGENT_ON_OBJECT, this.animationState(avatar) ?? '')
+    moveRegionAnimations(this.clock, avatar.region, to, avatar.key)
+  }
+
   /** @internal A teleport: stand the avatar, move it with its animations, and let it fall unless it flies. */
   relocateAvatar(avatar: WorldAvatar, region: string, position: Vector): void {
     this.unseat(avatar, null)
     this.avatarCameras.delete(avatar)
     moveRegionAnimations(this.clock, avatar.region, region, avatar.key)
     if (avatar.region !== region) {
-      let departures = this.departures.get(avatar)
-      if (!departures) this.departures.set(avatar, departures = new Map())
-      departures.set(avatar.region, { info: avatar.info & ~CLEARED_ON_DEPARTURE, until: this.clock.now + 200,
-        position: { ...avatar.position }, rotation: { ...avatar.rotation } })
-      this.leave(avatar, avatar.region, region)
+      this.depart(avatar, region, avatar.info & ~CLEARED_ON_DEPARTURE, 'Init')
       this.arrive(avatar)
     }
     avatar.region = region

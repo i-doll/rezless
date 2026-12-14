@@ -897,6 +897,7 @@ export class Linkset {
   private crossInto(name: string, position: Vector): void {
     this.crossing?.()
     this.crossing = undefined
+    for (const avatar of this.sitters()) this.world!.carryAvatar(avatar, name)
     this.rezRegion = name
     const root = this.prims[0]!, from = root.params.position
     root.keyframedMotion?.moveBy({ x: position.x - from.x, y: position.y - from.y, z: position.z - from.z })

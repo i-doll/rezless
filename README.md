@@ -609,6 +609,7 @@ An object rezzed more than 1 m past the edge does the same: it is rezzed there i
 the rezzer's region, gets `on_rez` there, and then crosses or goes off-world.
 Avatars seated on a crossing object go with it. Their attachments' scripts lose
 their URLs too and get `changed(CHANGED_REGION)` after the object's scripts.
+The region they leave keeps reading them for a while, as after a teleport.
 
 A third argument to `addRegion` sets what scripts read about the region:
 `flags`, `agentCount`, `fps` (a finite number from 0, default 45),
