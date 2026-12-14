@@ -87,7 +87,7 @@ const bare = (e: Expression): boolean => e.kind === 'PrintExpression' && !e.pare
 const isText = (t: Ty): boolean => t === 'string' || t === 'key'
 
 /** Result type of `l op r`, or null when SL rejects the operand types. */
-function binaryType(op: BinaryOp, l: Ty, r: Ty): Ty | null {
+export function binaryType(op: BinaryOp, l: Ty, r: Ty): Ty | null {
   if (l === 'unknown' || r === 'unknown') return 'unknown'
   if (l === 'void' || r === 'void') return null
   const numeric = (): Ty | null =>

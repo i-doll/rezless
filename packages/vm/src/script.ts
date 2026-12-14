@@ -1125,7 +1125,11 @@ export class Script {
       this.slua.setGlobal(name, value, inferred)
       return
     }
-    this.globals.set(name, { type: inferred, value } as EvalResult)
+    const set = { type: inferred, value } as EvalResult
+    this.globals.set(name, set)
+    // A copy made while the handler sleeps runs it again, and then needs this at the same place.
+    const run = (this.task ?? this.stepping)?.lsl
+    run?.sets.push({ call: run.journal.names.length, name, value: set })
   }
 
   /**
@@ -1764,46 +1768,57 @@ export class Script {
   }
 
   private begin(handler: EventHandler, args: ReadonlyArray<EvalResult>, payload: Record<string, unknown>): void {
-    const globals = this.globalValues()
     const lsl: LslRun = {
       handler, args, payload,
       state: this.state.currentState,
-      globals,
-      asleep: globals,
+      globals: this.globalValues(),
+      sets: [],
       journal: { names: [], results: [], replayed: 0 },
     }
+    this.state.memory.lists.handlerStarts()
     this.step({ run: this.runHandler(handler.name, () => this.runHandlerChain(handler, args, lsl.journal), payload), startedAt: this.now, wakeAt: 0, lsl })
   }
 
   /**
    * Give `copy` the handler this script is asleep in, asleep at the same place. The copy runs
    * the handler again from the state it started in, taking each builtin's result from the
-   * journal instead of calling it, so nothing is said or done twice. Returns the copy's lists,
-   * which the handler's locals may hold too.
+   * journal instead of calling it, so nothing is said or done twice, and setting what a test set
+   * at the same places. Returns the copy's lists, which the handler's locals may hold too.
    */
   private carrySleepingHandler(copy: Script, task: Task & { lsl: LslRun }): ListCopies {
-    const { handler, args, state } = task.lsl
+    const { handler, args, state, sets, journal } = task.lsl
     // The copy gets the event's data, not the host's bookkeeping for the original's delivery.
     const payload = eventData(handler.name, task.lsl.payload)
     const lists: ListCopies = new Map()
     const globals = copyGlobals(task.lsl.globals, lists)
     copy.globals.restore(globals)
     copy.state.currentState = state
-    const lsl: LslRun = { ...task.lsl, payload, globals, journal: { names: [...task.lsl.journal.names], results: [...task.lsl.journal.results], replayed: 0 } }
+    // The nth new list that the handler's variables held is the nth one in the second run, too.
+    const wanted = new Map<number | undefined, ReadonlyArray<LslValue>>()
+    for (const { value } of [...sets.map((set) => set.value), ...this.globalValues()]) {
+      if (Array.isArray(value)) wanted.set(this.state.memory.lists.arrivalOf(value), value)
+    }
+    const { lists: held } = copy.state.memory
+    held.handlerStarts()
+    held.onArrival = (again, number) => {
+      const list = wanted.get(number)
+      if (list && sameList(list, again)) lists.set(list, again)
+    }
+    const lsl: LslRun = { ...task.lsl, payload, globals, sets: [], journal: { names: [...journal.names], results: [...journal.results], replayed: 0 } }
+    lsl.journal.passed = (call) => {
+      for (let set = sets[lsl.sets.length]; set && set.call <= call; set = sets[lsl.sets.length]) {
+        const value = copyGlobals([set.value], lists)[0]!
+        copy.globals.set(set.name, value)
+        lsl.sets.push({ ...set, value })
+      }
+    }
     const run = copy.runHandler(handler.name, () => copy.runHandlerChain(handler, args, lsl.journal), payload)
-    // Only a global changed from outside while the handler slept can end the second run early.
+    // Only an array that a test changed in place while the handler slept can end the second run early.
     if (run.next().done || lsl.journal.replayed < lsl.journal.results.length) {
       throw new Error('cannot copy the sleeping handler: a second run does not reach its sleep')
     }
-    lsl.asleep = copy.globalValues()
-    // The second run made the handler's lists again, unless a global changed from outside in an earlier sleep.
-    const made = new Set(lists.values())
-    lsl.asleep.forEach(({ value: again }, i) => {
-      const { value } = task.lsl.asleep[i]!
-      if (!Array.isArray(value) || !Array.isArray(again) || lists.has(value) || made.has(again) || !sameList(value, again)) return
-      lists.set(value, again)
-      made.add(again)
-    })
+    held.onArrival = undefined
+    lsl.journal.passed = undefined
     copy.task = { run, lsl, ...this.sleepIn(copy, task) }
     return lists
   }
@@ -1834,7 +1849,6 @@ export class Script {
       if (!outer) this.state.lifecycle.reset = false
     }
     if (!r.done) {
-      if (task.lsl) task.lsl.asleep = this.globalValues()
       this.task = { ...task, wakeAt: r.value.until, busy: r.value.busy === true, ...(r.value.busy && { spunUntil: r.value.until }) }
       this.linkset.clock.releaseAtWake(this, task.startedAt, queued)
       return
@@ -2313,8 +2327,8 @@ interface LslRun {
   /** The state and the globals the handler started in. */
   readonly state: string
   readonly globals: ReadonlyArray<EvalResult>
-  /** What the globals held when the handler last fell asleep. */
-  asleep: ReadonlyArray<EvalResult>
+  /** What a test set globals to since then, each with the number of the call that was running or asleep. */
+  readonly sets: Array<{ readonly call: number; readonly name: string; readonly value: EvalResult }>
   readonly journal: Journal
 }
 

@@ -211,26 +211,62 @@ describe('an LSL handler asleep when its object is copied', () => {
     expect(completed).toBe(1)
   })
 
-  // Only the host can do this: a script cannot change its own globals while it sleeps. The copy
-  // would take another path through the handler than the original did, so it is refused.
-  it('refuses to copy a sleeping handler whose globals a test changed under it', async () => {
+  // Only the host can do this: a script cannot change its own globals while it sleeps. The copy gets the new value at the
+  // same place, so it takes the same path through the handler.
+  it.each([
+    ['sleep longer', 'llSleep(1.0); if (g) llSleep(10.0); llOwnerSay("after"); llSleep(5.0);', ['after']],
+    ['not end early', 'llSleep(1.0); if (!g) return; llSleep(5.0); llOwnerSay("after");', ['after']],
+    ['say something else', 'llSleep(1.0); integer i = g; llSleep(5.0); llOwnerSay((string)i);', ['7']],
+  ])('copies a sleeping handler that a test made %s', async (_, body, said) => {
     const f = await fixture()
-    const made = await make(f, `integer g; default { touch_start(integer n) { llSleep(1.0); if (g) llSleep(10.0); llOwnerSay("after"); llSleep(5.0); } }`)
+    const made = await make(f, `integer g; default { touch_start(integer n) { ${body} } }`)
     queue(f, made.script, 'touch_start', touched)
     made.linkset.advanceTime(500)
     made.script.setGlobal('g', 7)
     made.linkset.advanceTime(1_000)
-    expect(() => made.linkset.copy()).toThrow('cannot copy the sleeping handler: it called llSleep where a second run calls llOwnerSay')
+    const copied = made.linkset.copy({ world: f.world, region: 'home' })
+    made.linkset.advanceTime(20_000)
+    expect([made.script, copied.allScripts()[0]!].map((s) => s.chat.map((c) => c.text))).toEqual([said, said])
   })
 
-  it('refuses to copy a sleeping handler that a changed global would end early', async () => {
+  it('copies a sleeping handler whose global a mock set', async () => {
     const f = await fixture()
-    const made = await make(f, `integer g; default { touch_start(integer n) { llSleep(1.0); if (!g) return; llSleep(5.0); } }`)
+    const made = await make(f, `integer g; default { touch_start(integer n) { llSetText("", ZERO_VECTOR, 0.0); integer i = g; llResetTime(); integer j = g; llSleep(5.0); llOwnerSay((string)i + (string)j); } }`)
+    made.script.mock('llResetTime', () => { made.script.setGlobal('g', 7) })
     queue(f, made.script, 'touch_start', touched)
     made.linkset.advanceTime(500)
-    made.script.setGlobal('g', 7)
-    made.linkset.advanceTime(1_000)
-    expect(() => made.linkset.copy()).toThrow('cannot copy the sleeping handler: a second run does not reach its sleep')
+    const copied = made.linkset.copy({ world: f.world, region: 'home' })
+    made.linkset.advanceTime(20_000)
+    expect([made.script, copied.allScripts()[0]!].map((s) => s.chat.map((c) => c.text))).toEqual([['07'], ['07']])
+  })
+
+  // A test can also change an array of its own that a global holds, and the script can't tell when.
+  it('copies what a sleeping handler made from an array that a test has changed since', async () => {
+    const f = await fixture()
+    const made = await make(f, `list g; list h; default { touch_start(integer n) { h = g + [3]; llSleep(5.0); llOwnerSay(llList2CSV(g) + "; " + llList2CSV(h)); } }`)
+    const own = [1]
+    made.script.setGlobal('g', own)
+    queue(f, made.script, 'touch_start', touched)
+    made.linkset.advanceTime(500)
+    own.push(2)
+    const copied = made.linkset.copy({ world: f.world, region: 'home' })
+    made.linkset.advanceTime(20_000)
+    expect([made.script, copied.allScripts()[0]!].map((s) => s.chat.map((c) => c.text))).toEqual([['1, 2; 1, 3'], ['1, 2; 1, 3']])
+  })
+
+  // The copy would take another path through the handler than the original did, so it is refused.
+  it.each([
+    ['take another path', 'if (g == []) llOwnerSay("empty"); llSleep(5.0);', 'it called llOwnerSay where a second run calls llSleep'],
+    ['end early', 'if (g != []) return; llSleep(5.0);', 'a second run does not reach its sleep'],
+  ])('refuses to copy a sleeping handler that a changed array would make %s', async (_, body, why) => {
+    const f = await fixture()
+    const made = await make(f, `list g; default { touch_start(integer n) { ${body} } }`)
+    const own: number[] = []
+    made.script.setGlobal('g', own)
+    queue(f, made.script, 'touch_start', touched)
+    made.linkset.advanceTime(500)
+    own.push(7)
+    expect(() => made.linkset.copy()).toThrow(`cannot copy the sleeping handler: ${why}`)
   })
 
   // The copy has run the handler up to its sleep by then, and has the list the handler set.

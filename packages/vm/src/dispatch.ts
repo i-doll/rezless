@@ -34,6 +34,8 @@ export interface Journal {
   readonly results: Array<LslValue | undefined>
   /** How many of `results` this run has passed. Fewer than all of them while a copy catches up. */
   replayed: number
+  /** Told the number of each call that a copy passes while it catches up. */
+  passed?: ((call: number) => void) | undefined
 }
 
 /**
@@ -50,15 +52,17 @@ export function* callBuiltin(
   journal: Journal,
 ): Run<LslValue | undefined> {
   if (journal.replayed < journal.results.length) {
-    // Only a global changed from outside while the handler slept can send the copy another way.
+    // Only an array that a test changed in place while the handler slept can send the copy another way.
     if (journal.names[journal.replayed] !== name) {
       throw new Error(`cannot copy the sleeping handler: it called ${journal.names[journal.replayed]} where a second run calls ${name}`)
     }
     const result = journal.results[journal.replayed++]
+    journal.passed?.(journal.replayed)
     // The handler being copied is asleep in the last call it made.
     if (journal.replayed === journal.results.length) yield { until: 0 }
     return result
   }
+  journal.names.push(name)
   const { result: given, delayMs, busyMs } = invokeBuiltin(dctx, name, args)
   // In-world (main grid, Mono, 2026-12-14): a library function gives a new list, also when llListSort or llListRandomize
   // leaves the list as it was because the stride doesn't fit, and its texts are copies then. A mock can give back a
@@ -66,7 +70,6 @@ export function* callBuiltin(
   const result = Array.isArray(given) && (args.includes(given) || dctx.state.memory.lists.has(given))
     ? typedList(boxedMap(given, (v: LslValue) => v), listElementTypes(given) ?? [])
     : given
-  journal.names.push(name)
   journal.results.push(result)
   journal.replayed++
   if (busyMs !== null) yield { until: dctx.state.clock.now + busyMs, busy: true }

@@ -4,6 +4,7 @@ import { BUILTIN_SPECS } from './generated/functions.js'
 import type { BuiltinSpec } from './generated/functions.js'
 import { own } from './own.js'
 import type { FunctionSignature } from './script.js'
+import { binaryType } from './typecheck.js'
 
 /** The functions outside the LSL definitions that a script may call. */
 type DeclaredFunctions = Readonly<Record<string, FunctionSignature>>
@@ -30,7 +31,7 @@ const sizes = new WeakMap<Ast, { readonly functions: DeclaredFunctions | undefin
  * library call, a call of one of the script's own functions or a jump back, so that it can keep the function's
  * variables and stack in a frame and go on later. What the rewriting costs was worked out from llGetUsedMemory
  * readings in Second Life (main grid, LSL Mono, 2026-12-14): the numbers below are the ones that give every reading.
- * code-size.test.ts has 536 of them.
+ * code-size.test.ts has the readings that prove them.
  */
 export function assemblyBytes(ast: Ast, functions: DeclaredFunctions = {}): number {
   return new Compiler(ast, functions).fileSize()
@@ -39,7 +40,10 @@ export function assemblyBytes(ast: Ast, functions: DeclaredFunctions = {}): numb
 const BLOCK = 512
 
 /** What every script's file holds: its code and headers, and where its tables and heaps stand (modulo 4). */
-const FIXED = { code: 2196, rows: 2, names: 2, texts: 1, signatures: 0 }
+const FIXED = { code: 2144, rows: 2, names: 0, texts: 1, signatures: 0 }
+
+/** Names every script's file holds. A global or a parameter with one of them takes no room for its name. */
+const NAMES = ['mscorlib', 'LslLibrary', 'UThread', 'IsSaveDue', 'IsRestoring', 'Pop']
 
 /** Sizes of table rows, in bytes. */
 const ROW = { type: 6, assembly: 20, member: 6, field: 6, method: 14, param: 6, locals: 2 }
@@ -68,14 +72,14 @@ interface Variable {
 }
 
 /** Something on the stack: a value, or the address a member of a vector or rotation is stored through. */
-type Item = NetType | 'address of a global' | 'address of a local'
+type Item = NetType | `address of a ${Variable['where']}`
 
 /** A place where a function can pause: after a library call, a call of the script's own, or a jump back. */
 interface Pause {
   readonly own: boolean
   /** What the call gives back. */
   readonly result: NetType
-  /** What is kept: the stack under the call, and a library call's result. */
+  /** What is kept, from the top down: a library call's result, and the stack under the call. */
   readonly items: ReadonlyArray<Item>
 }
 
@@ -87,7 +91,8 @@ interface Method {
   readonly pauses: Pause[]
   readonly stack: Item[]
   readonly scopes: Array<Map<string, Variable>>
-  readonly labels: Set<string>
+  /** The jumps since the last label of each name. */
+  readonly jumps: Map<string, number>
   /** Bytes of instructions, as the compiler writes them. */
   code: number
 }
@@ -137,8 +142,11 @@ const OPERATORS: Partial<Record<BinaryOp, string>> = {
 }
 
 const pad4 = (n: number): number => Math.ceil(n / 4) * 4
-/** Bytes to load or store a local: the first four have instructions of their own. */
-const local = (index: number): number => (index < 4 ? 1 : 2)
+/**
+ * Bytes to load or store a local: the first four have instructions of their own. In-world the place of the 257th is the
+ * first one's again, which rezless doesn't copy: there the two are one variable.
+ */
+const local = (index: number): number => (index % 256 < 4 ? 1 : 2)
 /** Bytes to read, set or point at a parameter. */
 const PARAM = 5
 /** Bytes of the length before an entry of a heap. */
@@ -156,7 +164,7 @@ const bytesOf = (strings: Iterable<string>): number => {
 
 class Compiler {
   // The file's heaps hold each entry once.
-  private readonly names = new Set<string>()
+  private readonly names = new Set<string>(NAMES)
   private readonly frameNames: string[] = []
   private readonly texts = new Set<string>()
   private readonly signatures = new Map<string, number>()
@@ -192,18 +200,19 @@ class Compiler {
       for (const h of s.handlers) this.function(`e${s.name}${own(HANDLER_NAMES, h.name) ?? h.name}`, h.params, 'void', h.body)
     }
 
-    // What the simulator's own code in the script refers to: a call of one of the script's functions needs one name
-    // and signature, and a row for calls that give nothing and another for calls that give a value; handing over a
-    // value needs one name and signature more.
+    // What Second Life's own code in the script refers to. A call of one of the script's functions brings these two names
+    // and 8 bytes more, a signature, and a row for calls that give nothing and another for calls that give a value.
+    // Handing over a value brings one more name and signature.
     let { rows, names, signatures } = FIXED
     if (this.callsOwnVoid) rows += ROW.member
     if (this.callsOwnValue) rows += ROW.member
     if (this.callsOwnVoid || this.callsOwnValue) {
-      names += 22
+      this.names.add('IsSaving').add('Peek')
+      names += 8
       signatures += 4
     }
     if (this.callsOwnValue || this.returnsWhenPaused) {
-      names += 7
+      this.names.add('Resume')
       signatures += 4
     }
     for (let i = 1; i <= this.kept; i++) names += 3 + String(i).length
@@ -235,7 +244,8 @@ class Compiler {
   private signature(kind: 'static' | 'instance' | 'field' | 'locals', types: ReadonlyArray<NetType>): string {
     const key = `${kind}:${types.join()}`
     if (!this.signatures.has(key)) {
-      const size = types.reduce((n, t) => n + sizeInSignature(t), kind === 'field' ? 1 : 2)
+      const count = kind === 'field' ? 0 : lengthPrefix(kind === 'locals' ? types.length : types.length - 1)
+      const size = types.reduce((n, t) => n + sizeInSignature(t), 1 + count)
       this.signatures.set(key, lengthPrefix(size) + size)
       for (const t of types) if (t === 'key' || t === 'vector' || t === 'rotation' || t === 'list') this.class(t)
     }
@@ -287,6 +297,8 @@ class Compiler {
         s = s.alternate
       } else break
     }
+    // A jump goes to the last label of its name, so those counted since then jump back.
+    for (const jumps of m.jumps.values()) for (let i = 0; i < jumps; i++) this.pause(false, 'void')
     if (m.pauses.length > 0) return this.pausing(m)
     // Every function gets one more local, whether it can pause or not.
     this.localLists.add(this.signature('locals', [...m.locals, 'integer']))
@@ -301,7 +313,7 @@ class Compiler {
     const places = m.pauses.map((p) => {
       const count = new Map<NetType, number>()
       return p.items.map((item) => {
-        if (item === 'address of a local') return null
+        if (item === 'address of a local' || item === 'address of a param') return null
         const type = item === 'address of a global' ? 'script' : item
         const n = (count.get(type) ?? 0) + 1
         count.set(type, n)
@@ -327,7 +339,9 @@ class Compiler {
       else if (p.items.length > 0) code += 5
       p.items.forEach((item, i) => {
         if (item === 'address of a local') code += 3
-        else code += (item === 'address of a global' ? 8 : 0) + 2 * local(places[n]![i]!)
+        else if (item === 'address of a param') code += 7
+        else if (item === 'address of a global') code += 6 + 3 * local(places[n]![i]!)
+        else code += 2 * local(places[n]![i]!)
       })
     })
     if (returns !== 'void') code += local(frame + 1)
@@ -351,7 +365,7 @@ class Compiler {
   private pause(own: boolean, result: NetType, extra: ReadonlyArray<Item> = []): void {
     const items = [...this.method.stack, ...extra]
     if (!own && result !== 'void') items.push(result)
-    this.method.pauses.push({ own, result, items })
+    this.method.pauses.push({ own, result, items: items.reverse() })
   }
 
   // ---- Statements ----
@@ -417,10 +431,10 @@ class Compiler {
         return false
       case 'JumpStatement':
         m.code += 5
-        if (m.labels.has(s.label)) this.pause(false, 'void')
+        if (m.jumps.has(s.label)) m.jumps.set(s.label, m.jumps.get(s.label)! + 1)
         return false
       case 'LabelStatement':
-        m.labels.add(s.name)
+        m.jumps.set(s.name, 0)
         return false
       case 'StateChangeStatement':
         this.texts.add(s.target)
@@ -434,7 +448,7 @@ class Compiler {
 
   /** An expression whose value is dropped. */
   private unused(e: Expression): void {
-    if (this.expression(e).type !== 'void' && e.kind !== 'PrintExpression') this.method.code += 1
+    if (this.expression(e).net !== 'void') this.method.code += 1
   }
 
   /** A test; returns what it leaves on the stack to branch on. */
@@ -445,7 +459,7 @@ class Compiler {
         return v.net
       case 'key':
         this.call('LslUserScript', 'IsNonNullUuid', 'bool', ['key'])
-        break
+        return 'bool'
       case 'float':
         this.method.code += 9 + 2 + 3
         break
@@ -507,7 +521,7 @@ class Compiler {
       this.method.code += 1
       return 'double'
     }
-    if ((v.type === 'string' && to === 'key') || (v.type === 'key' && to === 'string')) this.cast(v.type, to)
+    if (to === 'key' || to === 'string') this.cast(v.type, to)
     return v.type === to ? v.net : to
   }
 
@@ -585,7 +599,6 @@ class Compiler {
       this.method.code += 1 + (v.where === 'local' ? local(v.index) : PARAM)
       return net
     }
-    if (component) this.member(v.type, component, 'field', ['float'])
     this.method.code += 5
     return this.load(e).net
   }
@@ -640,19 +653,23 @@ class Compiler {
         this.cast(v.type, 'string')
         this.call('Library', 'Print', 'void', ['string'])
         this.pause(false, 'void')
-        return v
+        return { type: v.type, net: 'void' }
       }
       case 'CallExpression':
         return this.callExpression(e.callee, e.args)
       case 'UnaryExpression': {
         const v = this.expression(e.argument)
-        if (e.operator !== '-') {
-          m.code += e.operator === '!' ? 3 : 1
+        if (e.operator === '!') return this.not()
+        if (e.operator === '~') {
+          m.code += 1
           return INTEGER
         }
-        if (v.type === 'vector' || v.type === 'rotation') this.call('LslUserScript', 'Negate', v.type, [v.type])
+        if (v.type === 'vector' || v.type === 'rotation') {
+          this.call('LslUserScript', 'Negate', v.type, [v.type])
+          return { type: v.type, net: v.type }
+        }
         // A global's starting value has its negative numbers as constants.
-        else if (m.name !== CONSTRUCTOR) m.code += 1
+        if (m.name !== CONSTRUCTOR) m.code += 1
         return v
       }
       case 'UpdateExpression': {
@@ -662,8 +679,9 @@ class Compiler {
         this.container(e.argument)
         this.load(e.argument)
         m.code += (type === 'float' ? 9 : 1) + 1
-        this.store(e.argument, type)
-        if (!e.prefix) m.code += 1
+        const net = this.store(e.argument, type === 'float' ? 'double' : type)
+        if (e.prefix) return { type, net }
+        m.code += 1
         return { type, net: type }
       }
       case 'AssignmentExpression': {
@@ -671,14 +689,14 @@ class Compiler {
         const type = component ? 'float' : v.type
         this.container(e.target)
         const beneath: Item[] =
-          component ? [v.where === 'global' ? 'address of a global' : 'address of a local'] : v.where === 'global' ? ['script'] : []
+          component ? [`address of a ${v.where}`] : v.where === 'global' ? ['script'] : []
         const net = this.above(beneath, () => {
           if (e.operator === '=') return this.convert(this.expression(e.value), type)
           const op = e.operator.slice(0, -1) as BinaryOp
-          if (op === '*' && type === 'integer') return this.multiplyInteger(e.target, e.value)
+          if (op === '*' && type === 'integer' && !isPrint(e.value)) return this.multiplyInteger(e.target, e.value)
           return this.convert(this.binary([{ operator: op, left: e.target, right: e.value }]), type)
         })
-        return { type, net: this.store(e.target, net) }
+        return { type: this.typeOf(e), net: this.store(e.target, net) }
       }
       case 'BinaryExpression':
         return this.binary(rowOf(e))
@@ -761,29 +779,34 @@ class Compiler {
       leftTypes[i] = type
       type = resultType(row[i]!.operator, type, this.typeOf(row[i]!.right))
     }
+    // In-world (main grid, Mono, 2026-12-14) an operator beside a print is left out, and the other side's value stays. Only
+    // the turning around of != is there.
+    const beside = row.map(({ right }, i) => isPrint(right) || (i === row.length - 1 && isPrint(first)))
     const rights = row.map(({ operator, right }, i) => {
       let value = this.expression(right)
       if (operator === '&&') {
         this.method.code += 3
         value = INTEGER
-      } else value = this.operand(value, leftTypes[i]!)
-      stack.push(value.net)
+      } else if (!beside[i]) value = this.operand(value, leftTypes[i]!)
+      if (value.net !== 'void') stack.push(value.net)
       return value
     })
     let left = this.expression(first)
     for (let i = row.length - 1; i >= 0; i--) {
       const { operator } = row[i]!
       const right = rights[i]!
-      if (operator !== '&&') left = this.operand(left, right.type)
-      stack.pop()
-      left = this.operate(operator, left, right)
+      if (right.net !== 'void') stack.pop()
+      if (beside[i]) {
+        left = { type: leftTypes[i - 1] ?? type, net: isPrint(row[i]!.right) ? left.net : right.net }
+        if (operator === '!=') left = this.not()
+      } else left = this.operate(operator, this.operand(left, right.type), right)
     }
     return left
   }
 
-  /** An integer beside a float, vector or rotation is made a float. */
+  /** An integer beside a float or a vector is made a float. */
   private operand(v: Value, other: Ty): Value {
-    if (v.type !== 'integer' || (other !== 'float' && other !== 'vector' && other !== 'rotation')) return v
+    if (v.type !== 'integer' || (other !== 'float' && other !== 'vector')) return v
     this.method.code += 1
     return { type: 'float', net: 'double' }
   }
@@ -802,13 +825,12 @@ class Compiler {
           this.call('LslUserScript', 'Prepend', 'list', ['list', 'object'])
           return { type: 'list', net: 'list' }
         }
-        if (l.type === 'list') {
-          this.call('LslUserScript', 'Append', 'list', [r.type, 'list'])
+        if (numeric) {
+          m.code += 1
           return l
         }
-        if (numeric) m.code += 1
-        else this.call('LslUserScript', 'Add', l.type, [r.type, l.type])
-        return l
+        this.call('LslUserScript', l.type === 'list' ? 'Append' : 'Add', l.type, [r.type, l.type])
+        return { type: l.type, net: l.type }
       case '==':
       case '!=': {
         let net: NetType = 'integer'
@@ -824,9 +846,7 @@ class Compiler {
           if (r.type === 'key') this.cast(l.type, 'key')
           this.call('LslUserScript', 'Equals', 'integer', [r.type, r.type])
         }
-        if (op === '==') return { type: 'integer', net }
-        m.code += 3
-        return INTEGER
+        return op === '==' ? { type: 'integer', net } : this.not()
       }
       case '<': case '>':
         m.code += 2
@@ -849,6 +869,12 @@ class Compiler {
     return { type, net }
   }
 
+  /** Turn the truth of what is on the stack around. */
+  private not(): Value {
+    this.method.code += 3
+    return INTEGER
+  }
+
   /** The type of an expression, without adding its code. */
   private typeOf(e: Expression): Ty {
     switch (e.kind) {
@@ -861,9 +887,12 @@ class Compiler {
       case 'Identifier': return this.find(e.name)?.type ?? ((own(CONSTANT_TABLE, e.name)?.type ?? 'integer') as Ty)
       case 'CallExpression': return (this.functions.get(e.callee) ?? this.libraryFunction(e.callee)).returns
       case 'CastExpression': return e.targetType
-      case 'UpdateExpression': case 'PrintExpression': return this.typeOf(e.argument)
-      case 'AssignmentExpression': return this.typeOf(e.target)
-      case 'UnaryExpression': return e.operator === '-' ? this.typeOf(e.argument) : 'integer'
+      case 'UnaryExpression': case 'UpdateExpression': case 'PrintExpression': return this.typeOf(e.argument)
+      case 'AssignmentExpression': {
+        const type = this.typeOf(e.target)
+        // `integer *= float` leaves an integer, which Second Life takes for a float.
+        return type === 'integer' && e.operator === '*=' ? this.typeOf(e.value) : type
+      }
       case 'BinaryExpression': {
         const row = rowOf(e).reverse()
         return row.reduce((type, b) => resultType(b.operator, type, this.typeOf(b.right)), this.typeOf(row[0]!.left))
@@ -871,6 +900,8 @@ class Compiler {
     }
   }
 }
+
+const isPrint = (e: Expression): boolean => e.kind === 'PrintExpression'
 
 /** An operator and its two sides. */
 type Operation = Pick<BinaryExpression, 'operator' | 'left' | 'right'>
@@ -882,15 +913,8 @@ function rowOf(e: BinaryExpression): Operation[] {
   return row
 }
 
-/** The type of `l op r`. */
-function resultType(op: BinaryOp, l: Ty, r: Ty): Ty {
-  if (op === '+') return l === 'list' || r === 'list' ? 'list' : l === 'integer' ? r : l
-  if (op === '<<' || op === '>>' || !OPERATORS[op]) return 'integer'
-  if (op === '*' && l === 'vector' && r === 'vector') return 'float'
-  if (l === 'vector' || r === 'vector') return 'vector'
-  if (l === 'rotation' || r === 'rotation') return 'rotation'
-  return l === 'float' || r === 'float' ? 'float' : 'integer'
-}
+/** The type of `l op r`, in a script that has passed the type check. */
+const resultType = (op: BinaryOp, l: Ty, r: Ty): Ty => (binaryType(op, l, r) ?? 'integer') as Ty
 
 function newMethod(name: string, params: ReadonlyArray<Param>, returns: Ty): Method {
   return {
@@ -901,7 +925,7 @@ function newMethod(name: string, params: ReadonlyArray<Param>, returns: Ty): Met
     pauses: [],
     stack: [],
     scopes: [new Map(params.map((p) => [p.name, { where: 'param', type: p.typeName, index: 0 } as const]))],
-    labels: new Set(),
+    jumps: new Map(),
     code: 0,
   }
 }

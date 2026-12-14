@@ -542,8 +542,8 @@ describe('script memory: a copy of a script', () => {
   })
 
   /** A script asleep in a handler that has run `change`, and its object. */
-  async function asleep(globals: string, change: string, next = '') {
-    const source = `${globals} default { touch_start(integer n) { ${change} llSleep(10.0); ${next} llSleep(10.0); } }`
+  async function asleep(globals: string, change: string, next = '', last = '') {
+    const source = `${globals} default { touch_start(integer n) { ${change} llSleep(10.0); ${next} llSleep(10.0); ${last} llSleep(10.0); } }`
     const { linkset, scripts } = await loadLinkset({ prims: [{ scripts: [{ name: 's', source: { source } }] }] })
     const s = scripts['s']!
     s.start()
@@ -587,14 +587,72 @@ describe('script memory: a copy of a script', () => {
     expect(linkset.copy().allScripts()[0]!.usedMemory).toBe(s.usedMemory)
   })
 
-  it.each([
-    ['two equal lists stay two', 'list a; list b; list c;', 'a = [1]; b = a; c = [1];'],
-    ['one list stays one', 'list a; list c = [1]; list b;', 'list l = c; b = [1];'],
-  ])('holds as much as the original when a global was set in an earlier sleep: %s', async (_, globals, change) => {
-    const { linkset, s } = await asleep(globals, change)
-    s.setGlobal('b', s.global('c'))
+  /** Have the globals `a` and `b` swap their lists. */
+  const swap = (s: Script) => {
+    const a = s.global('a')
+    s.setGlobal('a', s.global('b'))
+    s.setGlobal('b', a)
+    return a
+  }
+
+  // What a test does in the first sleep and in the second, when the copy is made.
+  it.each<[string, string, string, (s: Script) => LslValue | void, string, (s: Script, seen: LslValue) => void, string]>([
+    ['two equal lists stay two', 'list a; list b; list c;', 'a = [1]; b = a; c = [1];', (s) => s.setGlobal('b', s.global('c')), '', () => {}, 'a = [];'],
+    ['one list stays one', 'list a; list c = [1]; list b;', 'list l = c; b = [1];', (s) => s.setGlobal('b', s.global('c')), '', () => {}, 'c = [];'],
+    ['two equal lists swap, and a local holds one', 'list a; list b;', 'a = [1]; b = [1]; list l = a;', swap, '', () => {}, 'a = [];'],
+    ['one local holds one before they swap, another after', 'list a; list b;', 'a = [1]; b = [1]; list l = a;', swap, 'list m = a;', () => {}, 'a = []; b = [];'],
+    ['they swap back', 'list a; list b;', 'a = [1]; b = [1]; list l = a;', swap, 'list m = a;', swap, 'a = [];'],
+    ['an argument holds one', 'list a; list b; integer nap() { llSleep(10.0); llSleep(10.0); return 0; } f(list l, integer n) { a = []; llSleep(10.0); }', 'a = [1]; b = [1]; f(a, nap());', swap, '', () => {}, ''],
+    ['two locals hold one that no global holds any more', 'list a; list b;', 'a = [1]; list l = a;', (s) => s.setGlobal('b', s.global('a')), 'list m = b; a = []; b = [];', () => {}, ''],
+    ['a local takes a new list', 'list a;', 'a = [1];', (s) => s.setGlobal('a', [1, 2, 3]), 'list l = a;', () => {}, 'a = [];'],
+    ['a local takes a longer text', 'string a;', '', (s) => s.setGlobal('a', 'aaaaaaaaaa'), 'string t = a;', () => {}, 'a = "";'],
+    ['a list comes back that only a local holds', 'list a; list b;', 'a = [1];', (s) => s.global('a'), 'list l = a; a = [];', (s, seen) => s.setGlobal('b', seen), 'b = [];'],
+    ['a list comes back that only an argument holds', 'list a; list b; integer nap() { llSleep(10.0); a = []; llSleep(10.0); return 0; } f(list l, integer n) { llSleep(10.0); }', 'a = [1]; f(a, nap());', (s) => s.global('a'), '', (s, seen) => s.setGlobal('b', seen), ''],
+  ])('holds as much as the original when a test sets globals in an earlier sleep: %s', async (_, globals, change, first, next, second, last) => {
+    const { linkset, s } = await asleep(globals, change, next, last)
+    const seen = first(s)
     linkset.advanceTime(10_000)
-    expect(linkset.copy().allScripts()[0]!.usedMemory).toBe(s.usedMemory)
+    second(s, seen!)
+    const copy = linkset.copy()
+    const used = [linkset, copy, copy.copy()].map((object) => {
+      const script = object.allScripts()[0]!
+      const asleep = script.usedMemory
+      object.advanceTime(10_000)
+      return [asleep, script.usedMemory]
+    })
+    expect(used).toEqual([used[0], used[0], used[0]])
+  })
+
+  it('holds as much as the original when a test sets a global to a list from before the handler', async () => {
+    const sleeping = 'llSleep(10.0); a = [1]; list l = a; c = [1]; llSleep(10.0); a = []; c = []; llSleep(10.0);'
+    const { linkset, s } = await changed('list a; list b; list c;', 'a = [1];', `touch(integer n) { a = []; } touch_end(integer n) { ${sleeping} }`)
+    const before = s.global('a')
+    s.fire('touch', { num_detected: 1 })
+    linkset.clock.schedule(s, linkset.clock.now, 'touch_end', { num_detected: 1 })
+    linkset.advanceTime(500)
+    s.setGlobal('b', before)
+    linkset.advanceTime(10_000)
+    const copy = linkset.copy()
+    const used = [linkset, copy].map((object) => {
+      const script = object.allScripts()[0]!
+      const asleep = script.usedMemory
+      object.advanceTime(10_000)
+      return [asleep, script.usedMemory]
+    })
+    expect(used[1]).toEqual(used[0])
+  })
+
+  it('holds as much as the original when a mock sets globals', async () => {
+    const source = 'list a; list b; default { touch_start(integer n) { a = [1]; b = [1]; list l = a; llResetTime(); list m = a; llSleep(10.0); a = []; b = []; llSleep(10.0); } }'
+    const { linkset, scripts } = await loadLinkset({ prims: [{ scripts: [{ name: 's', source: { source } }] }] })
+    const s = scripts['s']!
+    s.mock('llResetTime', () => void swap(s))
+    s.start()
+    linkset.clock.schedule(s, linkset.clock.now, 'touch_start', { num_detected: 1 })
+    linkset.advanceTime(500)
+    const copy = linkset.copy()
+    for (const object of [linkset, copy]) object.advanceTime(10_000)
+    expect(copy.allScripts()[0]!.usedMemory).toBe(s.usedMemory)
   })
 })
 

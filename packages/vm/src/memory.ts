@@ -192,6 +192,23 @@ export class Lists {
   private readonly held = new Map<List, HeldList>()
   /** How many places in these lists each starting text has. */
   private readonly places = new Map<string, number>()
+  /** When a variable first held each list, by how many lists had come before it. */
+  private readonly arrivals = new WeakMap<List, number>()
+  private arrived = 0
+  private arrivedBefore = 0
+  /** Told each new list while a copy of the script catches up with a handler, and its number since the handler started. */
+  onArrival: ((list: List, number: number) => void) | undefined
+
+  /** A handler starts. A second run of it, for a copy of the script, comes to hold its lists in the same order. */
+  handlerStarts(): void {
+    this.arrivedBefore = this.arrived
+  }
+
+  /** The how-manieth new list since the handler started `list` was, from 0, or undefined if it wasn't one. */
+  arrivalOf(list: List): number | undefined {
+    const arrival = this.arrivals.get(list)
+    return arrival === undefined || arrival < this.arrivedBefore ? undefined : arrival - this.arrivedBefore
+  }
 
   /** Whether a variable holds `list`. */
   has(list: List): boolean {
@@ -206,6 +223,10 @@ export class Lists {
     if (known && types) {
       known.variables++
       return
+    }
+    if (!known && this.arrivalOf(list) === undefined) {
+      this.arrivals.set(list, this.arrived++)
+      this.onArrival?.(list, this.arrivalOf(list)!)
     }
     const starting = startingTextsOf(list)
     const startingTexts: string[] = []
