@@ -512,9 +512,11 @@ export class KeyframedMotion {
     let start=now-elapsed
     for (const segments of this.repeating ? [this.restored?.segments ?? this.segments,this.segments] : [this.restored?.segments ?? this.segments]) {
       for (const s of segments) {
-        const end=start+s.duration,t=end>now && !(again && start<=now) ? edgeFraction(s.from.position,s.to.position) : undefined
+        const end=start+s.duration,from=Math.max(start,now)
+        const t=end>now && !(again && start<=now)
+          ? edgeFraction(approach(s.from.position,s.to.position,(from-start)/s.duration),s.to.position) : undefined
         if (t!==undefined && !(again && t===0)) {
-          const at=Math.max(now,Math.min(end,Math.floor(start+s.duration*t)+1))
+          const at=Math.max(now,Math.min(end,Math.floor(from+(end-from)*t)+1))
           this.edge=this.clock.scheduleTask(rootWatch(linkset,this.prim),at,()=>{
             this.edge=undefined
             this.update(this.clock.now)
@@ -580,7 +582,8 @@ export class KeyframedMotion {
     // Repeating modes return to the original region path after a restored partial cycle.
     if (repeating && elapsed>=this.duration) this.restored=undefined
     if (repeating) elapsed%=this.duration
-    else if (elapsed>=this.duration || now>=this.endsAt) {
+    const ended=!repeating && (elapsed>=this.duration || now>=this.endsAt)
+    if (ended) {
       raiseMoving(this.prim,'moving_end',this.endsAt)
       elapsed=this.duration
       this.elapsed=this.duration
@@ -595,6 +598,8 @@ export class KeyframedMotion {
       const t=Math.min(1,elapsed/s.duration)
       this.prim.params.position=approach(s.from.position,s.to.position,t)
       this.prim.params.rotation=interpolate(s.from.rotation,s.to.rotation,t)
+      // The end can come before the wake for an edge passed in its last moment.
+      if (ended && this.prim.linkset?.prims[0]===this.prim) this.prim.linkset.rootPlaced()
       return
     }
   }

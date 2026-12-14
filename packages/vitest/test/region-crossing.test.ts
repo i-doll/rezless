@@ -781,6 +781,33 @@ describe('keyframed motion past the region edge', () => {
     expect(list(script.global('log'))).toEqual([CHANGED_REGION, 'SLua Mesa'])
   })
 
+  async function frame(x: number, y: number, region: string, frame: string, ms: number) {
+    const f = await fixture(`default {
+      state_entry() { llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]); }
+      link_message(integer s, integer n, string m, key k) { llSetKeyframedMotion([${frame}], [KFM_DATA, KFM_TRANSLATION]); } }`)
+    const { linkset, script } = await f.load({ x, y, z: 25 }, region)
+    script.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
+    linkset.advanceTime(ms)
+    return linkset
+  }
+
+  it('one frame that runs on past the next region goes off-world there', async () => {
+    const linkset = await frame(200, 40, 'SLua Tideland', '<-500, 0, 0>, 10.0', 11000)
+    expect(linkset.dead).toBe(true)
+  })
+
+  it('one frame past two edges crosses each in turn', async () => {
+    const linkset = await frame(250, 240, 'SLua Mesa', '<20, 40, 0>, 2.0', 3000)
+    expect(linkset.region).toBe('SLua Tombolo')
+    expect(linkset.prims[0]!.regionPosition().x).toBeCloseTo(14, 4)
+    expect(linkset.prims[0]!.regionPosition().y).toBeCloseTo(24, 4)
+  })
+
+  it('a motion that ends just past an edge with no region goes off-world', async () => {
+    const linkset = await frame(249, 40, 'SLua Tideland', '<8.0005, 0, 0>, 1.0', 2000)
+    expect(linkset.dead).toBe(true)
+  })
+
   it.each(KFM)('%s: motion inside the region does not cross', async (_, source, language) => {
     const { linkset, log } = await play(source, language, 20, -6)
     expect(log).toEqual(['moving_start SLua Tideland 20 40', 'moving_end SLua Tideland 14 44'])
