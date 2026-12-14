@@ -232,8 +232,10 @@ export class Lists {
     const startingTexts: string[] = []
     let bytes = LIST_HEADER + 4 * listRoom(list)
     for (let i = 0; i < list.length; i++) {
-      if (starting?.[i]) startingTexts.push(list[i] as string)
-      else bytes += objectBytes(list[i]!, types?.[i])
+      const v = list[i]!
+      if (typeof v === 'number') bytes += 12
+      else if (starting?.[i]) startingTexts.push(v as string)
+      else bytes += objectBytes(v, types?.[i])
     }
     this.held.set(list, { variables: (known?.variables ?? 0) + 1, bytes, startingTexts })
     this.bytes += bytes - (known?.bytes ?? 0)
@@ -271,9 +273,8 @@ export function stringBytes(s: string): number {
   return 18 + 2 * s.length
 }
 
-/** What an element of a list takes besides its place, which takes 4. */
-function objectBytes(v: LslValue, type: LslType | undefined): number {
-  if (typeof v === 'number') return 12
+/** What an element of a list that isn't a number takes besides its place, which takes 4. */
+function objectBytes(v: Exclude<LslValue, number>, type: LslType | undefined): number {
   if (typeof v === 'string') return (type === 'key' ? 26 : 14) + 2 * v.length
   return 's' in v ? 24 : 20
 }

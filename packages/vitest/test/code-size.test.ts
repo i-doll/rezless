@@ -99,7 +99,7 @@ describe('the memory an LSL script starts with', () => {
     ['40 texts of 64 letters', 193, `f() { string s; ${each(40, (i) => `s = "${String(i).padEnd(64, 'x')}";`)} }`, 9004],
     ['a text of 8,191 letters', 120, `string a = "${'x'.repeat(8191)}"; string b = "x";`, 36176],
     ['a text of 8,192 letters', 116, `string a = "${'x'.repeat(8192)}"; string b = "x";`, 36178],
-    ['a text of 8,192 letters beside a longer one', 112, `string a = "${'x'.repeat(8192)}"; string b = "xx";`, 36180],
+    ['a text of 8,192 letters beside one of 65', 496, `string a = "${'x'.repeat(8192)}"; string b = "${'x'.repeat(65)}";`, 36818],
     // A function that can pause gets a class of its own. One that gives a value hands it over when it goes on.
     ['a function calls another', 447, `f() { } g() { ${repeat('f();', 40)} } h(float a, float b, float c) { }`, 5932],
     ['a function calls others for a value', 438, `integer fi() { return 1; } float ff() { return 1.0; } string fs() { return "a"; } key fk() { return "a"; } vector fv() { return <1.0, 2.0, 3.0>; } rotation fr() { return <1.0, 2.0, 3.0, 4.0>; } list fl() { return [1]; } g() { ${repeat('fi(); ff(); fs(); fk(); fv(); fr(); fl();', 20)} }`, 12588],
@@ -136,7 +136,7 @@ describe('the memory an LSL script starts with', () => {
     ['five types and a part of a global, then one', 447, `vector g; ${FIVE} f(string s, float x, integer i, key k) { g.x = five(s, x, i, k, llFrand(1.0)); ${repeat('g.x = llFrand(1.0);', 100)} }`, 13108],
     ['a list', 291, `f(integer i, list l) { ${repeat('l = [i, 1.0, llGetOwner(), llGetPos(), "a", llGetTime()];', 60)} }`, 18220],
     ['what a float comes from', 264, `float y; g(float a, float b) { } ${['1', '1.5', 'x', '-x', '++x', 'x++', 'x = 1', 'x += 1', 'x * i', 'i * x', '(float)i', '(float)s', 'v.x', '++v.x', 'v.x++', 'v.x = 1', 'v * v', 'y', '++y', 'y = 1'].map((e, i) => `f${i}(float x, integer i, string s, vector v) { g(1.5, llFrand(1.0)); g(${e}, llFrand(1.0)); }`).join('\n')}`, 20268],
-    ['what an integer comes from', 439, `integer z; g(integer a, integer b) { } ${['1', 'i', '-i', '!i', '~i', '++i', 'i++', 'i = 1', 'i += 1', 'i *= 2', 'i == 1', 'x == 1.0', 'x < 1.0', 'i >= 1', 's == "a"', 's != "a"', 'k == k', 'k != s', 'v == v', 'v != v', 'r == r', 'l == l', 'l != l', 'i && i', 'i || i', 'i & 1', 'i << 1', '(integer)x', '(integer)s', 'z', '++z', 'z = 1'].map((e, i) => `f${i}(integer i, float x, string s, key k, vector v, rotation r, list l) { g(1, llAbs(1)); g(${e}, llAbs(1)); }`).join('\n')}`, 33580],
+    ['what an integer comes from', 175, `integer z; g(integer a, integer b) { } ${['1', 'i', '-i', '!i', '~i', '++i', 'i++', 'i = 1', 'i += 1', 'i *= 2', 'i == 1', 'x == 1.0', 'x < 1.0', 'i >= 1', 's == "a"', 's != "a"', 'k == k', 'k != s', 'v == v', 'v != v', 'r == r', 'l == l', 'l != l', 'i && i', 'i || i', 'i & 1', '(s == "a") & 1', '(s == "a") | i', '(s == "a") ^ 1', '~(s == "a")', 'i << 1', '(integer)x', '(integer)s', 'z', '++z', 'z = 1'].map((e, i) => `f${i}(integer i, float x, string s, key k, vector v, rotation r, list l) { g(1, llAbs(1)); g(${e}, llAbs(1)); }`).join('\n')}`, 37164],
     ['a list and a comparison of texts', 345, `f(integer i, string s, list l) { ${repeat('l = [i, llGetOwner()]; i = llAbs(i) + (s == "a");', 60)} }`, 13100],
     ['a comparison of texts after &&', 368, `f(integer i, string s) { ${repeat('i = llAbs(i) && (s == "a"); i = llAbs(i) || (s == "a");', 60)} }`, 13100],
     // An integer beside a float or a vector is made a float, so the type of what stands before it matters.

@@ -660,10 +660,6 @@ class Compiler {
       case 'UnaryExpression': {
         const v = this.expression(e.argument)
         if (e.operator === '!') return this.not()
-        if (e.operator === '~') {
-          m.code += 1
-          return INTEGER
-        }
         if (v.type === 'vector' || v.type === 'rotation') {
           this.call('LslUserScript', 'Negate', v.type, [v.type])
           return { type: v.type, net: v.type }
@@ -856,7 +852,7 @@ class Compiler {
         return INTEGER
       case '&': case '|': case '^':
         m.code += 1
-        return INTEGER
+        return l
     }
     if (op === '*' && numeric) {
       m.code += 1
