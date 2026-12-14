@@ -676,8 +676,11 @@ describe('an avatar seated on a crossing object', () => {
   const SEAT = `list log;
     default {
       state_entry() { llSitTarget(<0, 0, 0.6>, ZERO_ROTATION); llRequestURL(); }
-      changed(integer c) { log += "changed " + (string)c + " " + llGetRegionName(); }
+      changed(integer c) { log += "changed " + (string)c + " " + llGetRegionName(); llRegionSay(9, "seat " + (string)c); }
     }`
+  // A second script in each attachment, and a listener in each region, record which changed ran first.
+  const TELL = `default { changed(integer c) { llRegionSay(9, "worn " + (string)c); } }`
+  const HEAR = `list heard; default { state_entry() { llListen(9, "", NULL_KEY, ""); } listen(integer ch, string n, key id, string m) { heard += m; } }`
 
   async function seated(source: string, language?: 'slua') {
     const f = await fixture(source, language)
@@ -687,13 +690,23 @@ describe('an avatar seated on a crossing object', () => {
     seatScript.start()
     seat.linkset.advanceTime(100)
     f.linkset.remove()
-    const worn = await f.load({ x: 6, y: 48, z: 23 })
+    const loaded = await loadLinkset({ world: f.world, region: 'SLua Tideland', owner: OWNER, position: { x: 6, y: 48, z: 23 },
+      prims: [{ scripts: [{ name: 'probe', source: { source }, ...(language ? { language } : {}) }, { name: 'tell', source: { source: TELL } }] }] })
+    const worn = { linkset: loaded.linkset, script: loaded.scripts['probe']! }
+    for (const script of Object.values(loaded.scripts)) script.start()
     worn.linkset.attachToAvatar(OWNER, 5)
     worn.linkset.advanceTime(100)
+    const hear = async (region: string) => {
+      const { scripts } = await loadLinkset({ world: f.world, region, owner: OWNER, position: { x: 128, y: 40, z: 25 },
+        prims: [{ scripts: [{ name: 'hear', source: { source: HEAR } }] }] })
+      scripts['hear']!.start()
+      return () => list(scripts['hear']!.global('heard'))
+    }
+    const heard = { 'SLua Mesa': await hear('SLua Mesa'), 'SLua Tideland': await hear('SLua Tideland') }
     expect(f.world.sitAvatar(f.avatar, seat.linkset.prims[0]!)).toBe(true)
     seat.linkset.advanceTime(100)
-    return { ...f, seat: seat.linkset, seatScript, worn: worn.linkset, script: worn.script,
-      log: () => list(worn.script.global('log')), seatLog: () => list(seatScript.global('log')) }
+    return { ...f, seat: seat.linkset, worn: worn.linkset, script: worn.script,
+      log: () => list(worn.script.global('log')), heard }
   }
 
   const cross = (seat: { prims: { setPrimParam(rule: number, value: unknown[], link: number): void }[] }, x: number) =>
@@ -705,18 +718,13 @@ describe('an avatar seated on a crossing object', () => {
     expect(url).toBeDefined()
     const before = f.log().length
     cross(f.seat, -2)
-    const order: string[] = []
-    for (let t = 0; t < 2000; t += 5) {
-      f.seat.advanceTime(5)
-      if (f.seatLog().some(l => String(l).startsWith('changed 256')) && !order.includes('seat')) order.push('seat')
-      if (f.log().length > before && !order.includes('worn')) order.push('worn')
-    }
+    f.seat.advanceTime(2000)
     expect(f.seat.region).toBe('SLua Mesa')
     expect(f.avatar.region).toBe('SLua Mesa')
     expect(f.script.urls).toEqual([])
     expect(f.script.sendHttpRequest(url + '/x').response?.status).toBe(404)
     expect(f.log().slice(before)).toEqual([`changed ${CHANGED_REGION} SLua Mesa 38`])
-    expect(order).toEqual(['seat', 'worn'])
+    expect(f.heard['SLua Mesa']()).toEqual([`seat ${CHANGED_REGION}`, `worn ${CHANGED_REGION}`])
   })
 
   it.each(LANGUAGES)('%s: a URL taken in the new region goes on the way back', async (_, source, language) => {
@@ -734,6 +742,7 @@ describe('an avatar seated on a crossing object', () => {
     expect(f.script.urls).toEqual([])
     expect(f.script.sendHttpRequest(second + '/x').response?.status).toBe(404)
     expect(f.log().slice(before)).toEqual([`changed ${CHANGED_REGION} SLua Tideland 38`])
+    expect(f.heard['SLua Tideland']().slice(-2)).toEqual([`seat ${CHANGED_REGION}`, `worn ${CHANGED_REGION}`])
   })
 
   it('leaves a standing avatar\'s attachments alone', async () => {
