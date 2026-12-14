@@ -37,6 +37,24 @@ default {
   })
 })
 
+describe('tabs outside LSL string literals', () => {
+  it('reads typed tabs between tokens, as indentation and around a call as whitespace', async () => {
+    // In-world: this script compiled and said "957W x=39 ab" (Aditi, SLua Tideland, Mono, two
+    // runs, 2026-12-14, uploaded byte for byte).
+    const out = await said(`integer\tf(integer\ta,\tinteger\tb)\t{\treturn\ta\t*\t10\t+\tb;\t}
+default
+{
+\tstate_entry()
+\t{
+\t\tinteger\tx\t=\t5;
+\t\tx\t+=\tf\t(\t3\t,\t4\t)\t;
+\t\tllOwnerSay\t(\t"957W x="\t+\t(string)x\t+\t" " + llEscapeURL("a" + "b")\t)\t;
+\t}
+}`)
+    expect(out).toEqual(['957W x=39 ab'])
+  })
+})
+
 describe('tabs in SLua string literals', () => {
   it('keeps a typed tab in every kind of string, as \\t and string.char(9) do', async () => {
     // In-world: Aditi, SLua Tideland, two runs, 2026-12-14, source uploaded byte for byte:

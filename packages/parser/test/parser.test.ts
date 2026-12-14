@@ -193,6 +193,9 @@ describe('lexer — strings & comments', () => {
   })
 
   it('keeps a tab outside a string as whitespace', () => {
+    // In-world: a script with typed tabs between every token, as indentation and around a call
+    // compiled and said "957W x=39 ab" (Aditi, SLua Tideland, Mono, two runs, 2026-12-14, uploaded
+    // byte for byte). string-tabs.test.ts runs that script.
     const { tokens, diagnostics } = lex('integer\tx\t=\t1;', 'inline.lsl')
     expect(diagnostics).toEqual([])
     expect(tokens.map((t) => t.text)).toEqual(['integer', 'x', '=', '1', ';', ''])
