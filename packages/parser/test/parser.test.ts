@@ -176,6 +176,31 @@ describe('lexer — strings & comments', () => {
     expect(tokens[0]).toMatchObject({ kind: 'string', value: 'a\nb    c\\d"e' })
   })
 
+  it('reads a tab typed inside a string as four spaces, like \\t', () => {
+    // In-world: llStringLength("a<TAB>b") -> 6 and llEscapeURL -> a%20%20%20%20b, uploaded byte
+    // for byte (main grid, Mono, Second Life Server 2026-10-21.39669442371, 2026-12-14; Aditi,
+    // SLua Tideland, Mono, two runs, 2026-12-14). A backslash before the tab and L"a<TAB>b" gave
+    // four spaces too (Aditi, Mono, two runs, 2026-12-14).
+    const { tokens, diagnostics } = lex('"a\tb" "\t\t" "x\t\\ty" "a\\\tb" L"a\tb"', 'inline.lsl')
+    expect(diagnostics).toEqual([])
+    expect(tokens.filter((t) => t.kind === 'string').map((t) => t.value)).toEqual([
+      'a    b',
+      '        ',
+      'x        y',
+      'a    b',
+      '"a    b',
+    ])
+  })
+
+  it('keeps a tab outside a string as whitespace', () => {
+    // In-world: a script with typed tabs between every token, as indentation and around a call
+    // compiled and said "957W x=39 ab" (Aditi, SLua Tideland, Mono, two runs, 2026-12-14, uploaded
+    // byte for byte). string-tabs.test.ts runs that script.
+    const { tokens, diagnostics } = lex('integer\tx\t=\t1;', 'inline.lsl')
+    expect(diagnostics).toEqual([])
+    expect(tokens.map((t) => t.text)).toEqual(['integer', 'x', '=', '1', ';', ''])
+  })
+
   it('reads L"..." as a string that starts with a quote', () => {
     const { tokens, diagnostics } = lex(`L"abc" Lx`, 'inline.lsl')
     expect(diagnostics).toEqual([])

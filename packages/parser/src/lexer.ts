@@ -157,7 +157,7 @@ export function lex(
       continue
     }
 
-    // SL turns \n into newline and \t into four spaces; L"..." keeps the opening quote.
+    // SL turns \n into newline, and \t or a typed tab into four spaces; L"..." keeps the opening quote.
     if (ch === '"' || (ch === 'L' && source[i + 1] === '"')) {
       let value = ''
       if (ch === 'L') {
@@ -172,11 +172,11 @@ export function lex(
           const esc = source[i]
           if (esc === undefined) break
           if (esc === 'n') value += '\n'
-          else if (esc === 't') value += '    '
+          else if (esc === 't' || esc === '\t') value += '    '
           else value += esc
           advance()
         } else {
-          value += c
+          value += c === '\t' ? '    ' : c
           advance()
         }
       }

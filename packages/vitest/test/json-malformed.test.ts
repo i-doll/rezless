@@ -24,8 +24,8 @@ const fixture = (file: string) => readFileSync(new URL(`./json-reader/${file}`, 
  * there. A row is the input JSON, then what llJson2List returned (each entry with its type),
  * llJsonValueType and llJsonGetValue with no path, the value and type at a few paths, and what
  * llJsonSetValue returned for ["z"], [0] and ["a"]. The S rows are further llJsonSetValue calls,
- * and the P and W rows read [10,11,12] with string specifiers. Chat showed the tab in one
- * whitespace-and-writes row as four spaces.
+ * and the P and W rows read [10,11,12] with string specifiers. The tab typed in one
+ * whitespace-and-writes string literal reads as four spaces, so that row's JSON has them.
  *
  * In-world: Aditi, SLua Tideland, 2026-11-23, LSL Mono. The objects-and-arrays script compiled
  * to Luau gave the same transcript.
@@ -49,7 +49,7 @@ describe('how Second Life reads malformed JSON', () => {
     it(`answers the ${name} script as Second Life did`, async () => {
       const s = await run(fixture(`${name}.lsl`))
       s.advanceTime(60_000)
-      const said = s.chat.map((c) => c.text.replaceAll('\t', '    ')).filter((t) => !t.startsWith('DONE'))
+      const said = s.chat.map((c) => c.text).filter((t) => !t.startsWith('DONE'))
       const want = fixture(`${name}.txt`).trimEnd().split('\n')
       expect(said.join('\n').split('\n')).toEqual(want.filter((t) => !t.startsWith('DONE')))
     })
