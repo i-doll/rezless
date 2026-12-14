@@ -138,13 +138,15 @@ export class Env {
   }
 
   private store(slot: Slot, value: EvalResult): void {
+    const { memory } = this
     const old = slot.value
     const bytes = this.change(slot, value)
     try {
-      this.memory?.alloc(bytes)
+      memory?.alloc(bytes)
     } catch (e) {
-      // After a collision the variable still holds what it held.
-      this.change(slot, old)
+      // After a collision the variable still holds what it held, and what that takes is the same again, unless it's a
+      // test's own array that the test has changed.
+      memory!.used += bytes + this.change(slot, old)
       throw e
     }
   }

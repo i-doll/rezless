@@ -381,6 +381,37 @@ describe('script memory: lists that variables share', () => {
     expect(s.chat.map((c) => c.text)).toEqual([`START ${start}`, expect.stringMatching(/^ENDED /)])
   })
 
+  it('counts a test’s own array again when the test has changed it and sets a global to it', async () => {
+    const s = await loadScript({ source: 'list a; list b; default { state_entry() {} }' })
+    const array = ['x']
+    for (const name of ['a', 'b']) s.setGlobal(name, array)
+    array.push('y'.repeat(50))
+    s.setGlobal('a', array)
+    const used = s.usedMemory
+    const same = [...array]
+    for (const name of ['a', 'b']) s.setGlobal(name, same)
+    expect(s.usedMemory).toBe(used)
+  })
+
+  // The array takes 118 bytes more than when the script got it.
+  it.each([
+    ['with room for what the array has grown by', 200],
+    ['without', 50],
+  ])('a test’s own array that the test has changed is given back whole after a collision, %s', async (_, room) => {
+    const s = await loadScript({
+      source: `list a; default { touch_start(integer n) { llSetMemoryLimit(llGetUsedMemory() + ${room}); a = ["${'z'.repeat(300)}"]; } }`,
+      memoryLimit: true,
+    })
+    s.start()
+    const before = s.usedMemory
+    const array = ['x']
+    s.setGlobal('a', array)
+    array.push('y'.repeat(50))
+    expect(() => s.fire('touch_start', { num_detected: 1 })).toThrow('Stack-Heap Collision')
+    s.setGlobal('a', [])
+    expect(s.usedMemory).toBe(before)
+  })
+
   it('a list with a hole in it, from a mock, fails where it is assigned', async () => {
     const s = await loadScript({ source: 'default { state_entry() { list l; l = llGetObjectDetails(llGetKey(), [OBJECT_NAME]); } }' })
     s.mock('llGetObjectDetails', () => [undefined as never])

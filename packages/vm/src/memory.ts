@@ -196,11 +196,12 @@ export class Lists {
   /** One variable more holds `list`. */
   add(list: List): void {
     const known = this.held.get(list)
-    if (known) {
+    const types = listElementTypes(list)
+    // A list the script made has element types and never changes. A test's own array may have, so it's counted again.
+    if (known && types) {
       known.variables++
       return
     }
-    const types = listElementTypes(list)
     const starting = startingTextsOf(list)
     const startingTexts: string[] = []
     let bytes = LIST_HEADER + 4 * listRoom(list)
@@ -208,8 +209,8 @@ export class Lists {
       if (starting?.[i]) startingTexts.push(list[i] as string)
       else bytes += objectBytes(list[i]!, types?.[i])
     }
-    this.held.set(list, { variables: 1, bytes, startingTexts })
-    this.bytes += bytes
+    this.held.set(list, { variables: (known?.variables ?? 0) + 1, bytes, startingTexts })
+    this.bytes += bytes - (known?.bytes ?? 0)
     for (const text of startingTexts) {
       const places = this.places.get(text) ?? 0
       if (places === 0) this.bytes += objectBytes(text, 'string')
