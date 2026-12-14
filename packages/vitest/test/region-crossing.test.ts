@@ -803,6 +803,14 @@ describe('keyframed motion past the region edge', () => {
     expect(linkset.prims[0]!.regionPosition().y).toBeCloseTo(24, 4)
   })
 
+  it('a frame that starts past one edge, comes back, and leaves by another crosses there', async () => {
+    const linkset = await frame(3, 250, 'SLua Tideland', '<-4.05, 0, 0>, 0.5, <4.05, 20, 0>, 2.0', 1500)
+    expect(linkset.region).toBe('SLua Tombolo')
+    linkset.advanceTime(1500)
+    expect(linkset.prims[0]!.regionPosition().x).toBeCloseTo(3, 4)
+    expect(linkset.prims[0]!.regionPosition().y).toBeCloseTo(14, 4)
+  })
+
   it('a motion that ends just past an edge with no region goes off-world', async () => {
     const linkset = await frame(249, 40, 'SLua Tideland', '<8.0005, 0, 0>, 1.0', 2000)
     expect(linkset.dead).toBe(true)

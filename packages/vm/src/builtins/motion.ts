@@ -13,7 +13,7 @@ import { addVec, getOrInit, normalizeQuat, subVec } from './helpers.js'
 import { llGround } from './ground.js'
 import { matrixToRotation } from './math.js'
 import type { Script } from '../script.js'
-import { edgeFraction, type Linkset } from '../linkset.js'
+import { edgeExit, type Linkset } from '../linkset.js'
 import type { World, WorldAvatar } from '../world.js'
 
 interface Frame { translation: Vector; rotation: Rotation; duration: number }
@@ -498,11 +498,8 @@ export class KeyframedMotion {
     this.watchEdge()
   }
 
-  /**
-   * Wake when the path ahead first takes the root more than 1 m past a region edge, where it crosses.
-   * `again` looks past the segment that has just gone past, for a path that comes back before the crossing.
-   */
-  private watchEdge(again = false): void {
+  /** Wake when the path ahead next takes the root more than 1 m past a region edge, where it crosses. */
+  private watchEdge(): void {
     this.edge?.();this.edge=undefined
     const linkset=this.prim.linkset
     if (!this.playing || this.restored?.anchor || !linkset || linkset.prims[0]!==this.prim) return
@@ -513,15 +510,14 @@ export class KeyframedMotion {
     for (const segments of this.repeating ? [this.restored?.segments ?? this.segments,this.segments] : [this.restored?.segments ?? this.segments]) {
       for (const s of segments) {
         const end=start+s.duration,from=Math.max(start,now)
-        const t=end>now && !(again && start<=now)
-          ? edgeFraction(approach(s.from.position,s.to.position,(from-start)/s.duration),s.to.position) : undefined
-        if (t!==undefined && !(again && t===0)) {
+        const t=end>now ? edgeExit(approach(s.from.position,s.to.position,(from-start)/s.duration),s.to.position) : undefined
+        if (t!==undefined) {
           const at=Math.max(now,Math.min(end,Math.floor(from+(end-from)*t)+1))
           this.edge=this.clock.scheduleTask(rootWatch(linkset,this.prim),at,()=>{
             this.edge=undefined
             this.update(this.clock.now)
             linkset.rootPlaced()
-            this.watchEdge(true)
+            this.watchEdge()
           })
           return
         }
