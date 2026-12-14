@@ -156,6 +156,12 @@ describe('the NaN sign through casts and lists', () => {
       .toBe('[-nan,nan,"<-nan, nan, 0.000000>"], {"a":-nan}')
   })
 
+  it('a list that llListSort leaves as it was keeps them too', async () => {
+    // Not measured separately: the stride doesn't fit, so the new list has the same items.
+    expect(await csv('', 'list L = [N, P, one, N]; list S = llListSort(L, 3, TRUE); llSay(0, llList2CSV(S));'))
+      .toBe('-nan, nan, 1.000000, -nan')
+  })
+
   it('(list) of a float keeps its sign', async () => {
     // Not measured separately: a cast to list holds the float as it is.
     expect(await csv('', 'list B; integer i; for (i = 0; i < 3; i++) B += (list)N; llSay(0, llList2CSV((list)N + B));'))

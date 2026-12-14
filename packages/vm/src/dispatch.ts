@@ -63,7 +63,7 @@ export function* callBuiltin(
   // In-world (main grid, Mono, 2026-12-14): a library function gives a new list, also when llListSort or llListRandomize
   // leaves the list as it was because the stride doesn't fit, and its texts are copies then. A mock can give back a
   // variable's list as well.
-  const result = Array.isArray(given) && dctx.state.memory.lists.has(given)
+  const result = Array.isArray(given) && (args.includes(given) || dctx.state.memory.lists.has(given))
     ? typedList(boxedMap(given, (v: LslValue) => v), listElementTypes(given) ?? [])
     : given
   journal.names.push(name)

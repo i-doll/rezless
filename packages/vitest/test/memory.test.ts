@@ -347,9 +347,29 @@ describe('script memory: lists that variables share', () => {
     ['llListSortStrided', FIVE, 'llListSortStrided(g, 2, 0, TRUE)', 84],
     ['llListRandomize', FIVE, 'llListRandomize(g, 2)', 84],
     ['llListSort, with the texts copied', WORDS, 'llListSort(g, 2, TRUE)', 658],
+    ['llListRandomize, with the texts copied', WORDS, 'llListRandomize(g, 2)', 658],
+    ['llListSort, of a list that no variable holds', WORDS, 'llListSort(g + [], 2, TRUE)', 658],
+    ['llListSortStrided, of a list that no variable holds', WORDS, 'llListSortStrided(g + [], 2, 0, TRUE)', 658],
+    ['llListRandomize, of a list that no variable holds', WORDS, 'llListRandomize(g + [], 2)', 658],
   ])('a local holds an unchanged list from %s', async (_, globals, call, bytes) => {
     const held = async (list: string) => reports(await run(`integer before; ${globals} default { state_entry() { before = llGetUsedMemory(); list l = ${list}; ${SAY} } }`))[0]!
     expect((await held(call)) - (await held('[]'))).toBe(bytes - 4)
+  })
+
+  it.each(['llListSort(g, 5, TRUE)', 'llListSortStrided(g, 5, 0, TRUE)', 'llListRandomize(g, 5)'])('%s keeps the items and their types', async (call) => {
+    const s = await run(`
+      list g;
+      default { state_entry() {
+        g = [(key)"a0b1c2d3-0000-1111-2222-333344445555", "a", 1, 2.5, <1.0, 2.0, 3.0>, <1.0, 2.0, 3.0, 4.0>];
+        list l = ${call};
+        integer i;
+        for (i = 0; i < llGetListLength(l); ++i) llSay(0, (string)llGetListEntryType(l, i) + " " + llList2String(l, i));
+      } }
+    `)
+    expect(s.chat.map((c) => c.text)).toEqual([
+      '4 a0b1c2d3-0000-1111-2222-333344445555', '3 a', '1 1', '2 2.500000',
+      '5 <1.000000, 2.000000, 3.000000>', '6 <1.000000, 2.000000, 3.000000, 4.000000>',
+    ])
   })
 
   it.each([
