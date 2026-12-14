@@ -8,6 +8,7 @@ import { isRlvBodypart, isRlvStrippable, isRlvInventoryWearLocked } from './outf
 import { isRlvDetachLocked as locked, isRlvPointLocked } from './detach.js'
 import { kokuaPoint, collectRlvWearItems, getRlvInventoryFolder, resolveRlvThisFolders, RLV_WEARABLE_TYPES, type RlvInventoryEntry } from './inventory.js'
 import { isRlvUuid, wornAttachments } from './common.js'
+import { applyItemMasks } from './edit.js'
 
 export interface RlvForceWearItemResult {
   readonly itemId: string
@@ -85,6 +86,7 @@ function wear(avatar: WorldAvatar, issuer: Linkset, plan: WearItem, rules: Retur
   if (!object || object.dead || !retainIdentity && object.region !== avatar.region) {
     if (!definition) return { itemId: entry.id, outcome: 'unsupported', reason: 'missing-definition' }
     object = definition.copy({ world: issuer.world!, region: avatar.region, owner: avatar.key })
+    applyItemMasks(object, definition, entry, avatar)
   }
   // The existing attachment lifecycle resolves point zero from the saved object.
   // Its events remain queued while replacement removals complete.

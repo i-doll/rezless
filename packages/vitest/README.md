@@ -489,7 +489,10 @@ and the rezzing prim receives `object_rez` with the new root key. An inventory
 item made with `makeInventoryItem({ name, type: InventoryType.OBJECT, object:
 savedLinkset })` supplies an existing linkset instead of an inline definition.
 Either way, `llGetInventoryCreator` on the item reads the creator of the
-object's root prim.
+object's root prim, and an item made without a `permMask` takes its next-owner
+mask from the root prim. Given to another owner, the item's base and owner masks
+are cut to that mask, so an object whose root has no next-owner copy arrives
+no-copy and a rez uses it up.
 
 Give an object definition an `experience` to compile its scripts with one, so
 the rezzed copy can use experience functions such as
@@ -1539,8 +1542,13 @@ buyer should get. The take and the rez go through the avatars' viewers, so RLV r
 A copyable item stays in the buyer's inventory and can be rezzed again. A no-copy item leaves
 their inventory when it is rezzed, so a second rez of it returns `unsupported` with reason
 `item`. The item is no-copy when the buyer can't copy it, one of the object's prims, or anything in
-a prim's contents. An item seeded with its own masks (`content`) limits the base and owner masks
-of every prim of the rezzed object to the item's base and owner masks.
+a prim's contents. An item seeded with its own masks (`content`) gives every prim of the rezzed
+object the item's next-owner mask. When the saved object belongs to someone other than the avatar
+rezzing it, the item's base and owner masks also limit each prim's. Rezzed by its owner, each prim
+keeps its own base and owner masks, even when the item is no-copy because of something in its
+contents. Wearing the item with an RLV command applies its masks the same way, and the worn prims
+keep them through a detach and a later rez. An item seeded without its own masks leaves every
+prim's masks as they were saved.
 
 ### Avatar movement restrictions
 

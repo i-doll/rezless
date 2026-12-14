@@ -6,6 +6,7 @@ import { NULL_KEY, type Vector } from '../values/types.js'
 import type { World, WorldAvatar } from '../world.js'
 import type { ViewerProfile } from './profiles.js'
 import type { RlvRestriction } from './restrictions.js'
+import type { RlvInventoryEntry } from './inventory.js'
 import { isRlvDetachLocked } from './detach.js'
 import { isRlvInventoryWearLocked } from './outfit.js'
 import { rlvaPieMenuDenials } from './touch.js'
@@ -269,6 +270,23 @@ function ownerCanCopy(linkset: Linkset): boolean {
 }
 
 /**
+ * Give the prims of an object rezzed or worn from an inventory item the item's own masks.
+ * In-world: every prim of a linkset rezzed from a gift read the item's base and owner masks,
+ * copyable or not (no-copy, full, no-modify and no-transfer gifts), and kept them after unlinking.
+ * A worn gift read them while worn, and again when rezzed after a detach. Rezzed by the owner who
+ * took it, each prim kept its own base and owner masks, even from a no-copy or no-transfer item.
+ * Either way every prim read the item's next-owner mask.
+ */
+export function applyItemMasks(object: Linkset, saved: Linkset, item: RlvInventoryEntry, avatar: WorldAvatar) {
+  if (!item.content) return
+  const { base, owner, next } = item.content.permMask
+  const gift = saved.owner.toLowerCase() !== avatar.key.toLowerCase()
+  for (const prim of object.prims) prim.permMask = gift
+    ? { ...prim.permMask, base: prim.permMask.base & base, owner: prim.permMask.owner & owner, next }
+    : { ...prim.permMask, next }
+}
+
+/**
  * Drop a saved inventory object into the avatar's current region. A copyable item stays in
  * inventory. A no-copy item leaves it, so a second rez finds no item. An object is no-copy when
  * its item, any of its prims, or anything in a prim's contents is no-copy for the owner.
@@ -292,12 +310,7 @@ export function attemptAvatarRez(world: World, avatar: WorldAvatar, itemId: stri
   // no-copy notecard in a child, rezzed and left inventory. A copyable linkset's item stayed.
   const copyable = (!item.content || item.content.permMask.owner & PERM_COPY) && ownerCanCopy(definition)
   const object = definition.copy({ world, region: avatar.region, owner: avatar.key })
-  // In-world: every prim of a linkset rezzed from a gift read the item's base and owner masks,
-  // copyable or not (no-copy, full, no-modify and no-transfer gifts), and kept them after unlinking.
-  if (item.content) {
-    const { base, owner } = item.content.permMask
-    for (const prim of object.prims) prim.permMask = { ...prim.permMask, base: prim.permMask.base & base, owner: prim.permMask.owner & owner }
-  }
+  applyItemMasks(object, definition, item, avatar)
   object.prims[0]!.params.position = { ...position }
   object.setTemporary(object.prims[0]!.params.tempOnRez)
   for (const script of object.allScripts()) script.queueRez()
