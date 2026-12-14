@@ -582,6 +582,8 @@ object goes off-world and leaves the world, as the region returns it to its owne
 Keyframed motion that takes the root more than 1 m past the edge does the same:
 the object crosses 50 ms later and its motion plays on in the new region, or it
 goes off-world.
+An object rezzed more than 1 m past the edge does the same: it is rezzed there in
+the rezzer's region, gets `on_rez` there, and then crosses or goes off-world.
 
 A third argument to `addRegion` sets what scripts read about the region:
 `flags`, `agentCount`, `fps` (a finite number from 0, default 45),
