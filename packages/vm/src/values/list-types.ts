@@ -107,13 +107,50 @@ export function luaResultKind(list: ReadonlyArray<LslValue>, index: number): Lua
 /** Type of `list[index]` as a rule or selector reads it (alias of `listElementType`). */
 export const ruleElementType = listElementType
 
-/** `list.slice(start, end)`, keeping element types. */
-export function sliceList(list: ReadonlyArray<LslValue>, start: number, end?: number): ReadonlyArray<LslValue> {
-  const types = elementTypes.get(list)
-  return typedList(list.slice(start, end), types ? types.slice(start, end) : [])
+/**
+ * Which elements of a list are texts that a global's list started with. Second Life counts such a text once, in however
+ * many lists it stands. A list made by adding, cutting, inserting or replacing elements has the same texts, one made by
+ * sorting or shuffling has copies, and a text the script writes out again is another one.
+ */
+const startingTexts = new WeakMap<ReadonlyArray<LslValue>, ReadonlyArray<boolean>>()
+
+function setStartingTexts(list: ReadonlyArray<LslValue>, texts: ReadonlyArray<boolean> | undefined): void {
+  if (texts?.includes(true)) startingTexts.set(list, texts)
 }
 
-/** Concatenate lists, keeping element types. */
+/** Record that a global starts with `list`. */
+export function markStartingTexts(list: ReadonlyArray<LslValue>): void {
+  const types = elementTypes.get(list)
+  setStartingTexts(list, list.map((v, i) => typeof v === 'string' && types?.[i] !== 'key'))
+}
+
+/** Which elements of `list` are texts that a global's list started with, or undefined if none are. */
+export function startingTextsOf(list: ReadonlyArray<LslValue>): ReadonlyArray<boolean> | undefined {
+  return startingTexts.get(list)
+}
+
+/** How many elements a list has room for in Second Life, where that is known. */
+const rooms = new WeakMap<ReadonlyArray<LslValue>, number>()
+
+/** Record that `list` has room for `room` elements. */
+export function setListRoom(list: ReadonlyArray<LslValue>, room: number): void {
+  rooms.set(list, room)
+}
+
+/** How many elements `list` has room for, as far as is known. */
+export function listRoom(list: ReadonlyArray<LslValue>): number {
+  return rooms.get(list) ?? list.length
+}
+
+/** `list.slice(start, end)`, keeping element types and starting texts. */
+export function sliceList(list: ReadonlyArray<LslValue>, start: number, end?: number): ReadonlyArray<LslValue> {
+  const types = elementTypes.get(list)
+  const slice = typedList(list.slice(start, end), types ? types.slice(start, end) : [])
+  setStartingTexts(slice, startingTexts.get(list)?.slice(start, end))
+  return slice
+}
+
+/** Concatenate lists, keeping element types and starting texts. */
 export function concatLists(...lists: ReadonlyArray<LslValue>[]): ReadonlyArray<LslValue> {
   const values = boxedArray<LslValue>()
   const types: (LslType | undefined)[] = []
@@ -124,5 +161,26 @@ export function concatLists(...lists: ReadonlyArray<LslValue>[]): ReadonlyArray<
       types.push(t?.[i])
     }
   }
-  return typedList(values, types)
+  const all = typedList(values, types)
+  if (lists.some((list) => startingTexts.has(list))) {
+    setStartingTexts(all, lists.flatMap((list) => startingTexts.get(list) ?? list.map(() => false)))
+  }
+  return all
+}
+
+/** Whether two lists have the same elements, of the same types. */
+export function sameList(a: ReadonlyArray<LslValue>, b: ReadonlyArray<LslValue>): boolean {
+  return a.length === b.length && a.every((v, i) => {
+    const w = b[i]!
+    const same = typeof v === 'object' ? JSON.stringify(v) === JSON.stringify(w) : Object.is(v, w)
+    return same && listElementType(a, i) === listElementType(b, i)
+  })
+}
+
+/** `list` again, each element through `copy`, with its element types, starting texts and room. */
+export function copyList(list: ReadonlyArray<LslValue>, copy: (v: LslValue) => LslValue): ReadonlyArray<LslValue> {
+  const copied = typedList(boxedMap(list, copy), elementTypes.get(list) ?? [])
+  setStartingTexts(copied, startingTexts.get(list))
+  setListRoom(copied, listRoom(list))
+  return copied
 }

@@ -1,6 +1,6 @@
 import type { FunctionDeclaration, GlobalVariable, Statement } from '@rezless/parser'
 import type { LslType, LslValue } from './values/types.js'
-import { listElementTypes } from './values/list-types.js'
+import { listElementTypes, listRoom, markStartingTexts, setListRoom, startingTextsOf } from './values/list-types.js'
 
 /** Mono's default and largest script memory limit. */
 const MAX_MEMORY = 65536
@@ -45,8 +45,8 @@ export class Memory {
   used: number
   peak = 0
   profiling = false
-  /** Bytes held by local variables. */
-  locals = 0
+  /** The lists the script's variables hold. */
+  readonly lists = new Lists()
   private stack = 0
   private stackHighWater = 0
 
@@ -63,17 +63,6 @@ export class Memory {
     if (bytes > 0 && this.enforced && used > this.limit) throw new StackHeapCollision()
     this.used = used
     if (this.profiling && used > this.peak) this.peak = used
-  }
-
-  allocLocal(bytes: number): void {
-    this.alloc(bytes)
-    this.locals += bytes
-  }
-
-  /** Free every local allocated since `locals` read `mark`. */
-  releaseLocals(mark: number): void {
-    this.alloc(mark - this.locals)
-    this.locals = mark
   }
 
   /** Enter a call frame. Stack memory stays at its high-water mark until the next event. */
@@ -166,7 +155,7 @@ function localsIn(s: Statement): number {
   }
 }
 
-/** Bytes a global variable holding `value` takes. */
+/** Bytes a global variable holding `value` takes. For a list that is its reference: `Lists` counts the list. */
 export function globalBytes(type: LslType, value: LslValue): number {
   switch (type) {
     case 'string':
@@ -177,32 +166,72 @@ export function globalBytes(type: LslType, value: LslValue): number {
       return 12
     case 'rotation':
       return 16
-    case 'list': {
-      const list = value as ReadonlyArray<LslValue>
-      return listBytes(list) + (writtenOut.has(list) ? spareBytes(list.length, 1) : 0)
-    }
     default:
       return 4
   }
 }
 
+type List = ReadonlyArray<LslValue>
+
+/** A list that variables hold. */
+interface HeldList {
+  /** How many variables hold it. */
+  variables: number
+  /** What it takes without the starting texts in it. */
+  readonly bytes: number
+  readonly startingTexts: ReadonlyArray<string>
+}
+
 /**
- * Bytes a global takes as the script starts. `counted` holds the lists and the strings in lists counted so far: a
- * list another global started with counts once, and so does a string, however many of the starting lists it is in.
+ * The lists a script's variables hold. Second Life counts a list once, however many globals and locals hold it, and a
+ * text that a global's list started with once, in however many lists it stands.
  */
-export function startingBytes(type: LslType, value: LslValue, counted: Set<unknown>): number {
-  if (type !== 'list') return globalBytes(type, value)
-  const list = value as ReadonlyArray<LslValue>
-  if (counted.has(list)) return 4
-  counted.add(list)
-  let bytes = listBytes(list) + spareBytes(list.length, 4)
-  const types = listElementTypes(list)
-  list.forEach((v, i) => {
-    if (typeof v !== 'string' || types?.[i] === 'key') return
-    if (counted.has(v)) bytes -= stringBytes(v) - 4
-    counted.add(v)
-  })
-  return bytes
+export class Lists {
+  /** What all of them take. */
+  bytes = 0
+  private readonly held = new Map<List, HeldList>()
+  /** How many places in these lists each starting text has. */
+  private readonly places = new Map<string, number>()
+
+  /** One variable more holds `list`. */
+  add(list: List): void {
+    const known = this.held.get(list)
+    if (known) {
+      known.variables++
+      return
+    }
+    const types = listElementTypes(list)
+    const starting = startingTextsOf(list)
+    const startingTexts: string[] = []
+    let bytes = LIST_HEADER + 4 * listRoom(list)
+    for (let i = 0; i < list.length; i++) {
+      if (starting?.[i]) startingTexts.push(list[i] as string)
+      else bytes += objectBytes(list[i]!, types?.[i])
+    }
+    this.held.set(list, { variables: 1, bytes, startingTexts })
+    this.bytes += bytes
+    for (const text of startingTexts) {
+      const places = this.places.get(text) ?? 0
+      if (places === 0) this.bytes += objectBytes(text, 'string')
+      this.places.set(text, places + 1)
+    }
+  }
+
+  /** One variable less holds `list`. */
+  drop(list: List): void {
+    const known = this.held.get(list)!
+    if (--known.variables > 0) return
+    this.held.delete(list)
+    this.bytes -= known.bytes
+    for (const text of known.startingTexts) {
+      const places = this.places.get(text)! - 1
+      if (places > 0) this.places.set(text, places)
+      else {
+        this.places.delete(text)
+        this.bytes -= objectBytes(text, 'string')
+      }
+    }
+  }
 }
 
 /** The globals' fields in the script object take a multiple of 8 bytes in all: what is missing to one. */
@@ -215,34 +244,33 @@ export function stringBytes(s: string): number {
   return 18 + 2 * s.length
 }
 
-/** Lists the script wrote out while it ran, as `[a, b, c]`. */
-const writtenOut = new WeakSet<ReadonlyArray<LslValue>>()
+/** What an element of a list takes besides its place, which takes 4. */
+function objectBytes(v: LslValue, type: LslType | undefined): number {
+  if (typeof v === 'number') return 12
+  if (typeof v === 'string') return (type === 'key' ? 26 : 14) + 2 * v.length
+  return 's' in v ? 24 : 20
+}
 
-/** Record that the script wrote `list` out. */
-export function writeOut(list: ReadonlyArray<LslValue>): ReadonlyArray<LslValue> {
-  writtenOut.add(list)
+/** Record that a global starts with `list`. */
+export function startingList(list: List): List {
+  markStartingTexts(list)
+  setListRoom(list, roomFor(list.length, 4))
+  return list
+}
+
+/** Record that the script wrote `list` out while it ran, as `[a, b, c]`. */
+export function writtenList(list: List): List {
+  setListRoom(list, roomFor(list.length, 1))
   return list
 }
 
 /**
- * Bytes of the room a list that was written out has beyond its `items`, 4 for each item more. Mono's ArrayList doubles
- * its room as it fills: from 4 when it is filled from the front, as a global's starting list is, and from 1 when it is
- * filled from the back, as a list in an expression is.
+ * How many items a list of `items` that was written out has room for. Mono's ArrayList doubles its room as it fills:
+ * from 4 when it is filled from the front, as a global's starting list is, and from 1 when it is filled from the back,
+ * as a list in an expression is.
  */
-function spareBytes(items: number, room: number): number {
+function roomFor(items: number, room: number): number {
   if (items === 0) return 0
   while (room < items) room *= 2
-  return 4 * (room - items)
-}
-
-export function listBytes(list: ReadonlyArray<LslValue>): number {
-  const types = listElementTypes(list)
-  let bytes = 4 + LIST_HEADER
-  for (let i = 0; i < list.length; i++) {
-    const v = list[i]!
-    if (typeof v === 'number') bytes += 16
-    else if (typeof v === 'string') bytes += types?.[i] === 'key' ? 30 + 2 * v.length : stringBytes(v)
-    else bytes += 's' in v ? 28 : 24
-  }
-  return bytes
+  return room
 }

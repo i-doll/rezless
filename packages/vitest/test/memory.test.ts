@@ -159,7 +159,7 @@ describe('script memory: values', () => {
           memoryLimit: true,
           source: { source: `
             list words = [${Array(30).fill(`"${'a'.repeat(1000)}"`).join()}];
-            default { touch_start(integer n) { llSleep(10); } }
+            default { touch_start(integer n) { list l = words; llSleep(10); } }
           ` },
         }],
       }],
@@ -235,7 +235,8 @@ describe('script memory: values', () => {
         }
       }
     `)
-    expect(reports(s)).toEqual([88, 0])
+    // In-world (main grid, Mono, 2026-12-14): 52 more than an empty list in its place, which takes 40. It has room for 4.
+    expect(reports(s)).toEqual([92, 0])
   })
 
   it('a shrunk global string gives its memory back at once', async () => {
@@ -255,6 +256,216 @@ describe('script memory: values', () => {
     `)
     s.fire('touch_start', { num_detected: 1 })
     expect(reports(s)).toEqual([-20, -20])
+  })
+})
+
+// Second Life counts a list once, however many variables hold it. In-world (main grid, Mono, 2026-12-14): what each change
+// took, read in the event after it.
+describe('script memory: lists that variables share', () => {
+  const A = `"${'a'.repeat(100)}"`
+  const B = `"${'b'.repeat(100)}"`
+
+  async function taken(globals: string, change: string): Promise<number> {
+    const s = await run(`
+      ${globals}
+      default {
+        touch_start(integer n) { ${change} }
+        touch_end(integer n) { llSay(7357, (string)llGetUsedMemory()); }
+      }
+    `)
+    for (const event of ['touch_end', 'touch_start', 'touch_end'] as const) s.fire(event, { num_detected: 1 })
+    const [before, after] = reports(s)
+    return after! - before!
+  }
+
+  it.each([
+    ['two globals start with one list, and one is cleared', 'list a = [1, 2, 3]; list b = a;', 'a = [];', 36],
+    ['two globals start with one list, and both are cleared', 'list a = [1, 2, 3]; list b = a;', 'a = []; b = [];', -16],
+    ['a list is given to another global', 'list a; list b = [1, 2, 3, 4, 5];', 'a = b;', -36],
+    ['a list moves to another global', 'list a; list b = [1, 2, 3, 4, 5];', 'a = b; b = [];', 0],
+    ['a list written out is given to another global', 'list a; list b;', 'b = [1, 2, 3, 4, 5]; a = b;', 56],
+    ['a list from a library call is given to another global', 'list a; list b;', 'a = llCSV2List("aaaaaaaaaa,bbbbbbbbbb,cccccccccc"); b = a;', 78],
+    ['a list comes back from a function', `list a = [${A}, ${A}, ${A}, ${A}]; list b; list same(list l) { return l; }`, 'b = same(a);', -36],
+    ['a list is set to itself', `list a = [${A}, ${A}, ${A}, ${A}, ${A}];`, 'a = a;', 0],
+    ['two lists start with one text, and one is cleared', `list a = [${A}]; list b = [${A}];`, 'a = [];', -16],
+    ['a text that a list started with is written out', `list a = [${A}]; list b;`, `b = [${A}];`, 218],
+    ['a library call gives texts that a list started with', 'list a = ["1", "0"]; list b;', 'b = llCSV2List("1,1,1,1,1");', 100],
+    ['llListSort copies the texts', `list a = [${B}, ${A}, ${B}, ${A}];`, 'a = llListSort(a, 1, TRUE);', 428],
+    ['llListSortStrided copies the texts', `list a = [${A}, ${A}, ${A}, ${A}];`, 'a = llListSortStrided(a, 1, 0, TRUE);', 642],
+    ['llListRandomize copies the texts', `list a = [${A}, ${A}, ${A}, ${A}];`, 'a = llListRandomize(a, 1);', 642],
+    ['llList2ListStrided copies the texts', `list a = [${A}, ${B}, ${A}, ${B}];`, 'a = llList2ListStrided(a, 0, -1, 2);', -8],
+  ])('%s', async (_, globals, change, bytes) => {
+    expect(await taken(globals, change)).toBe(bytes)
+  })
+
+  // A text counts for each variable that holds it.
+  it.each([
+    ['a text is given to another global', `string a; string b = ${A};`, 'a = b;', 200],
+    ['a text moves to another global', `string a; string b = ${A};`, 'a = b; b = "";', 0],
+    ['two globals start with one text, and one is cleared', `string a = ${A}; string b = ${A};`, 'a = "";', -200],
+  ])('%s', async (_, globals, change, bytes) => {
+    expect(await taken(globals, change)).toBe(bytes)
+  })
+
+  // The lists these make hold the texts they were made from. In-world each also has room for more items, 4 bytes for
+  // each, which rezless doesn't count.
+  it.each([
+    ['an item added', `list a = [${A}, ${A}, ${A}, ${A}, ${A}];`, 'a += ["x"];', 72, 16],
+    ['an item added in front', `list a = [${A}, ${A}, ${A}, ${A}];`, 'a = "x" + a;', 80, 15],
+    ['two lists added', `list a; list b = [${A}, ${B}];`, 'a = b + [];', 72, 16],
+    ['llList2List', `list a; list b = [${A}, ${B}, ${A}, ${B}];`, 'a = llList2List(b, 0, 2);', 16, 1],
+    ['llDeleteSubList', `list a = [${A}, ${A}, ${A}, ${B}];`, 'a = llDeleteSubList(a, 0, 0);', 0, 1],
+    ['llListInsertList', `list a = [${A}, ${A}, ${A}, ${B}];`, 'a = llListInsertList(a, ["x"], 1);', 32, 3],
+    ['llListReplaceList', `list a = [${A}, ${A}, ${A}, ${B}];`, 'a = llListReplaceList(a, ["x"], 0, 0);', 16, 0],
+  ])('keeps the texts: %s', async (_, globals, change, bytes, room) => {
+    expect(await taken(globals, change)).toBe(bytes - 4 * room)
+  })
+
+  // In-world (main grid, Mono, 2026-12-14): what a local or a parameter held while its function slept, beyond an empty
+  // list or string in its place.
+  const FIVE = 'list g = [1, 2, 3, 4, 5];'
+  const WORDS = `list g = [${A}, ${A}, ${A}];`
+  const SAY = 'llSay(7357, (string)(llGetUsedMemory() - before));'
+  it.each([
+    ['a list of its own', FIVE, 'list l = [1, 2, 3, 4, 5];', 'list l = [];', 92],
+    ['the list of a global', FIVE, 'list l = g;', 'list l = [];', -36],
+    ['a list that its global has given up', FIVE, 'list l = g; g = [];', 'list l = [];', 0],
+    ['the list of another local', FIVE, 'list l = [1, 2, 3, 4, 5]; list m = l;', 'list l = []; list m = [];', 56],
+    ['a starting list of equal texts', WORDS, 'list l = g;', 'list l = [];', -36],
+    ['a text of its own', `string g = ${A};`, `string l = ${A} + (string)1;`, 'string l = "";', 202],
+    ['the text of a global, which counts again', `string g = ${A};`, 'string l = g;', 'string l = "";', 200],
+  ])('a local holds %s', async (_, globals, holds, empty, bytes) => {
+    const held = async (body: string) => reports(await run(`integer before; ${globals} default { state_entry() { before = llGetUsedMemory(); ${body} ${SAY} } }`))[0]!
+    expect((await held(holds)) - (await held(empty))).toBe(bytes)
+  })
+
+  it.each([
+    ['a list of its own', FIVE, '[1, 2, 3, 4, 5]', 92],
+    ['the list of a global', FIVE, 'g', -36],
+  ])('a parameter holds %s', async (_, globals, argument, bytes) => {
+    const held = async (arg: string) => reports(await run(`integer before; ${globals} f(list l) { ${SAY} } default { state_entry() { before = llGetUsedMemory(); f(${arg}); } }`))[0]!
+    expect((await held(argument)) - (await held('[]'))).toBe(bytes)
+  })
+
+  // In-world (main grid, Mono, 2026-12-14): these scripts started at this many bytes and ran to the end. They would pass
+  // the limit if their list counted again for each variable that holds it, or each text in it for itself.
+  const TEXTS = `list words = [${Array(30).fill(`"${'a'.repeat(1000)}"`).join()}];`
+  const INTEGERS = `list ints = [${Array.from({ length: 1500 }, (_, i) => i).join()}];`
+  const F = 'integer f(list l) { llSleep(0.5); return llGetListLength(l); }'
+  it.each([
+    ['texts in a local', TEXTS, 'list l = words; llSleep(0.5); if (l == []) words = l;', 8110],
+    ['texts in a parameter', `${TEXTS} ${F}`, 'f(words);', 8622],
+    ['texts set to themselves', TEXTS, 'words = words;', 8110],
+    ['texts and one item more', TEXTS, 'words += ["x"];', 8110],
+    ['integers in a local', INTEGERS, 'list l = ints; llSleep(0.5); if (l == []) ints = l;', 52640],
+    ['integers in a parameter', `${INTEGERS} ${F}`, 'f(ints);', 53152],
+    ['integers in two parameters', `${INTEGERS} ${F} integer h(list l) { return f(l); }`, 'h(ints);', 53664],
+    ['integers in another global', `list other; ${INTEGERS}`, 'other = ints;', 52676],
+  ])('a long list fits: %s', async (_, globals, body, start) => {
+    const s = await loadScript({
+      source: `
+        ${globals}
+        default {
+          state_entry() {
+            llOwnerSay("START " + (string)llGetUsedMemory());
+            ${body}
+            llOwnerSay("ENDED " + (string)llGetUsedMemory());
+          }
+        }
+      `,
+      memoryLimit: true,
+    })
+    s.start()
+    s.advanceTime(1000)
+    expect(s.chat.map((c) => c.text)).toEqual([`START ${start}`, expect.stringMatching(/^ENDED /)])
+  })
+
+  it('a list with a hole in it, from a mock, fails where it is assigned', async () => {
+    const s = await loadScript({ source: 'default { state_entry() { list l; l = llGetObjectDetails(llGetKey(), [OBJECT_NAME]); } }' })
+    s.mock('llGetObjectDetails', () => [undefined as never])
+    expect(() => s.start()).toThrow("Cannot use 'in' operator")
+  })
+
+  it('a reset script takes what it took at first', async () => {
+    const s = await run(`list a = [${A}]; list b = a; default { touch_start(integer n) { b = []; } }`)
+    const first = s.usedMemory
+    s.fire('touch_start', { num_detected: 1 })
+    s.reset()
+    expect(s.usedMemory).toBe(first)
+  })
+
+  it('after a collision the globals hold, and take, what they did before it', async () => {
+    const s = await loadScript({
+      source: `
+        list a = [1, 2, 3];
+        list b = a;
+        default { touch_start(integer n) { llSetMemoryLimit(llGetUsedMemory() + 50); b = [1, 2, 3, 4]; } }
+      `,
+      memoryLimit: true,
+    })
+    s.start()
+    const before = s.usedMemory
+    expect(() => s.fire('touch_start', { num_detected: 1 })).toThrow('Stack-Heap Collision')
+    expect(s.global('b')).toEqual([1, 2, 3])
+    expect(s.usedMemory).toBe(before)
+    s.setGlobal('b', [])
+    expect(s.usedMemory).toBe(before + 36)
+  })
+})
+
+describe('script memory: a copy of a script', () => {
+  const A = `"${'a'.repeat(100)}"`
+  const BIG = `[${Array.from({ length: 1500 }, (_, i) => i).join()}]`
+
+  /** A script that has run `change`, and its object. */
+  async function changed(globals: string, change: string, handlers = '') {
+    const source = `${globals} default { touch_start(integer n) { ${change} } ${handlers} }`
+    const { linkset, scripts } = await loadLinkset({ prims: [{ scripts: [{ name: 's', memoryLimit: true, source: { source } }] }] })
+    const s = scripts['s']!
+    s.start()
+    s.fire('touch_start', { num_detected: 1 })
+    return { linkset, s }
+  }
+
+  // In-world (main grid, Mono, 2026-12-14): each of these read the same before its object was taken and after it was
+  // rezzed.
+  it.each([
+    ['a list it started with', 'list a = [1, 2, 3, 4, 5];', ''],
+    ['a list it wrote out', 'list a;', 'a = [1, 2, 3, 4, 5];'],
+    ['a list it added to', 'list a;', 'integer i; for (; i < 20; ++i) a += [i];'],
+    ['one text five times in a list', `list a = [${A}, ${A}, ${A}, ${A}, ${A}];`, ''],
+    ['one text in two lists', `list a = [${A}]; list b = [${A}];`, ''],
+    ['one list in two globals', 'list a = [1, 2, 3]; list b = a;', ''],
+  ])('holds as much as the original: %s', async (_, globals, change) => {
+    const { linkset, s } = await changed(globals, change)
+    expect(linkset.copy().allScripts()[0]!.usedMemory).toBe(s.usedMemory)
+  })
+
+  it.each([
+    ['a list it wrote out moves to another global', 'list a; list b;', 'a = [1, 2, 3, 4, 5];', 'b = a; a = [];'],
+    ['one of two globals gives up their list', 'list a = [1, 2, 3]; list b = a;', '', 'a = [];'],
+    ['one of two lists gives up their text', `list a = [${A}]; list b = [${A}];`, '', 'a = [];'],
+  ])('a change takes as much as in the original: %s', async (_, globals, change, next) => {
+    const { linkset, s } = await changed(globals, change, `touch_end(integer n) { ${next} }`)
+    const copy = linkset.copy().allScripts()[0]!
+    for (const script of [s, copy]) script.fire('touch_end', { num_detected: 1 })
+    expect(copy.usedMemory).toBe(s.usedMemory)
+  })
+
+  it.each([
+    ['a list, to an earlier global', `list a; list b = ${BIG};`, 'a = b; b = [];'],
+    ['a list, to a later global', `list b = ${BIG}; list a;`, 'a = b; b = [];'],
+    ['a string', `string a; string b = "${'b'.repeat(10000)}";`, 'b = ""; integer i; a = "a"; for (; i < 14; ++i) a += a;'],
+  ])('fits when most of the memory has moved to another global: %s', async (_, globals, change) => {
+    const { linkset, s } = await changed(globals, change)
+    expect(linkset.copy().allScripts()[0]!.usedMemory).toBe(s.usedMemory)
+  })
+
+  it('fits when most of the memory moved to another global before the event it is asleep in', async () => {
+    const { linkset, s } = await changed(`list a; list b = ${BIG};`, 'a = b; b = [];', 'touch_end(integer n) { llSleep(10); }')
+    linkset.clock.schedule(s, linkset.clock.now, 'touch_end', { num_detected: 1 })
+    linkset.advanceTime(1000)
+    expect(linkset.copy().allScripts()[0]!.usedMemory).toBe(s.usedMemory)
   })
 })
 
@@ -553,8 +764,8 @@ describe('script memory: limit functions', () => {
       llSay(7357, (string)llGetSPMaxMemory());
       llSay(7357, (string)llGetUsedMemory());
     `)
-    // At the peak l held 5 integers; now l and m are both empty.
-    expect(peak! - used!).toBe(5 * 16 - 40)
+    // At the peak l held 5 integers and had room for 8; now l and m are both empty.
+    expect(peak! - used!).toBe(5 * 12 + 8 * 4 - 40)
   })
 
   it('a reset gives back and recreates the globals', async () => {

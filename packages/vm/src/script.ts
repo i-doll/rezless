@@ -46,8 +46,7 @@ import { HaltSignal, ResetScriptSignal } from './builtins/object.js'
 import { Mulberry32, seedFrom } from './random.js'
 import { inventoryItemName } from './inventory.js'
 import { faceTextureIsItem } from './builtins/slua-result-kinds.js'
-import { typedList, listElementTypes } from './values/list-types.js'
-import { boxedMap } from './values/nan.js'
+import { copyList, sameList, typedList } from './values/list-types.js'
 import { NULL_KEY } from './values/types.js'
 import { execHandler, StateChangeSignal } from './interpreter.js'
 import { buildCoveragePlan, CoverageCollector, coverageAsFits, mapCoverage } from './coverage.js'
@@ -55,7 +54,6 @@ import type { CoverageAs, CoverageReport } from './coverage.js'
 import type { EvalResult, LslType, LslValue } from './values/types.js'
 import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
-import type { Held } from './env.js'
 import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, TOUCH_AGAIN, cameUp, toMicroseconds } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
 import { Linkset, forgetHeldTouches, losesNewClickTouch, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, carrySpin, type HeldTouch } from './linkset.js'
@@ -73,7 +71,7 @@ import {
 import { own } from './own.js'
 import { deterministicKey, scriptInstanceId } from './keys.js'
 import { codeBytes } from './code-size.js'
-import { Memory, RuntimeError, fieldPadding } from './memory.js'
+import { Memory, RuntimeError, fieldPadding, startingList } from './memory.js'
 import { ScriptError } from './script-error.js'
 import { invalidPrograms } from './typecheck.js'
 import type { Experience } from './experience.js'
@@ -1243,13 +1241,7 @@ export class Script {
         }
       }
     } else {
-      for (const g of this.ast.globals) {
-        const { value: { type, value }, bytes } = this.globals.held(g.name)
-        const saved = Array.isArray(value)
-          ? typedList(boxedMap(value, copyValue), listElementTypes(value) ?? [])
-          : copyValue(value)
-        copy.globals.hold(g.name, { value: { type, value: saved }, bytes })
-      }
+      copy.globals.restore(copyGlobals(this.globalValues(), copy.task ? copy.globalValues() : undefined))
       copy.state.currentState = this.state.currentState
     }
     copy.state.memory.limit = this.state.memory.limit
@@ -1763,11 +1755,16 @@ export class Script {
     this.step(task, task.busy ? undefined : new Set(this.linkset.clock.pendingEvents()))
   }
 
+  /** What the globals hold, in the order they are declared. */
+  private globalValues(): ReadonlyArray<EvalResult> {
+    return this.ast.globals.map(g => this.globals.get(g.name))
+  }
+
   private begin(handler: EventHandler, args: ReadonlyArray<EvalResult>, payload: Record<string, unknown>): void {
     const lsl: LslRun = {
       handler, args, payload,
       state: this.state.currentState,
-      globals: this.ast.globals.map(g => this.globals.held(g.name)),
+      globals: this.globalValues(),
       journal: { names: [], results: [], replayed: 0 },
     }
     this.step({ run: this.runHandler(handler.name, () => this.runHandlerChain(handler, args, lsl.journal), payload), startedAt: this.now, wakeAt: 0, lsl })
@@ -1782,7 +1779,7 @@ export class Script {
     const { handler, args, state, globals } = task.lsl
     // The copy gets the event's data, not the host's bookkeeping for the original's delivery.
     const payload = eventData(handler.name, task.lsl.payload)
-    this.ast.globals.forEach((g, i) => copy.globals.hold(g.name, globals[i]!))
+    copy.globals.restore(copyGlobals(globals))
     copy.state.currentState = state
     const lsl: LslRun = { ...task.lsl, payload, journal: { names: [...task.lsl.journal.names], results: [...task.lsl.journal.results], replayed: 0 } }
     const run = copy.runHandler(handler.name, () => copy.runHandlerChain(handler, args, lsl.journal), payload)
@@ -2296,7 +2293,7 @@ interface LslRun {
   readonly payload: Record<string, unknown>
   /** The state and the globals the handler started in. */
   readonly state: string
-  readonly globals: ReadonlyArray<Held>
+  readonly globals: ReadonlyArray<EvalResult>
   readonly journal: Journal
 }
 
@@ -2387,7 +2384,7 @@ function literalToEval(
         elems.push(r.value)
         types.push(r.type)
       }
-      return { type: 'list', value: typedList(elems, types) }
+      return { type: 'list', value: startingList(typedList(elems, types)) }
     }
     case 'UnaryExpression': {
       const inner = literalToEval(env, expr.argument)
@@ -2459,4 +2456,21 @@ const SLUA_PLACEHOLDER: Ast = parse('default {}', '<slua>').script
 /** A copy of a global's value or list element. structuredClone would drop a NaN's sign. */
 function copyValue(value: LslValue): LslValue {
   return typeof value === 'object' && !Array.isArray(value) ? { ...value } : value
+}
+
+/**
+ * A copy of what a script's globals hold. A list that several of them hold is one list in the copy too. `made` is what
+ * the copy's globals hold once it has run the handler the script is asleep in: a list that is the same there stays, as
+ * the handler's locals may hold it too.
+ */
+function copyGlobals(globals: ReadonlyArray<EvalResult>, made: ReadonlyArray<EvalResult> = []): ReadonlyArray<EvalResult> {
+  const lists = new Map<LslValue, LslValue>()
+  return globals.map(({ type, value }, i) => {
+    if (!Array.isArray(value)) return { type, value: copyValue(value) }
+    if (!lists.has(value)) {
+      const there = made[i]?.value
+      lists.set(value, Array.isArray(there) && sameList(value, there) ? there : copyList(value, copyValue))
+    }
+    return { type, value: lists.get(value)! }
+  })
 }

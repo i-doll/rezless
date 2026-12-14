@@ -33,7 +33,7 @@ import { boxedMap } from './values/nan.js'
 import { Env, stored } from './env.js'
 import { own } from './own.js'
 import { CONSTANT_TABLE } from './generated/constants_table.js'
-import { RuntimeError, StackHeapCollision, frameBytes, writeOut } from './memory.js'
+import { RuntimeError, StackHeapCollision, frameBytes, writtenList } from './memory.js'
 import { HaltSignal } from './builtins/object.js'
 
 /** How Mono names each LSL type: in the failing method's signature, and in a stack frame. */
@@ -271,7 +271,6 @@ function* runHandler(
     throw e
   }
   recordCallableHit(ctx, handler.loc, handler.body.loc)
-  const locals = ctx.state.memory.locals
   const env = ctx.globals.push()
   try {
     yield* execCallableBody(ctx, env, handler.params, handler.body, args)
@@ -285,7 +284,7 @@ function* runHandler(
     }
     throw e
   } finally {
-    ctx.state.memory.releaseLocals(locals)
+    env.clear()
   }
 }
 
@@ -298,7 +297,6 @@ function* callUserFunction(
   recordCallableHit(ctx, fn.loc, fn.body.loc)
   const memory = ctx.state.memory
   const frame = frameBytes(fn)
-  const locals = memory.locals
   memory.pushFrame(frame)
   const env = ctx.globals.push()
   try {
@@ -317,7 +315,7 @@ function* callUserFunction(
     if (e instanceof InvalidProgram) e.calledFrom(`g${fn.name}`, fn.params)
     throw e
   } finally {
-    memory.releaseLocals(locals)
+    env.clear()
     memory.popFrame(frame)
   }
   return fn.returnType ? defaultEvalFor(fn.returnType as LslType) : { type: 'void', value: 0 }
@@ -589,7 +587,7 @@ function* evalListLiteral(ctx: InterpreterContext, env: Env, e: ListLiteral): Ex
     boxedMap(elements, (r) => r.value),
     elements.map((r) => r.type),
   )
-  return { type: 'list', value: writeOut(list) }
+  return { type: 'list', value: writtenList(list) }
 }
 
 function* evalBinary(ctx: InterpreterContext, env: Env, e: BinaryExpression): Exec<EvalResult> {
