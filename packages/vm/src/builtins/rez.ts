@@ -251,6 +251,7 @@ function place(ctx: CallContext, { item, stored, key, copyable, copy, rezzerKey,
   } else for (const script of scripts) script.queueRez()
   rezzedMoving(object, true)
   object.applyStoppedPastWearChanges()
+  object.rootPlaced()
   for (const script of ctx.prim.scripts) {
     if (script.running) ctx.linkset.clock.schedule(script, ctx.linkset.clock.now, 'object_rez', { id: key })
   }

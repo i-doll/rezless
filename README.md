@@ -595,6 +595,8 @@ its object's root more than 1 m past the region's edge, with `llSetPos`,
 way 50 ms after the root first goes past, when the world has a region there. If the script puts
 the root back within 1 m before then, the object stays. With no region there, the
 object goes off-world and leaves the world, as the region returns it to its owner.
+An object rezzed more than 1 m past the edge does the same: it is rezzed there in
+the rezzer's region, gets `on_rez` there, and then crosses or goes off-world.
 Avatars seated on a crossing object go with it. Their attachments' scripts lose
 their URLs too and get `changed(CHANGED_REGION)` after the object's scripts.
 
