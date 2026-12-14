@@ -426,7 +426,7 @@ class Compiler {
         this.texts.add(s.target)
         m.code += 1 + 5 + 5 + 1
         this.member('LslUserScript', 'ChangeState', 'instance', ['void', 'string'])
-        // As Tailslide has it, with no reading: `if (x) state y;` in a function that gives a value.
+        // For `if (x) state y;` in a function that gives a value.
         if (m.returns !== 'void') this.defaultValue(m.returns)
         return false
     }

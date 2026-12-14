@@ -340,6 +340,18 @@ describe('script memory: lists that variables share', () => {
     expect((await held(holds)) - (await held(empty))).toBe(bytes)
   })
 
+  // In-world (main grid, Mono, 2026-12-14): a list from a library function is a new one, also when the stride doesn't fit
+  // and it comes back as it was. There it has room for one item more, 4 bytes that rezless doesn't count.
+  it.each([
+    ['llListSort', FIVE, 'llListSort(g, 2, TRUE)', 84],
+    ['llListSortStrided', FIVE, 'llListSortStrided(g, 2, 0, TRUE)', 84],
+    ['llListRandomize', FIVE, 'llListRandomize(g, 2)', 84],
+    ['llListSort, with the texts copied', WORDS, 'llListSort(g, 2, TRUE)', 658],
+  ])('a local holds an unchanged list from %s', async (_, globals, call, bytes) => {
+    const held = async (list: string) => reports(await run(`integer before; ${globals} default { state_entry() { before = llGetUsedMemory(); list l = ${list}; ${SAY} } }`))[0]!
+    expect((await held(call)) - (await held('[]'))).toBe(bytes - 4)
+  })
+
   it.each([
     ['a list of its own', FIVE, '[1, 2, 3, 4, 5]', 92],
     ['the list of a global', FIVE, 'g', -36],
@@ -379,6 +391,15 @@ describe('script memory: lists that variables share', () => {
     s.start()
     s.advanceTime(1000)
     expect(s.chat.map((c) => c.text)).toEqual([`START ${start}`, expect.stringMatching(/^ENDED /)])
+  })
+
+  // In-world (main grid, Mono, 2026-12-14): Stack-Heap Collision, as the two lists don't fit.
+  it('an unchanged list from llListSort collides where the list of the global fits', async () => {
+    const s = await loadScript({
+      source: `${INTEGERS} default { state_entry() { list l = llListSort(ints, 1501, TRUE); llSleep(0.5); if (l == []) ints = l; } }`,
+      memoryLimit: true,
+    })
+    expect(() => s.start()).toThrow('Stack-Heap Collision')
   })
 
   it('counts a test’s own array again when the test has changed it and sets a global to it', async () => {
@@ -519,6 +540,8 @@ describe('script memory: a copy of a script', () => {
     ['a global was set to another one’s equal list', 'list a = [1]; list b = a; list c = [1];', 'list l = a;', (s) => s.setGlobal('b', s.global('c')), 'a = [];'],
     ['so was one declared before the global that shares', 'list b; list a = [1]; list c = [1];', 'b = a; list l = a;', (s) => s.setGlobal('b', s.global('c')), 'b = []; c = [];'],
     ['so was one while another local holds that list', 'list a = [1]; list b = a; list c = [1];', 'list l = a; list m = c;', (s) => s.setGlobal('b', s.global('c')), 'b = []; c = [];'],
+    ['a library function left the list of a global unchanged', 'list a = [1, 2, 3];', 'list l = llListSort(a, 2, TRUE);', () => {}, 'a = [];'],
+    ['a library function left a list the handler made unchanged', 'list a;', 'a = [1, 2, 3]; list l = llListSort(a, 2, TRUE);', () => {}, 'a = [];'],
     ['a global was set back to the list it started with', 'list a = [1];', 'list l = a; a = [];', (s, first) => s.setGlobal('a', first), 'a = [];'],
   ])('holds as much as the original when it is asleep in a handler: %s', async (_, globals, change, set, next) => {
     const { linkset, s, first } = await asleep(globals, change, next)
@@ -531,6 +554,17 @@ describe('script memory: a copy of a script', () => {
       return [asleep, script.usedMemory]
     })
     expect(used).toEqual([used[0], used[0], used[0]])
+  })
+
+  it('holds as much as the original when a mock gave back the list of a global', async () => {
+    const source = 'list a = [1, 2, 3]; default { touch_start(integer n) { list l = llGetAgentList(0, []); llSleep(10.0); } }'
+    const { linkset, scripts } = await loadLinkset({ prims: [{ scripts: [{ name: 's', source: { source } }] }] })
+    const s = scripts['s']!
+    s.mock('llGetAgentList', () => s.global('a'))
+    s.start()
+    linkset.clock.schedule(s, linkset.clock.now, 'touch_start', { num_detected: 1 })
+    linkset.advanceTime(1000)
+    expect(linkset.copy().allScripts()[0]!.usedMemory).toBe(s.usedMemory)
   })
 
   it.each([

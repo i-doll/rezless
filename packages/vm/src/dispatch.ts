@@ -9,6 +9,8 @@ import type { Script } from './script.js'
 import { own } from './own.js'
 import { HaltSignal } from './builtins/object.js'
 import { ScriptError } from './script-error.js'
+import { listElementTypes, typedList } from './values/list-types.js'
+import { boxedMap } from './values/nan.js'
 
 /** Look up the generated spec for a function name, if any. */
 export function specFor(name: string): BuiltinSpec | undefined {
@@ -57,7 +59,13 @@ export function* callBuiltin(
     if (journal.replayed === journal.results.length) yield { until: 0 }
     return result
   }
-  const { result, delayMs, busyMs } = invokeBuiltin(dctx, name, args)
+  const { result: given, delayMs, busyMs } = invokeBuiltin(dctx, name, args)
+  // In-world (main grid, Mono, 2026-12-14): a library function gives a new list, also when llListSort or llListRandomize
+  // leaves the list as it was because the stride doesn't fit, and its texts are copies then. A mock can give back a
+  // variable's list as well.
+  const result = Array.isArray(given) && dctx.state.memory.lists.has(given)
+    ? typedList(boxedMap(given, (v: LslValue) => v), listElementTypes(given) ?? [])
+    : given
   journal.names.push(name)
   journal.results.push(result)
   journal.replayed++

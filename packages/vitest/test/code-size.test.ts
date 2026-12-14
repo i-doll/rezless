@@ -51,6 +51,24 @@ describe('the memory an LSL script starts with', () => {
     `)).toBe(bytes)
   })
 
+  // A function can only change the state after an `if`.
+  it.each([
+    ['rotation', 'ZERO_ROTATION', 13, 4900],
+    ['key', 'NULL_KEY', 55, 5924],
+    ['vector', 'ZERO_VECTOR', 17, 5412],
+  ])('a function that gives a %s and changes the state', async (type, value, copies, bytes) => {
+    const said = 'llOwnerSay("ENDED " + (string)llGetUsedMemory());'
+    const s = await loadScript({
+      source: `
+        ${type} f(integer x) { ${repeat('if (x) state two;', copies)} return ${value}; }
+        default { state_entry() { llOwnerSay("START " + (string)llGetUsedMemory()); f(0); ${said} } }
+        state two { state_entry() { ${said} } }
+      `,
+    })
+    s.start()
+    expect(s.chat[0]!.text).toBe(`START ${bytes}`)
+  })
+
   it.each(measured.functions)('%s x%i', async (fn, copies, bytes) => {
     expect(await reading(`
       integer z; integer gi;

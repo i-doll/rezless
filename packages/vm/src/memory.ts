@@ -193,6 +193,11 @@ export class Lists {
   /** How many places in these lists each starting text has. */
   private readonly places = new Map<string, number>()
 
+  /** Whether a variable holds `list`. */
+  has(list: List): boolean {
+    return this.held.has(list)
+  }
+
   /** One variable more holds `list`. */
   add(list: List): void {
     const known = this.held.get(list)
