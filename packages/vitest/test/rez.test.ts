@@ -346,7 +346,7 @@ it('consumes no-copy inventory only after a successful rez and refuses derez', a
 // rezzed.
 it('keeps no-copy inventory when the requested position is out of reach', async () => {
   const f = await fixture(`result=llRezObjectWithParams("payload", [REZ_POS,<100,0,0>,TRUE,TRUE]);
-    if (result) events=-1;`)
+    if (result) llOwnerSay("truthy");`)
   f.item.permMask = { ...f.item.permMask, owner: 0 }
   f.parent.start()
   f.linkset.advanceTime(10000)
@@ -355,6 +355,7 @@ it('keeps no-copy inventory when the requested position is out of reach', async 
   expect(f.parent.global('result')).toBe('')
   expect(f.parent.global('events')).toBe(0)
   expect(f.parent.chat.filter(c => c.channel === DEBUG_CHANNEL)).toEqual([])
+  expect(f.parent.chat.map(c => c.text)).not.toContain('truthy')
 })
 
 // In-world (Aditi, SLua Tideland, 2026-12-14, two runs): an SLua script in a 0.5 m box
