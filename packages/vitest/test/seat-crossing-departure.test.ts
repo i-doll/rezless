@@ -56,7 +56,7 @@ const LANGUAGES = [['LSL', LSL, undefined], ['SLua', SLUA, 'slua' as const]] as 
 
 const list = (value: unknown) => (Array.isArray(value) ? value : Object.values(value as Record<string, unknown>)).map(Number)
 
-async function fixture(source: string, language?: 'slua') {
+async function fixture(source: string, language?: 'slua', readerRegion = 'SLua Tideland', readerAt = { x: 118, y: 52, z: 1998 }) {
   const world = new World()
   world.addRegion('SLua Tideland', { x: 40960, y: 23296 })
   world.addRegion('SLua Tombolo', { x: 40960, y: 23552 })
@@ -64,7 +64,7 @@ async function fixture(source: string, language?: 'slua') {
   world.addRegion('SLua Yardang', { x: 40704, y: 23552 })
   const avatar = world.addAvatar({ region: 'SLua Tideland', key: OWNER, name: 'owner Resident', username: 'owner.resident',
     position: { x: 118, y: 48, z: 1997 }, size: { x: 0.45, y: 0.6, z: 1.65 } })
-  const reader = await loadLinkset({ world, region: 'SLua Tideland', owner: OWNER, position: { x: 118, y: 52, z: 1998 },
+  const reader = await loadLinkset({ world, region: readerRegion, owner: OWNER, position: readerAt,
     prims: [{ scripts: [{ name: 'reader', source: { source }, ...(language ? { language } : {}) }] }] })
   const script = reader.scripts['reader']!
   script.start()
@@ -148,6 +148,17 @@ describe('an avatar a seat carries out of the region', () => {
     f.advance(1000)
     f.read()
     expect(f.more()).toEqual(['', 'NOT ON REGION', ''])
+  })
+
+  it('keeps its animation when the next crossing leaves the region it was carried into', async () => {
+    const f = await fixture(LSL, undefined, 'SLua Mesa', { x: 250, y: 46, z: 1998 })
+    expect(f.world.sitAvatar(f.avatar, f.seat.prims[0]!)).toBe(true)
+    f.advance(1000)
+    f.seat.moveToRegion('SLua Mesa', { x: 254, y: 46, z: 1998.5 })
+    f.advance(1000)
+    f.seat.moveToRegion('SLua Yardang', { x: 254, y: 2, z: 1998.5 })
+    f.read()
+    expect(f.more()).toEqual(['Sitting', f.worn, 'en'])
   })
 
   it('reads the same over the northern border', async () => {

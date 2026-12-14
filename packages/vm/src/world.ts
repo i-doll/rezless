@@ -1011,7 +1011,9 @@ export class World {
    * keeps it as after a teleport, but for that moment reads it seated, not on the object, still in its animation.
    */
   carryAvatar(avatar: WorldAvatar, to: string): void {
-    if (avatar.region !== to) this.depart(avatar, to, avatar.info & ~AGENT_ON_OBJECT, this.animationState(avatar) ?? '')
+    if (avatar.region === to) return
+    this.depart(avatar, to, avatar.info & ~AGENT_ON_OBJECT, this.animationState(avatar) ?? '')
+    moveRegionAnimations(this.clock, avatar.region, to, avatar.key)
   }
 
   /** @internal A teleport: stand the avatar, move it with its animations, and let it fall unless it flies. */
