@@ -457,6 +457,8 @@ function cutRootClicks(root: Prim): void {
 export interface RezRecord {
   readonly rezzer: Prim
   readonly rezzerKey: string
+  /** The rezzing object's root key at the rez: it stays family after the rezzing prim is unlinked. */
+  readonly rezzerRootKey: string
   readonly item: InventoryItem
   readonly copyable: boolean
   flags: number

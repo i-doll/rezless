@@ -144,8 +144,9 @@ function sameFamily(linkset: Linkset, key: string): boolean {
   if (!other) return false
   if (!(((linkset.rez?.flags ?? 0) | (other.rez?.flags ?? 0)) & REZ_FLAG_NO_COLLIDE_FAMILY)) return false
   const root = (l: Linkset) => l.prims[0]!.key.toLowerCase()
-  const mine = linkset.rez?.rezzerKey.toLowerCase(), theirs = other.rez?.rezzerKey.toLowerCase()
-  return mine !== undefined && mine === theirs || mine === root(other) || theirs === root(linkset)
+  const keys = (l: Linkset) => l.rez ? [l.rez.rezzerKey.toLowerCase(), l.rez.rezzerRootKey.toLowerCase()] : []
+  const mine = keys(linkset), theirs = keys(other)
+  return mine.some(k => theirs.includes(k)) || mine.includes(root(other)) || theirs.includes(root(linkset))
 }
 
 /** Filter at test injection, before queueing. Completed events keep their detected data. */

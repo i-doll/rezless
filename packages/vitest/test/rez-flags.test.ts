@@ -216,7 +216,7 @@ it('hides an object from what it rezzes when it was rezzed with the no-collide-f
   const f = await fixture([C.REZ_FLAG_NO_COLLIDE_FAMILY])
   const middle = f.children[0]!
   const grandchild = await loadLinkset({ owner: OWNER, world: f.world, region: 'rez region', prims: [{ name: 'grandchild', scripts: [{ name: 'g', source: { source: CHILD } }] }] })
-  grandchild.linkset.rez = { ...middle.rez!, rezzer: middle.prims[0]!, rezzerKey: middle.prims[0]!.key, flags: 0 }
+  grandchild.linkset.rez = { ...middle.rez!, rezzer: middle.prims[0]!, rezzerKey: middle.prims[0]!.key, rezzerRootKey: middle.prims[0]!.key, flags: 0 }
   const g = grandchild.scripts['g']!
   hit(g, objectEntry(middle.prims[0]!.key))
   hit(f.scripts[0]!, objectEntry(grandchild.linkset.prims[0]!.key))
