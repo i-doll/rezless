@@ -337,13 +337,48 @@ it('consumes no-copy inventory only after a successful rez and refuses derez', a
   expect(f.world.linksets).toHaveLength(2)
 })
 
+// In-world (main grid, 2026-11-28, reported in #944): a Mono script in a 0.5 m box asked
+// for 15 m, 10.6 m and 10.47 m above itself and read an empty key each time, with no
+// object_rez within 10 s and no error for the owner.
+// In-world (Aditi, SLua Tideland, 2026-12-14, two runs): the same from a Mono script in a
+// 0.5 m box at 15 m and 10.6 m: "" (length 0, `if (k)` false, k != NULL_KEY), no object_rez
+// within 10 s and no error on DEBUG_CHANNEL; a missing item read "" too, and a rez at 1.5 m
+// rezzed.
 it('keeps no-copy inventory when the requested position is out of reach', async () => {
-  const f = await fixture('result=llRezObjectWithParams("payload", [REZ_POS,<100,0,0>,TRUE,TRUE]);')
+  const f = await fixture(`result=llRezObjectWithParams("payload", [REZ_POS,<100,0,0>,TRUE,TRUE]);
+    if (result) events=-1;`)
   f.item.permMask = { ...f.item.permMask, owner: 0 }
   f.parent.start()
+  f.linkset.advanceTime(10000)
   expect(f.prims[0]!.inventory.includes(f.item)).toBe(true)
   expect(f.world.linksets).toHaveLength(1)
-  expect(f.parent.global('result')).toBe(NULL_KEY)
+  expect(f.parent.global('result')).toBe('')
+  expect(f.parent.global('events')).toBe(0)
+  expect(f.parent.chat.filter(c => c.channel === DEBUG_CHANNEL)).toEqual([])
+})
+
+// In-world (Aditi, SLua Tideland, 2026-12-14, two runs): an SLua script in a 0.5 m box
+// rezzing 15 m and 10.6 m above itself read a uuid whose tostring was NULL_KEY, equal to
+// NULL_KEY and uuid(""), with istruthy false, the same as for a missing item; no object_rez
+// came within 10 s.
+it('returns the null uuid to SLua when the requested position is out of reach', async () => {
+  const world = new World()
+  world.addRegion('rez region', { x: 0, y: 0 })
+  const item = makeInventoryItem({ name: 'payload', type: InventoryType.OBJECT })
+  Object.assign(item, { object: (await loadLinkset({ prims: [{ name: 'payload' }] })).linkset })
+  const { scripts } = await loadLinkset({ world, region: 'rez region', position: { x: 100, y: 100, z: 30 }, prims: [{
+    inventory: [item], scripts: [{ name: 's', language: 'slua', source: { source: `
+      rezzes = 0
+      LLEvents:on("object_rez", function(id) rezzes += 1 end)
+      local k = ll.RezObjectWithParams("payload", {REZ_POS, vector(0, 0, 15), true, true})
+      out = { tostring(k), typeof(k), k == NULL_KEY, k == uuid(""), k.istruthy }
+    `, filename: 's.luau' } }],
+  }] })
+  scripts['s']!.start()
+  scripts['s']!.linkset.advanceTime(10000)
+  expect(scripts['s']!.global('out')).toEqual([NULL_KEY, 'uuid', 1, 1, 0])
+  expect(scripts['s']!.global('rezzes')).toBe(0)
+  expect(world.linksets).toHaveLength(1)
 })
 
 // In-world: temp.py -> simulator removed unscripted temp payload after 60.18s.

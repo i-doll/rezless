@@ -159,7 +159,7 @@ function rez(ctx: CallContext, name: string, o: Options): string {
   if (item.type !== InventoryType.OBJECT || !stored?.prims.length) return key
   const origin = ctx.prim.regionPosition()
   const reach = 10 + Math.hypot(ctx.prim.params.size.x, ctx.prim.params.size.y, ctx.prim.params.size.z) / 2
-  if (Math.hypot(o.position.x - origin.x, o.position.y - origin.y, o.position.z - origin.z) > reach) return NULL_KEY
+  if (Math.hypot(o.position.x - origin.x, o.position.y - origin.y, o.position.z - origin.z) > reach) return ''
   const copyable = !!(item.permMask.owner & C.PERM_COPY)
   if (!copyable) {
     ctx.prim.inventory.splice(ctx.prim.inventory.indexOf(item), 1)
