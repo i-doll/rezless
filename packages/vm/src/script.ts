@@ -55,6 +55,7 @@ import type { CoverageAs, CoverageReport } from './coverage.js'
 import type { EvalResult, LslType, LslValue } from './values/types.js'
 import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
+import type { Held } from './env.js'
 import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, TOUCH_AGAIN, cameUp, toMicroseconds } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
 import { Linkset, forgetHeldTouches, losesNewClickTouch, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, carrySpin, type HeldTouch } from './linkset.js'
@@ -71,7 +72,8 @@ import {
 } from './generated/constants.js'
 import { own } from './own.js'
 import { deterministicKey, scriptInstanceId } from './keys.js'
-import { Memory, RuntimeError, codeBytes } from './memory.js'
+import { codeBytes } from './code-size.js'
+import { Memory, RuntimeError, fieldPadding } from './memory.js'
 import { ScriptError } from './script-error.js'
 import { invalidPrograms } from './typecheck.js'
 import type { Experience } from './experience.js'
@@ -404,7 +406,7 @@ export class Script {
       source,
       coverage,
       // An SLua script's memory is its VM's to count and enforce.
-      memory: new Memory(codeBytes(ast), sluaSource === undefined && (this.memoryLimitSetting ?? false)),
+      memory: new Memory(codeBytes(ast) + fieldPadding(ast.globals), sluaSource === undefined && (this.memoryLimitSetting ?? false)),
     }
     if (coverage) coverage.hitState('default')
 
@@ -1242,11 +1244,11 @@ export class Script {
       }
     } else {
       for (const g of this.ast.globals) {
-        const value = this.global(g.name)
+        const { value: { type, value }, bytes } = this.globals.held(g.name)
         const saved = Array.isArray(value)
           ? typedList(boxedMap(value, copyValue), listElementTypes(value) ?? [])
           : copyValue(value)
-        copy.setGlobal(g.name, saved)
+        copy.globals.hold(g.name, { value: { type, value: saved }, bytes })
       }
       copy.state.currentState = this.state.currentState
     }
@@ -1765,7 +1767,7 @@ export class Script {
     const lsl: LslRun = {
       handler, args, payload,
       state: this.state.currentState,
-      globals: this.ast.globals.map(g => this.globals.get(g.name)),
+      globals: this.ast.globals.map(g => this.globals.held(g.name)),
       journal: { names: [], results: [], replayed: 0 },
     }
     this.step({ run: this.runHandler(handler.name, () => this.runHandlerChain(handler, args, lsl.journal), payload), startedAt: this.now, wakeAt: 0, lsl })
@@ -1780,7 +1782,7 @@ export class Script {
     const { handler, args, state, globals } = task.lsl
     // The copy gets the event's data, not the host's bookkeeping for the original's delivery.
     const payload = eventData(handler.name, task.lsl.payload)
-    this.ast.globals.forEach((g, i) => copy.globals.set(g.name, globals[i]!))
+    this.ast.globals.forEach((g, i) => copy.globals.hold(g.name, globals[i]!))
     copy.state.currentState = state
     const lsl: LslRun = { ...task.lsl, payload, journal: { names: [...task.lsl.journal.names], results: [...task.lsl.journal.results], replayed: 0 } }
     const run = copy.runHandler(handler.name, () => copy.runHandlerChain(handler, args, lsl.journal), payload)
@@ -2294,7 +2296,7 @@ interface LslRun {
   readonly payload: Record<string, unknown>
   /** The state and the globals the handler started in. */
   readonly state: string
-  readonly globals: ReadonlyArray<EvalResult>
+  readonly globals: ReadonlyArray<Held>
   readonly journal: Journal
 }
 

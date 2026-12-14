@@ -2,7 +2,7 @@ import type { EvalResult, LslType, LslValue } from './values/types.js'
 import { defaultEvalFor, toFloat32 } from './values/types.js'
 import { coerce } from './values/coerce.js'
 import type { Memory } from './memory.js'
-import { globalBytes, listBytes, stringBytes } from './memory.js'
+import { globalBytes, listBytes, startingBytes, stringBytes } from './memory.js'
 
 interface Slot {
   type: LslType
@@ -12,6 +12,9 @@ interface Slot {
   param?: boolean
 }
 
+/** What a variable holds, and the memory that takes. */
+export type Held = Readonly<Pick<Slot, 'value' | 'bytes'>>
+
 /**
  * Lexical environment with a single parent pointer. The interpreter pushes
  * a new env when entering a block / handler and discards on exit. Globals
@@ -19,6 +22,8 @@ interface Slot {
  */
 export class Env {
   private readonly slots = new Map<string, Slot>()
+  /** The lists and strings `startingBytes` has counted, in the scope of a script's globals. */
+  private counted: Set<unknown> | undefined
 
   /**
    * `memory` (inherited by child scopes) is charged for the variables this
@@ -57,7 +62,7 @@ export class Env {
       throw new Error(`variable '${name}' already declared in this scope`)
     }
     const value = init ? stored(coerce(init, type)) : uninitialized(type)
-    const bytes = this.bytesFor(value)
+    const bytes = this.global ? startingBytes(type, value.value, (this.counted ??= new Set())) : this.bytesFor(value)
     this.charge(bytes)
     this.slots.set(name, param ? { type, value, bytes, param } : { type, value, bytes })
   }
@@ -102,6 +107,20 @@ export class Env {
     return env.global ? slot.value : coerced
   }
 
+  /** What this scope's variable `name` holds. */
+  held(name: string): Held {
+    const { value, bytes } = this.slots.get(name)!
+    return { value, bytes }
+  }
+
+  /** Have this scope's variable `name` hold what the same variable holds in a copy, at the same memory. */
+  hold(name: string, { value, bytes }: Held): void {
+    const slot = this.slots.get(name)!
+    this.charge(bytes - slot.bytes)
+    slot.value = value
+    slot.bytes = bytes
+  }
+
   /** Whether `name` is a global, a parameter or a local, or undefined if it isn't declared. */
   scopeOf(name: string): 'global' | 'param' | 'local' | undefined {
     const found = this.find(name)
@@ -120,6 +139,7 @@ export class Env {
     for (const s of this.slots.values()) bytes += s.bytes
     this.charge(-bytes)
     this.slots.clear()
+    this.counted = undefined
   }
 
   /** Open a child scope for locals. */

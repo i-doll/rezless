@@ -33,7 +33,7 @@ import { boxedMap } from './values/nan.js'
 import { Env, stored } from './env.js'
 import { own } from './own.js'
 import { CONSTANT_TABLE } from './generated/constants_table.js'
-import { RuntimeError, StackHeapCollision, frameBytes } from './memory.js'
+import { RuntimeError, StackHeapCollision, frameBytes, writeOut } from './memory.js'
 import { HaltSignal } from './builtins/object.js'
 
 /** How Mono names each LSL type: in the failing method's signature, and in a stack frame. */
@@ -585,13 +585,11 @@ function* evalRotationLiteral(ctx: InterpreterContext, env: Env, e: RotationLite
 function* evalListLiteral(ctx: InterpreterContext, env: Env, e: ListLiteral): Exec<EvalResult> {
   const elements: EvalResult[] = []
   for (const el of e.elements) elements.push(yield* evalExpression(ctx, env, el))
-  return {
-    type: 'list',
-    value: scriptList(
-      boxedMap(elements, (r) => r.value),
-      elements.map((r) => r.type),
-    ),
-  }
+  const list = scriptList(
+    boxedMap(elements, (r) => r.value),
+    elements.map((r) => r.type),
+  )
+  return { type: 'list', value: writeOut(list) }
 }
 
 function* evalBinary(ctx: InterpreterContext, env: Env, e: BinaryExpression): Exec<EvalResult> {

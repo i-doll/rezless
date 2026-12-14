@@ -1,4 +1,4 @@
-import type { Expression, FunctionDeclaration, Script as Ast, Statement } from '@rezless/parser'
+import type { FunctionDeclaration, GlobalVariable, Statement } from '@rezless/parser'
 import type { LslType, LslValue } from './values/types.js'
 import { listElementTypes } from './values/list-types.js'
 
@@ -7,7 +7,6 @@ const MAX_MEMORY = 65536
 
 /** Memory a fresh script reports beyond its code. */
 const SCRIPT_BASE = 292
-const CODE_BLOCK = 512
 
 const FRAME_BYTES = 46
 
@@ -178,16 +177,62 @@ export function globalBytes(type: LslType, value: LslValue): number {
       return 12
     case 'rotation':
       return 16
-    case 'list':
-      return listBytes(value as ReadonlyArray<LslValue>)
+    case 'list': {
+      const list = value as ReadonlyArray<LslValue>
+      return listBytes(list) + (writtenOut.has(list) ? spareBytes(list.length, 1) : 0)
+    }
     default:
       return 4
   }
 }
 
+/**
+ * Bytes a global takes as the script starts. `counted` holds the lists and the strings in lists counted so far: a
+ * list another global started with counts once, and so does a string, however many of the starting lists it is in.
+ */
+export function startingBytes(type: LslType, value: LslValue, counted: Set<unknown>): number {
+  if (type !== 'list') return globalBytes(type, value)
+  const list = value as ReadonlyArray<LslValue>
+  if (counted.has(list)) return 4
+  counted.add(list)
+  let bytes = listBytes(list) + spareBytes(list.length, 4)
+  const types = listElementTypes(list)
+  list.forEach((v, i) => {
+    if (typeof v !== 'string' || types?.[i] === 'key') return
+    if (counted.has(v)) bytes -= stringBytes(v) - 4
+    counted.add(v)
+  })
+  return bytes
+}
+
+/** The globals' fields in the script object take a multiple of 8 bytes in all: what is missing to one. */
+export function fieldPadding(globals: ReadonlyArray<GlobalVariable>): number {
+  return globals.filter((g) => g.typeName !== 'rotation').length % 2 === 1 ? 4 : 0
+}
+
 /** A reference to a string object: 4 + 14 + 2 bytes per UTF-16 unit. */
 export function stringBytes(s: string): number {
   return 18 + 2 * s.length
+}
+
+/** Lists the script wrote out while it ran, as `[a, b, c]`. */
+const writtenOut = new WeakSet<ReadonlyArray<LslValue>>()
+
+/** Record that the script wrote `list` out. */
+export function writeOut(list: ReadonlyArray<LslValue>): ReadonlyArray<LslValue> {
+  writtenOut.add(list)
+  return list
+}
+
+/**
+ * Bytes of the room a list that was written out has beyond its `items`, 4 for each item more. Mono's ArrayList doubles
+ * its room as it fills: from 4 when it is filled from the front, as a global's starting list is, and from 1 when it is
+ * filled from the back, as a list in an expression is.
+ */
+function spareBytes(items: number, room: number): number {
+  if (items === 0) return 0
+  while (room < items) room *= 2
+  return 4 * (room - items)
 }
 
 export function listBytes(list: ReadonlyArray<LslValue>): number {
@@ -200,76 +245,4 @@ export function listBytes(list: ReadonlyArray<LslValue>): number {
     else bytes += 's' in v ? 28 : 24
   }
   return bytes
-}
-
-/**
- * Code size estimated from the AST, rounded up to whole 512-byte blocks.
- * The weights come from a few small in-world probe scripts; expect real scripts
- * to differ, often by a lot.
- */
-export function codeBytes(ast: Ast): number {
-  let bytes = 2984
-  for (const g of ast.globals) bytes += 60 + (g.init ? expressionBytes(g.init) : 0)
-  for (const f of ast.functions) bytes += 40 + 4 * f.params.length + statementBytes(f.body)
-  for (const s of ast.states) {
-    for (const h of s.handlers) bytes += 46 + 4 * h.params.length + statementBytes(h.body)
-  }
-  return Math.ceil(bytes / CODE_BLOCK) * CODE_BLOCK
-}
-
-function statementBytes(s: Statement): number {
-  switch (s.kind) {
-    case 'BlockStatement':
-      return s.body.reduce((n, b) => n + statementBytes(b), 0)
-    case 'VariableDeclaration':
-      return 5 + (s.init ? expressionBytes(s.init) : 0)
-    case 'ExpressionStatement':
-      return 5 + expressionBytes(s.expression)
-    case 'IfStatement':
-      return 5 + expressionBytes(s.test) + statementBytes(s.consequent) + (s.alternate ? statementBytes(s.alternate) : 0)
-    case 'WhileStatement':
-    case 'DoWhileStatement':
-      return 5 + expressionBytes(s.test) + statementBytes(s.body)
-    case 'ForStatement':
-      return (
-        5 +
-        [...s.init, ...s.update].reduce((n, e) => n + expressionBytes(e), 0) +
-        (s.test ? expressionBytes(s.test) : 0) +
-        statementBytes(s.body)
-      )
-    case 'ReturnStatement':
-      return 5 + (s.argument ? expressionBytes(s.argument) : 0)
-    default:
-      return 5
-  }
-}
-
-function expressionBytes(e: Expression): number {
-  switch (e.kind) {
-    case 'StringLiteral':
-      return 14 + 2 * e.value.length
-    case 'CallExpression':
-      return e.args.reduce((n, a) => n + expressionBytes(a), 16)
-    case 'IntegerLiteral':
-    case 'FloatLiteral':
-    case 'Identifier':
-      return 1
-    case 'VectorLiteral':
-      return 1 + expressionBytes(e.x) + expressionBytes(e.y) + expressionBytes(e.z)
-    case 'RotationLiteral':
-      return 1 + expressionBytes(e.x) + expressionBytes(e.y) + expressionBytes(e.z) + expressionBytes(e.s)
-    case 'ListLiteral':
-      return e.elements.reduce((n, a) => n + expressionBytes(a), 1)
-    case 'BinaryExpression':
-      return 1 + expressionBytes(e.left) + expressionBytes(e.right)
-    case 'AssignmentExpression':
-      return 1 + expressionBytes(e.target) + expressionBytes(e.value)
-    case 'MemberExpression':
-      return 1 + expressionBytes(e.object)
-    case 'UnaryExpression':
-    case 'CastExpression':
-    case 'UpdateExpression':
-    case 'PrintExpression':
-      return 1 + expressionBytes(e.argument)
-  }
 }
