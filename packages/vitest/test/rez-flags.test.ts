@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest'
-import { loadLinkset, World, makeInventoryItem, InventoryType, type Linkset, type Script } from '../src/index.js'
+import { loadLinkset, World, makeInventoryItem, InventoryType, seedRlvInventory, type Linkset, type Script } from '../src/index.js'
 import * as C from '@rezless/vm'
 
 // https://wiki.secondlife.com/wiki/llRezObjectWithParams
-// In-world probes: Aditi, SLua Tideland, server Luau 2026-11-10.42914476267, Mono, 2026-11-23.
+// https://wiki.secondlife.com/wiki/STATUS_DIE_ON_NO_REZZER
+// In-world probes of the collision flags: Aditi, SLua Tideland, server Luau 2026-11-10.42914476267, Mono, 2026-11-23.
 // A rezzer object rezzed probe children with the flags below and polled
 // llGetObjectDetails(child, [OBJECT_POS]) every 0.1 s to see when each child was deleted.
 
@@ -11,26 +12,39 @@ const OWNER = '11111111-1111-1111-1111-111111111111'
 const STRANGER = '33333333-3333-3333-3333-333333333333'
 const CHILD = `list seen; integer die = -1;
   default {
+    state_entry() { die = llGetStatus(STATUS_DIE_ON_NO_REZZER); }
     on_rez(integer p) { die = llGetStatus(STATUS_DIE_ON_NO_REZZER); }
+    link_message(integer s, integer n, string m, key id) {
+      if (n == 1) llSetStatus(STATUS_DIE_ON_NO_REZZER, (integer)m);
+      if (n == 2) llResetScript();
+      die = llGetStatus(STATUS_DIE_ON_NO_REZZER);
+    }
     collision_start(integer n) { seen += ["start", llDetectedKey(0)]; }
     collision(integer n) { seen += ["collision", llDetectedKey(0)]; }
     collision_end(integer n) { seen += ["end", llDetectedKey(0)]; }
     land_collision_start(vector v) { seen += ["land", v]; }
   }`
 
-async function fixture(rezzes: number[], rezzerSource = 'default { state_entry() { REZ } }') {
+const DIES = 'default { state_entry() { REZ } link_message(integer s, integer n, string m, key id) { llDie(); } }'
+const die = (f: Awaited<ReturnType<typeof fixture>>) =>
+  f.rezzer.scripts['rezzer']!.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
+
+async function fixture(rezzes: number[], rezzerSource = DIES, wear = false, noCopy = false) {
   const world = new World()
   world.addRegion('rez region', { x: 0, y: 0 })
+  const avatar = world.addAvatar({ key: OWNER, username: 'owner', region: 'rez region', position: { x: 100, y: 100, z: 30 } })
   const payload = (await loadLinkset({ prims: [{ name: 'payload', scripts: [{ name: 'child', source: { source: CHILD } }] }] })).linkset
   const item = makeInventoryItem({ name: 'payload', type: InventoryType.OBJECT })
   Object.assign(item, { object: payload })
+  if (noCopy) item.permMask.owner &= ~C.PERM_COPY
   const calls = rezzes.map(flags => `llRezObjectWithParams("payload", [REZ_FLAGS, ${flags}]);`).join(' ')
   const rezzer = await loadLinkset({ owner: OWNER, world, region: 'rez region', position: { x: 100, y: 100, z: 30 }, prims: [{
     name: 'rezzer', inventory: [item], scripts: [{ name: 'rezzer', source: { source: rezzerSource.replace('REZ', calls) } }],
   }] })
+  if (wear) rezzer.linkset.attachToAvatar(OWNER, C.ATTACH_CHEST)
   rezzer.scripts['rezzer']!.start()
   const children = world.linksets.filter(l => l !== rezzer.linkset)
-  return { world, rezzer, children, scripts: children.map(c => c.allScripts()[0]!) }
+  return { world, avatar, rezzer, children, scripts: children.map(c => c.allScripts()[0]!) }
 }
 
 function objectEntry(key: string, owner = OWNER) {
@@ -46,29 +60,204 @@ it('defines the die-on-no-rezzer constants from the LSL definitions', () => {
   expect(C.STATUS_DIE_ON_NO_REZZER).toBe(0x1000)
 })
 
-// In-world: the grid's compiler rejected REZ_FLAG_DIE_ON_NO_REZZER as "Name not defined within scope".
-// A child rezzed with 0x101 or 0x100 outlived its rezzer's llDie for 55 s (until temp-on-rez
-// removed the 0x101 ones, and until cleanup for 0x100); a control rezzed with only REZ_FLAG_TEMP did the same.
-it.each([0x101, 0x100, 0x1])('keeps a child rezzed with flags %s after its rezzer dies', async (flags) => {
-  const f = await fixture([flags], 'default { state_entry() { REZ llDie(); } }')
-  expect(f.rezzer.linkset.dead).toBe(true)
-  f.rezzer.linkset.advanceTime(55000)
-  expect(alive(f.world, f.scripts[0]!)).toBe(true)
+// In-world (main grid): BlueSteel Sandbox 1, Second Life RC BlueSteel, server 2026-11-24.45447161591,
+// LSL Mono, 2026-12-14, each case twice. A rezzer rezzed probe children with llRezObjectWithParams
+// and each child reported llGetStatus(STATUS_DIE_ON_NO_REZZER) and OBJECT_REZZER_KEY to its owner.
+// The names compiled; the region refused to compile SLua.
+const set = (s: Script, on: number) => s.fire('link_message', { sender_num: 1, num: 1, str: String(on), id: '' })
+const reset = (s: Script) => s.fire('link_message', { sender_num: 1, num: 2, str: '', id: '' })
+
+// In-world: a child rezzed with REZ_FLAG_DIE_ON_NO_REZZER read 1 in on_rez and an unflagged one 0.
+// llSetStatus(STATUS_DIE_ON_NO_REZZER, TRUE) then read 1 and FALSE read 0, in a child and in a
+// prim rezzed by its owner, which stayed in-world while its owner was there.
+it('reads the die-on-no-rezzer status a child was rezzed with, and llSetStatus sets and clears it', async () => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER, 0])
+  expect(f.scripts.map(s => s.global('die'))).toEqual([1, 0])
+  set(f.scripts[1]!, 1)
+  set(f.scripts[0]!, 0)
+  expect(f.scripts.map(s => s.global('die'))).toEqual([0, 1])
+  const saved = (await loadLinkset({ owner: OWNER, prims: [{ name: 'prim', scripts: [{ name: 's', source: { source: `
+    integer before; integer after; integer cleared;
+    default { on_rez(integer p) { before = llGetStatus(STATUS_DIE_ON_NO_REZZER);
+      llSetStatus(STATUS_DIE_ON_NO_REZZER, TRUE); after = llGetStatus(STATUS_DIE_ON_NO_REZZER);
+      llSetStatus(STATUS_DIE_ON_NO_REZZER, FALSE); cleared = llGetStatus(STATUS_DIE_ON_NO_REZZER);
+      llSetStatus(STATUS_DIE_ON_NO_REZZER, TRUE); } }` } }] }] })).linkset
+  seedRlvInventory(f.avatar, { sharedRootId: null, entries: [{ id: 'prim', kind: 'item', parentId: null, name: 'prim', object: saved.copy(), assetType: 'object' }] })
+  const prim = f.world.attemptAvatarRez(f.avatar, 'prim', { x: 101, y: 100, z: 30 }).object!
+  prim.advanceTime(60000)
+  const s = prim.allScripts()[0]!
+  expect([s.global('before'), s.global('after'), s.global('cleared')]).toEqual([0, 1, 0])
+  expect(prim.dead).toBe(false)
 })
 
-// In-world: a child rezzed with REZ_FLAG_DIE_ON_NO_REZZER read llGetStatus(0x1000) = 0, and
-// llSetStatus(0x1000, TRUE) in an unflagged child, or in any prim, still read 0.
-it('ignores the die-on-no-rezzer status bit', async () => {
-  const f = await fixture([0x101])
-  expect(f.scripts[0]!.global('die')).toBe(0)
-  const world = new World()
-  world.addRegion('here', { x: 0, y: 0 })
-  const s = (await loadLinkset({ world, region: 'here', prims: [{ name: 'prim', scripts: [{ name: 's', source: { source: `
-    integer before; integer after;
-    default { state_entry() { before = llGetStatus(STATUS_DIE_ON_NO_REZZER);
-      llSetStatus(STATUS_DIE_ON_NO_REZZER, TRUE); after = llGetStatus(STATUS_DIE_ON_NO_REZZER); } }` } }] }] })).scripts['s']!
+// In-world: llGetStatus(0x1000 | g) read the die-on-no-rezzer bit for every other single bit g:
+// 1 with only 0x1000 set and 0 with only g set. llSetStatus(0x1001, TRUE) set both bits.
+it('reads the die-on-no-rezzer bit ahead of every other flag in a mask', async () => {
+  const s = (await loadLinkset({ prims: [{ name: 'prim', scripts: [{ name: 's', source: { source: `
+    list read;
+    default { state_entry() {
+      llSetStatus(0xFFF, FALSE); llSetStatus(0x1000, TRUE);
+      read += [llGetStatus(0x1001), llGetStatus(0x1800), llGetStatus(-1)];
+      llSetStatus(0x1000, FALSE); llSetStatus(0x801, TRUE);
+      read += [llGetStatus(0x1001), llGetStatus(0x1800), llGetStatus(-1)];
+      llSetStatus(0xFFF, FALSE); llSetStatus(0x1001, TRUE);
+      read += [llGetStatus(0x1000), llGetStatus(1)]; } }` } }] }] })).scripts['s']!
   s.start()
-  expect([s.global('before'), s.global('after')]).toEqual([0, 0])
+  expect(s.global('read')).toEqual([1, 1, 1, 0, 0, 0, 1, 1])
+})
+
+// In-world: the rezzer rezzed five children: two with the flag, two without and one more with it.
+// One unflagged child then set the status, one flagged child cleared it, and the last flagged
+// child reset its script, after which it still read 1. When the rezzer called llDie, and when its
+// owner took it, the children with the status were gone and the other two stayed.
+it.each([
+  ['dies', die],
+  ['is taken', (f: Awaited<ReturnType<typeof fixture>>) => {
+    expect(f.world.attemptAvatarTake(f.avatar, f.rezzer.linkset.prims[0]!).status).toBe('taken')
+  }],
+])('deletes the children with the die-on-no-rezzer status when their rezzer %s', async (_, leave) => {
+  const flag = C.REZ_FLAG_DIE_ON_NO_REZZER
+  const f = await fixture([flag, 0, 0, flag, flag])
+  const [flagged, plain, setLater, clearedLater, wasReset] = f.scripts as [Script, Script, Script, Script, Script]
+  set(setLater, 1)
+  set(clearedLater, 0)
+  reset(wasReset)
+  expect(wasReset.global('die')).toBe(1)
+  leave(f)
+  expect(f.rezzer.linkset.dead).toBe(true)
+  expect([flagged, plain, setLater, clearedLater, wasReset].map(s => alive(f.world, s))).toEqual([false, true, false, true, false])
+})
+
+// In-world: a child rezzed with REZ_FLAG_TEMP | REZ_FLAG_DIE_ON_NO_REZZER read PRIM_TEMP_ON_REZ 1 and
+// the status 1, and was gone when its rezzer called llDie; one rezzed with only REZ_FLAG_TEMP stayed.
+it('deletes a temporary die-on-no-rezzer child with its rezzer, before its temporary time runs out', async () => {
+  const f = await fixture([C.REZ_FLAG_TEMP | C.REZ_FLAG_DIE_ON_NO_REZZER, C.REZ_FLAG_TEMP])
+  expect(f.children.map(c => c.prims[0]!.params.tempOnRez)).toEqual([true, true])
+  expect(f.scripts.map(s => s.global('die'))).toEqual([1, 0])
+  die(f)
+  expect(f.scripts.map(s => alive(f.world, s))).toEqual([false, true])
+})
+
+// In-world: a rezzer worn on the chest rezzed a flagged and an unflagged child, and its OBJECT_REZZER_KEY
+// was the worn object. When the rezzer detached itself, the flagged child was gone and the other stayed.
+it('deletes a die-on-no-rezzer child when its worn rezzer is detached', async () => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER, 0], undefined, true)
+  expect(f.children.map(c => c.rez?.rezzerKey)).toEqual([f.rezzer.linkset.prims[0]!.key, f.rezzer.linkset.prims[0]!.key])
+  f.rezzer.linkset.detachFromAvatar()
+  expect(f.scripts.map(s => alive(f.world, s))).toEqual([false, true])
+})
+
+// In-world: a flagged child taken into its owner's inventory and rezzed again read 0 in on_rez,
+// with its owner as OBJECT_REZZER_KEY.
+it('clears the die-on-no-rezzer status when the object is taken and rezzed again', async () => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER])
+  const taken = f.world.attemptAvatarTake(f.avatar, f.children[0]!.prims[0]!)
+  seedRlvInventory(f.avatar, { sharedRootId: null, entries: [{ id: 'item', kind: 'item', parentId: null, name: 'payload', object: taken.object!, assetType: 'object' }] })
+  const again = f.world.attemptAvatarRez(f.avatar, 'item', { x: 101, y: 100, z: 30 }).object!
+  again.advanceTime(100)
+  expect(again.allScripts()[0]!.global('die')).toBe(0)
+  die(f)
+  expect(again.dead).toBe(false)
+})
+
+// In-world: a flagged child attached from the ground read 0 once worn, still read 0 after
+// llSetStatus(STATUS_DIE_ON_NO_REZZER, TRUE), and stayed worn when its rezzer called llDie; its
+// flagged sibling on the ground was gone.
+it('clears and ignores the die-on-no-rezzer status in a worn object', async () => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER, C.REZ_FLAG_DIE_ON_NO_REZZER])
+  const [worn, ground] = f.scripts as [Script, Script]
+  worn.linkset.attachToAvatar(OWNER, C.ATTACH_LHAND)
+  set(worn, 1)
+  expect(worn.global('die')).toBe(0)
+  die(f)
+  expect([alive(f.world, worn), alive(f.world, ground)]).toEqual([true, false])
+})
+
+// https://wiki.secondlife.com/wiki/STATUS_DIE_ON_NO_REZZER: a no-copy object goes back to its
+// owner's inventory instead of being deleted. Not measured in-world: the probe avatar can't make its
+// own objects no-copy, so this needs a second avatar to hand one over.
+it('returns a no-copy die-on-no-rezzer child to its owner when its rezzer dies', async () => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER], DIES, false, true)
+  const child = f.children[0]!
+  die(f)
+  expect(alive(f.world, f.scripts[0]!)).toBe(false)
+  expect(f.world.removedLinksets).not.toContain(child)
+  expect(f.world.returnedLinksets.map(l => [l.owner, l.prims[0]!.name, l.dead])).toEqual([[OWNER, 'payload', false]])
+})
+
+// In-world: a flagged child duplicated by its owner left a copy that read 0 in state_entry, with its
+// owner as OBJECT_REZZER_KEY. When the rezzer called llDie the original was gone and the copy stayed.
+it('clears the die-on-no-rezzer status in a duplicate', async () => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER])
+  const copy = f.children[0]!.duplicate({ x: 0, y: 0, z: 0.5 })
+  copy.advanceTime(100)
+  expect(copy.allScripts()[0]!.global('die')).toBe(0)
+  die(f)
+  expect([f.children[0]!.dead, copy.dead]).toEqual([true, false])
+})
+
+// https://wiki.secondlife.com/wiki/STATUS_DIE_ON_NO_REZZER: the object is deleted when its rezzer
+// logs out. Not measured in-world: watching the children after a logout takes a second avatar, and
+// only one probe avatar may be used on the main grid.
+it('deletes die-on-no-rezzer children when the wearer of their rezzer logs off', async () => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER, 0], undefined, true)
+  f.rezzer.linkset.detachFromAvatar(true)
+  expect(f.scripts.map(s => alive(f.world, s))).toEqual([false, true])
+})
+
+// In-world: a script in the child prim of a two-prim object rezzed a flagged child, whose
+// OBJECT_REZZER_KEY was that prim's key. With the prim unlinked, the old root's llDie left the child;
+// the unlinked prim's llDie deleted it.
+it('follows the prim that rezzed a die-on-no-rezzer child when it is unlinked', async () => {
+  const world = new World()
+  world.addRegion('rez region', { x: 0, y: 0 })
+  const payload = (await loadLinkset({ prims: [{ name: 'payload', scripts: [{ name: 'child', source: { source: CHILD } }] }] })).linkset
+  const item = makeInventoryItem({ name: 'payload', type: InventoryType.OBJECT })
+  Object.assign(item, { object: payload })
+  const loaded = await loadLinkset({ owner: OWNER, world, region: 'rez region', position: { x: 100, y: 100, z: 30 }, prims: [
+    { name: 'root' },
+    { name: 'rezzer', inventory: [item], scripts: [{ name: 'rezzer', source: { source:
+      `default { state_entry() { llRezObjectWithParams("payload", [REZ_FLAGS, ${C.REZ_FLAG_DIE_ON_NO_REZZER}]); } }` } }] },
+  ] })
+  const object = loaded.linkset
+  const rezzing = object.prims[1]!
+  loaded.scripts['rezzer']!.start()
+  const child = world.linksets.find(l => l !== object)!
+  object.breakOff(rezzing)
+  object.remove()
+  expect(child.dead).toBe(false)
+  rezzing.linkset!.remove()
+  expect(child.dead).toBe(true)
+})
+
+// A rez held back by a lagging region and let through after its rezzer has gone leaves no
+// die-on-no-rezzer object behind.
+it('deletes a held die-on-no-rezzer child at once when its rezzer has gone', async () => {
+  const world = new World()
+  world.addRegion('rez region', { x: 0, y: 0 })
+  const payload = (await loadLinkset({ prims: [{ name: 'payload', scripts: [{ name: 'child', source: { source: CHILD } }] }] })).linkset
+  const item = makeInventoryItem({ name: 'payload', type: InventoryType.OBJECT })
+  Object.assign(item, { object: payload })
+  const rezzer = await loadLinkset({ owner: OWNER, world, region: 'rez region', position: { x: 100, y: 100, z: 30 }, prims: [{
+    name: 'rezzer', inventory: [item], scripts: [{ name: 'rezzer', source: { source:
+      `default { state_entry() { llRezObjectWithParams("payload", [REZ_FLAGS, ${C.REZ_FLAG_DIE_ON_NO_REZZER}]); llRezObjectWithParams("payload", []); } }` } }] }] })
+  const hold = rezzer.linkset.holdRezzes()
+  rezzer.scripts['rezzer']!.start()
+  rezzer.linkset.remove()
+  hold.release()
+  const left = world.linksets.filter(l => l !== rezzer.linkset)
+  expect(left.map(l => l.prims[0]!.statusFlags & C.STATUS_DIE_ON_NO_REZZER)).toEqual([0])
+})
+
+// In-world (Aditi, SLua Tideland, server Luau 2026-11-10.42914476267, 2026-11-23): that server
+// predates the flag. Its compiler rejected the names, a child rezzed with 0x101 or 0x100 read
+// llGetStatus(0x1000) = 0 and outlived its rezzer's llDie, and llSetStatus(0x1000, TRUE) still read 0.
+it.fails('keeps a die-on-no-rezzer child after its rezzer dies, as the Aditi server without the flag did', async () => {
+  const f = await fixture([0x100])
+  const child = f.scripts[0]!
+  expect(alive(f.world, child)).toBe(true)
+  die(f)
+  expect(alive(f.world, child)).toBe(true)
 })
 
 // In-world: a physical child rezzed with REZ_FLAG_DIE_ON_COLLIDE was deleted on its first collision:

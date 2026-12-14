@@ -34,6 +34,7 @@ import {
   KFM_CMD_STOP,
   PERM_COPY,
   REGION_FLAG_ALLOW_DAMAGE,
+  STATUS_DIE_ON_NO_REZZER,
   STATUS_PHANTOM,
   STATUS_PHYSICS,
   STATUS_ROTATE_X,
@@ -653,6 +654,7 @@ export class Linkset {
     }
     this.lastAttachmentPoint = point
     this.attachment = { avatar, point, temporary, order }
+    this.prims[0]!.statusFlags &= ~STATUS_DIE_ON_NO_REZZER
     for (const script of this.allScripts()) {
       // Scripts stopped at detach (even by a sibling's attach(NULL_KEY)) reset on wear; started ones resume intact.
       if (script.clockView.inInventory) script.resetIntoInventory()
@@ -698,6 +700,7 @@ export class Linkset {
     if (this.allScripts().length) noteDetaching(this, this.attachment.avatar)
     this.attachment = null
     this.leavePeers()
+    this.removeOrphans()
     // A detached object leaves region queries and recurring timers; attach runs from the shared queue.
     for (const script of this.allScripts()) {
       script.clockView.pauseForInventory()
@@ -768,6 +771,8 @@ export class Linkset {
     })
     // A copy that joins a world or a rezzer's clock is rezzed or worn; any other is a snapshot.
     if (opts.world || from) for (const prim of copy.prims) restepRezzedShape(prim.params)
+    // In-world, an object taken and rezzed again read STATUS_DIE_ON_NO_REZZER as FALSE.
+    if (copy.prims.length) copy.prims[0]!.statusFlags &= ~STATUS_DIE_ON_NO_REZZER
     copy.recountScripts()
     return copy
   }
@@ -796,7 +801,7 @@ export class Linkset {
   duplicate(offset: Vector = ZERO_VECTOR, { startScripts = true }: { startScripts?: boolean } = {}): Linkset {
     if (this.dead || this.attachment || !this.prims.length || !this.peers.includes(this)) throw new Error('duplicate: only a rezzed object can be copied')
     // A no-copy item makes the object that holds it no-copy to its owner.
-    if (this.prims.some(prim => !(prim.permMask.owner & PERM_COPY) || prim.inventory.some(item => !(item.permMask.owner & PERM_COPY)))) {
+    if (!this.ownerCanCopy()) {
       throw new Error('duplicate: the object is no-copy')
     }
     selectMotion(this, SELECTION_MS.copy)
@@ -808,6 +813,8 @@ export class Linkset {
     this.fill(copy, (script, prim) => Object.assign(script.copyTo(prim, { fresh: true }), { running: script.runsWhenDuplicated }))
     // Duplicated copies clear active move and look targets (falling/stopping immediately).
     copy.prims[0]!.targetMotion = { move: null, look: null }
+    // In-world, a duplicate of a die-on-no-rezzer object read the status as FALSE.
+    copy.prims[0]!.statusFlags &= ~STATUS_DIE_ON_NO_REZZER
     const root = copy.prims[0]!.params
     root.position = { x: root.position.x + offset.x, y: root.position.y + offset.y, z: root.position.z + offset.z }
     // Region script accounting excludes the duplicated copy's last script (e.g. 1 script -> 0 counted, 2 -> 1).
@@ -949,8 +956,23 @@ export class Linkset {
     copyPhysicalMotion(this, copy)
   }
 
+  private ownerCanCopy() {
+    return this.prims.every(prim => prim.permMask.owner & PERM_COPY && prim.inventory.every(item => item.permMask.owner & PERM_COPY))
+  }
+
+  /**
+   * @internal The object that rezzed this die-on-no-rezzer object has gone. It is deleted, or
+   * returned to its owner's inventory when it is no-copy.
+   */
+  orphaned() {
+    if (this.rez?.copyable !== false && this.ownerCanCopy()) return this.remove()
+    const saved = this.copy()
+    this.remove(false)
+    this.world?.recordReturned(saved)
+  }
+
   /** Remove the object and cancel all its scripts, including sleeping handlers. */
-  remove(): void {
+  remove(deleted = true): void {
     if (this.dead) return
     forgetDetaching(this)
     for (const avatar of this.world?.avatars ?? []) {
@@ -963,13 +985,20 @@ export class Linkset {
     }
     this.leavePeers()
     this.world?.sensorProperties.delete(this)
-    this.world?.recordRemoved(this)
+    if (deleted) this.world?.recordRemoved(this)
+    this.removeOrphans()
   }
 
   private leavePeers(): void {
     for (const item of this.prims.flatMap((prim) => prim.inventory)) rememberNotecardAsset(this.peers, item)
     const index = this.peers.indexOf(this)
     if (index >= 0) this.peers.splice(index, 1)
+  }
+
+  /** Delete the objects this one rezzed with STATUS_DIE_ON_NO_REZZER set, after it has gone. */
+  private removeOrphans() {
+    const orphans = this.peers.filter(l => l.rez?.rezzer.linkset === this && (l.prims[0]!.statusFlags & STATUS_DIE_ON_NO_REZZER))
+    for (const orphan of orphans) orphan.orphaned()
   }
 
   /** Temporary status belongs to the whole object; repeated TRUE keeps its deadline. */
