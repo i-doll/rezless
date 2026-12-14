@@ -511,8 +511,9 @@ size-dependent reach, placement and parameter rules. `llDerezObject` removes an
 object, marks it temporary, or saves it back into its source inventory item.
 An inventory item that isn't an object rezzes nothing and says nothing, though
 `llRezObjectWithParams` still returns a key; a notecard that was never saved
-fails like a missing object. Only the original rezzer can derez its copyable
-objects. Saved objects retain script globals, LSL state, listeners and timers.
+fails like a missing object. Only the prim whose script rezzed a copyable
+object can derez it, also after that prim is unlinked, and `OBJECT_REZZER_KEY`
+reads that prim's key. Saved objects retain script globals, LSL state, listeners and timers.
 Save objects between handlers; suspended handler continuations are not restored.
 
 `llGetVel` reads initial velocity unless a physics fixture overrides it;
@@ -532,8 +533,10 @@ collision flags act on collisions a test fires. An object rezzed with
 avatar or the ground, before its handler runs and whatever its collision
 filter; one that detects volume is not deleted. `REZ_FLAG_NO_COLLIDE_OWNER` hides
 collisions with the owner. `REZ_FLAG_NO_COLLIDE_FAMILY` on either of two objects
-from one rezzer hides their collisions with each other, and on a rezzer or an
-object it rezzed hides their collisions with each other. A hidden collision
+rezzed by one object, from any of its prims, hides their collisions with each
+other, and on a rezzer or an object it rezzed hides their collisions with each
+other. An object rezzed by a child prim stays family with the old root, with the
+root's objects and with that prim after the prim is unlinked. A hidden collision
 deletes nothing.
 An object rezzed with `REZ_FLAG_DIE_ON_NO_REZZER`, or one that sets
 `STATUS_DIE_ON_NO_REZZER`, is deleted when the object that rezzed it dies, is
