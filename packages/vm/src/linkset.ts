@@ -509,10 +509,10 @@ const CROSSING_PAUSE_MS = 75
 const pastEdge = (p: Vector) => p.x < -1 || p.x > 257 || p.y < -1 || p.y > 257
 
 /**
- * How far from `from` to `to`, 0 to 1, a root leaves the region and its 1 m past the edges, if it
- * does. A line is within them for one stretch at most, so it leaves only once.
+ * When, from 0 to 1 on the way from `from` to `to`, a root next goes more than 1 m past a region
+ * edge or comes back within it, if it does. A line is within it for one stretch at most.
  */
-export function edgeExit(from: Vector, to: Vector): number | undefined {
+export function edgeChange(from: Vector, to: Vector): number | undefined {
   let enter = 0, exit = 1
   for (const axis of ['x', 'y'] as const) {
     const d = to[axis] - from[axis]
@@ -524,7 +524,9 @@ export function edgeExit(from: Vector, to: Vector): number | undefined {
     enter = Math.max(enter, Math.min(a, b))
     exit = Math.min(exit, Math.max(a, b))
   }
-  return enter <= exit && exit < 1 ? exit : undefined
+  if (enter > exit) return undefined
+  if (pastEdge(from)) return enter
+  return exit < 1 ? exit : undefined
 }
 
 /**

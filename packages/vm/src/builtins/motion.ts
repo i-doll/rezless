@@ -13,7 +13,7 @@ import { addVec, getOrInit, normalizeQuat, subVec } from './helpers.js'
 import { llGround } from './ground.js'
 import { matrixToRotation } from './math.js'
 import type { Script } from '../script.js'
-import { edgeExit, type Linkset } from '../linkset.js'
+import { edgeChange, type Linkset } from '../linkset.js'
 import type { World, WorldAvatar } from '../world.js'
 
 interface Frame { translation: Vector; rotation: Rotation; duration: number }
@@ -498,7 +498,10 @@ export class KeyframedMotion {
     this.watchEdge()
   }
 
-  /** Wake when the path ahead next takes the root more than 1 m past a region edge, where it crosses. */
+  /**
+   * Wake when the path ahead next takes the root more than 1 m past a region edge, where it crosses,
+   * or brings it back within that, where a crossing not yet made is called off.
+   */
   private watchEdge(): void {
     this.edge?.();this.edge=undefined
     const linkset=this.prim.linkset
@@ -510,7 +513,7 @@ export class KeyframedMotion {
     for (const segments of this.repeating ? [this.restored?.segments ?? this.segments,this.segments] : [this.restored?.segments ?? this.segments]) {
       for (const s of segments) {
         const end=start+s.duration,from=Math.max(start,now)
-        const t=end>now ? edgeExit(approach(s.from.position,s.to.position,(from-start)/s.duration),s.to.position) : undefined
+        const t=end>now ? edgeChange(approach(s.from.position,s.to.position,(from-start)/s.duration),s.to.position) : undefined
         if (t!==undefined) {
           const at=Math.max(now,Math.min(end,Math.floor(from+(end-from)*t)+1))
           this.edge=this.clock.scheduleTask(rootWatch(linkset,this.prim),at,()=>{
@@ -533,6 +536,15 @@ export class KeyframedMotion {
     this.segments=all(this.segments)
     this.held=move(this.held)
     if (this.restored) this.restored.segments=all(this.restored.segments)
+    if (this.repeating && this.playing) {
+      // In-world: a loop that crossed went on from where its cycle ended, not from its first start.
+      const now=this.clock.now,cycle=this.restored?.segments ?? this.segments
+      const d=subVec(cycle.at(-1)!.to.position,this.segments[0]!.from.position)
+      this.restored={segments:cycle}
+      this.segments=this.segments.map(s=>({...s,from:{...s.from,position:addVec(s.from.position,d)},to:{...s.to,position:addVec(s.to.position,d)}}))
+      this.elapsed=(this.elapsed+now-this.startedAt)%this.duration
+      this.startedAt=now
+    }
     if (this.cancel) this.watchEdge()
   }
 

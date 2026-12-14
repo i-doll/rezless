@@ -581,7 +581,8 @@ the root back within 1 m before then, the object stays. With no region there, th
 object goes off-world and leaves the world, as the region returns it to its owner.
 Keyframed motion that takes the root more than 1 m past the edge does the same:
 the object crosses 50 ms later and its motion plays on in the new region, or it
-goes off-world.
+goes off-world. A looping motion that crosses starts its later cycles where the
+cycle it crossed in ends.
 An object rezzed more than 1 m past the edge does the same: it is rezzed there in
 the rezzer's region, gets `on_rez` there, and then crosses or goes off-world.
 

@@ -702,6 +702,21 @@ describe('keyframed motion past the region edge', () => {
       LLEvents:on("changed", function(c) table.insert(log, "changed " .. c .. " " .. at()) end)`, 'slua' as const],
   ] as const
 
+  const KFM_LOOP = [
+    ['LSL', `list log; default {
+      state_entry() { llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]); }
+      link_message(integer s, integer n, string m, key k) {
+        llSetKeyframedMotion([<-6, 0, 0>, 3.0], [KFM_DATA, KFM_TRANSLATION, KFM_MODE, KFM_LOOP]);
+      }
+      changed(integer c) { log += c; } }`, undefined],
+    ['SLua', `log = {}
+      ll.SetLinkPrimitiveParamsFast(LINK_THIS, {PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX})
+      LLEvents:on("link_message", function(s, n, m, k)
+        ll.SetKeyframedMotion({vector(-6, 0, 0), 3.0}, {KFM_DATA, KFM_TRANSLATION, KFM_MODE, KFM_LOOP})
+      end)
+      LLEvents:on("changed", function(c) table.insert(log, c) end)`, 'slua' as const],
+  ] as const
+
   async function play(source: string, language: 'slua' | undefined, x: number, dx: number) {
     const f = await fixture(source, language)
     const { linkset, script } = await f.load({ x, y: 40, z: 25 })
@@ -814,6 +829,40 @@ describe('keyframed motion past the region edge', () => {
   it('a frame that reaches the edge on a whole millisecond crosses', async () => {
     const linkset = await frame(4.75, 40, 'SLua Tideland', '<-10, 0, 0>, 3.0, <0, 0, 0>, 1.0, <10, 0, 0>, 3.0', 3500)
     expect(linkset.region).toBe('SLua Mesa')
+  })
+
+  // In-world (Aditi, 2026-12-14, three LSL and two SLua runs): KFM_LOOP of <-6, 0, 0> over 3 s from
+  // x = 3 crossed into Mesa in its first cycle, which ended at x = 253 there. The second cycle went
+  // on from there to x = 247, and each cycle after it jumped back to x = 253. A control loop inside
+  // Tideland jumped back to its start, x = 20, every cycle.
+  it.each(KFM_LOOP)('%s: a loop that crosses goes on from where its cycle ended', async (_, source, language) => {
+    const f = await fixture(source, language)
+    const { linkset, script } = await f.load({ x: 3, y: 40, z: 25 })
+    script.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
+    linkset.advanceTime(4500)
+    expect(linkset.region).toBe('SLua Mesa')
+    expect(linkset.prims[0]!.regionPosition().x).toBeCloseTo(250, 4)
+    linkset.advanceTime(1750)
+    expect(linkset.prims[0]!.regionPosition().x).toBeCloseTo(252.5, 4)
+    linkset.advanceTime(10000)
+    expect(linkset.region).toBe('SLua Mesa')
+    expect(list(script.global('log'))).toEqual([CHANGED_REGION])
+  })
+
+  it.each(KFM_LOOP)('%s: a loop inside the region jumps back to its start every cycle', async (_, source, language) => {
+    const f = await fixture(source, language)
+    const { linkset, script } = await f.load({ x: 20, y: 40, z: 25 })
+    script.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
+    linkset.advanceTime(6750)
+    expect(linkset.prims[0]!.regionPosition().x).toBeCloseTo(18.5, 4)
+  })
+
+  it('a path that comes back within the 50 ms and leaves by another edge crosses 50 ms after that', async () => {
+    const linkset = await frame(3, 256, 'SLua Tideland', '<-4.01, 0, 0>, 0.5, <4, 5, 0>, 0.112', 560)
+    expect(linkset.region).toBe('SLua Tideland')
+    linkset.advanceTime(500)
+    expect(linkset.region).toBe('SLua Tombolo')
+    expect(linkset.prims[0]!.regionPosition().y).toBeCloseTo(5, 4)
   })
 
   it('a motion that ends just past an edge with no region goes off-world', async () => {
