@@ -111,11 +111,13 @@ it('treats the whole rezzing linkset as family', async () => {
 // object came to rest on the root's, and the others on the old root and on the unlinked prim, all
 // without a collision event; unflagged objects rezzed the same way raised collision_start. After
 // the unlink, llDerezObject returned 1 from the unlinked prim for its object and 0 from the old
-// root (once, SLua).
+// root, and 1 from the old root for the root's object and 0 from the unlinked prim (two runs,
+// LSL Mono and SLua).
 it('keeps family and the rezzing prim after the rezzing prim is unlinked', async () => {
   const f = await fixture()
   const fromRoot = f.rez(f.root, C.REZ_FLAG_NO_COLLIDE_FAMILY)
   const [sibling, onRoot, onChild, kept] = [f.rez(f.child, FAMILY), f.rez(f.child, FAMILY), f.rez(f.child, FAMILY), f.rez(f.child)]
+  const rootsKept = f.rez(f.root)
   const plainRest = f.rez(f.root), plainDrop = f.rez(f.child, C.REZ_FLAG_PHYSICAL)
   f.rezzer.breakOff(f.childPrim)
   expect(f.childPrim.linkset).not.toBe(f.rezzer)
@@ -126,4 +128,5 @@ it('keeps family and the rezzing prim after the rezzing prim is unlinked', async
   expect([seen(sibling), seen(onRoot), seen(onChild), seen(plainDrop)]).toEqual([[], [], [], [plainRest.prims[0]!.key]])
   expect(f.rezzerOf(f.root, kept)).toBe(f.childPrim.key)
   expect([f.derez(f.root, kept), f.derez(f.child, kept)]).toEqual([0, 1])
+  expect([f.derez(f.child, rootsKept), f.derez(f.root, rootsKept)]).toEqual([0, 1])
 })
