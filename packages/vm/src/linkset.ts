@@ -510,6 +510,27 @@ const CROSSING_PAUSE_MS = 75
 const pastEdge = (p: Vector) => p.x < -1 || p.x > 257 || p.y < -1 || p.y > 257
 
 /**
+ * When, from 0 to 1 on the way from `from` to `to`, a root next goes more than 1 m past a region
+ * edge or comes back within it, if it does. A line is within it for one stretch at most.
+ */
+export function edgeChange(from: Vector, to: Vector): number | undefined {
+  let enter = 0, exit = 1
+  for (const axis of ['x', 'y'] as const) {
+    const d = to[axis] - from[axis]
+    if (d === 0) {
+      if (from[axis] < -1 || from[axis] > 257) return undefined
+      continue
+    }
+    const a = (-1 - from[axis]) / d, b = (257 - from[axis]) / d
+    enter = Math.max(enter, Math.min(a, b))
+    exit = Math.min(exit, Math.max(a, b))
+  }
+  if (enter > exit) return undefined
+  if (pastEdge(from)) return enter
+  return exit < 1 ? exit : undefined
+}
+
+/**
  * A linkset owns the shared world state for its prims and scripts: the
  * single virtual clock, the LSD store, the cross-script link_message
  * capture, and the registry of prims + scripts. Per-script state stays on
@@ -877,7 +898,9 @@ export class Linkset {
     this.crossing?.()
     this.crossing = undefined
     this.rezRegion = name
-    this.prims[0]!.params.position = { ...position }
+    const root = this.prims[0]!, from = root.params.position
+    root.keyframedMotion?.moveBy({ x: position.x - from.x, y: position.y - from.y, z: position.z - from.z })
+    root.params.position = { ...position }
     const now = this.clock.now
     const resumeAt = Math.max(now, this.pausedUntil) + CROSSING_PAUSE_MS
     this.pausedUntil = resumeAt
