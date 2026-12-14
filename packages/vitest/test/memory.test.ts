@@ -422,35 +422,57 @@ describe('script memory: lists that variables share', () => {
     expect(() => s.start()).toThrow('Stack-Heap Collision')
   })
 
-  it('counts a test’s own array again when the test has changed it and sets a global to it', async () => {
-    const s = await loadScript({ source: 'list a; list b; default { state_entry() {} }' })
+  // A test may give one array twice and change it later. The script gets a new list each time, which stays as it is.
+  it.each<[string, (s: Script, array: LslValue[]) => void]>([
+    ['an event', (s, array) => s.fire('http_response', { request_id: '', status: 200, metadata: array, body: '' })],
+    ['a mock', (s, array) => {
+      s.mock('llGetAgentList', () => array)
+      s.fire('touch_start', { num_detected: 1 })
+    }],
+    ['setGlobal', (s, array) => {
+      s.setGlobal(s.global('gave') ? 'b' : 'a', array)
+      s.setGlobal('gave', 1)
+    }],
+  ])('a script has a list of its own from %s', async (_, give) => {
+    const given = async (...arrays: LslValue[][]) => {
+      const s = await run(`
+        list a;
+        list b;
+        integer gave;
+        take(list l) { if (gave) b = l; else a = l; gave = 1; }
+        default {
+          touch_start(integer n) { take(llGetAgentList(0, [])); }
+          http_response(key id, integer status, list metadata, string body) { take(metadata); }
+        }
+      `)
+      for (const array of arrays) give(s, array)
+      return s
+    }
     const array = ['x']
-    for (const name of ['a', 'b']) s.setGlobal(name, array)
-    array.push('y'.repeat(50))
-    s.setGlobal('a', array)
-    const used = s.usedMemory
-    const same = [...array]
-    for (const name of ['a', 'b']) s.setGlobal(name, same)
-    expect(s.usedMemory).toBe(used)
+    const s = await given(array, array)
+    array.push('y')
+    expect([s.global('a'), s.global('b')]).toEqual([['x'], ['x']])
+    expect(s.usedMemory).toBe((await given(['x'], ['x'])).usedMemory)
   })
 
-  // The array takes 118 bytes more than when the script got it.
-  it.each([
-    ['with room for what the array has grown by', 200],
-    ['without', 50],
-  ])('a test’s own array that the test has changed is given back whole after a collision, %s', async (_, room) => {
-    const s = await loadScript({
-      source: `list a; default { touch_start(integer n) { llSetMemoryLimit(llGetUsedMemory() + ${room}); a = ["${'z'.repeat(300)}"]; } }`,
-      memoryLimit: true,
-    })
-    s.start()
-    const before = s.usedMemory
-    const array = ['x']
-    s.setGlobal('a', array)
-    array.push('y'.repeat(50))
-    expect(() => s.fire('touch_start', { num_detected: 1 })).toThrow('Stack-Heap Collision')
-    s.setGlobal('a', [])
-    expect(s.usedMemory).toBe(before)
+  it('a mock that only passes a library function on changes nothing', async () => {
+    const held = async (mocked: boolean) => {
+      const s = await run(`list a = [${A}, ${A}]; default { touch_start(integer n) { list l = llList2List(a, 0, 0); ${REPORT} } }`)
+      if (mocked) s.mock('llList2List', (ctx) => ctx.callOriginal())
+      s.fire('touch_start', { num_detected: 1 })
+      return reports(s)
+    }
+    expect(await held(true)).toEqual(await held(false))
+  })
+
+  it('a list that llListSort hands back to a mock is a new one for the script', async () => {
+    const held = async (mocked: boolean) => {
+      const s = await run(`${WORDS} default { touch_start(integer n) { list l = llListSort(${mocked ? '[1]' : 'g'}, 2, TRUE); ${REPORT} } }`)
+      if (mocked) s.mock('llListSort', (ctx) => ctx.callOriginal(s.global('g'), 2, 1))
+      s.fire('touch_start', { num_detected: 1 })
+      return reports(s)[0]! - s.usedMemory
+    }
+    expect(await held(true)).toBe(await held(false))
   })
 
   it('a list with a hole in it, from a mock, fails where it is assigned', async () => {
@@ -574,6 +596,25 @@ describe('script memory: a copy of a script', () => {
       return [asleep, script.usedMemory]
     })
     expect(used).toEqual([used[0], used[0], used[0]])
+  })
+
+  it('holds as much as the original when it is asleep in the second of two events that bring one array', async () => {
+    const { linkset, s } = await changed('list kept;', '', 'http_response(key id, integer status, list metadata, string body) { if (kept == []) kept = metadata; else llSleep(10.0); }')
+    const response = { request_id: '', status: 200, metadata: [1, 2, 3], body: '' }
+    s.fire('http_response', response)
+    linkset.clock.schedule(s, linkset.clock.now, 'http_response', response)
+    linkset.advanceTime(1000)
+    expect(s.handlerEvent).toBe('http_response')
+    expect(linkset.copy().allScripts()[0]!.usedMemory).toBe(s.usedMemory)
+  })
+
+  it('holds as much as the original when a test could not set a global while the handler slept', async () => {
+    const { linkset, s } = await changed('list a;', '', 'touch_end(integer n) { llSleep(10.0); a = [1]; list l = a; llSleep(10.0); }')
+    linkset.clock.schedule(s, linkset.clock.now, 'touch_end', { num_detected: 1 })
+    linkset.advanceTime(1000)
+    expect(() => s.setGlobal('a', Array<number>(5000).fill(1))).toThrow('Stack-Heap Collision')
+    linkset.advanceTime(10_000)
+    expect(linkset.copy().allScripts()[0]!.usedMemory).toBe(s.usedMemory)
   })
 
   it('holds as much as the original when a mock gave back the list of a global', async () => {

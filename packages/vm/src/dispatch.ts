@@ -9,8 +9,7 @@ import type { Script } from './script.js'
 import { own } from './own.js'
 import { HaltSignal } from './builtins/object.js'
 import { ScriptError } from './script-error.js'
-import { listElementTypes, typedList } from './values/list-types.js'
-import { boxedMap } from './values/nan.js'
+import { newList } from './values/list-types.js'
 
 /** Look up the generated spec for a function name, if any. */
 export function specFor(name: string): BuiltinSpec | undefined {
@@ -51,25 +50,12 @@ export function* callBuiltin(
   args: ReadonlyArray<LslValue>,
   journal: Journal,
 ): Run<LslValue | undefined> {
-  if (journal.replayed < journal.results.length) {
-    // Only an array that a test changed in place while the handler slept can send the copy another way.
-    if (journal.names[journal.replayed] !== name) {
-      throw new Error(`cannot copy the sleeping handler: it called ${journal.names[journal.replayed]} where a second run calls ${name}`)
-    }
-    const result = journal.results[journal.replayed++]
-    journal.passed?.(journal.replayed)
-    // The handler being copied is asleep in the last call it made.
-    if (journal.replayed === journal.results.length) yield { until: 0 }
-    return result
-  }
+  if (journal.replayed < journal.results.length) return yield* replay(journal, name)
   journal.names.push(name)
-  const { result: given, delayMs, busyMs } = invokeBuiltin(dctx, name, args)
+  const { result: given, fresh, delayMs, busyMs } = invokeBuiltin(dctx, name, args)
   // In-world (main grid, Mono, 2026-12-14): a library function gives a new list, also when llListSort or llListRandomize
-  // leaves the list as it was because the stride doesn't fit, and its texts are copies then. A mock can give back a
-  // variable's list as well.
-  const result = Array.isArray(given) && (args.includes(given) || dctx.state.memory.lists.has(given))
-    ? typedList(boxedMap(given, (v: LslValue) => v), listElementTypes(given) ?? [])
-    : given
+  // leaves the list as it was because the stride doesn't fit, and its texts are copies then. So does a mock.
+  const result = Array.isArray(given) && !fresh ? newList(given) : given
   journal.results.push(result)
   journal.replayed++
   if (busyMs !== null) yield { until: dctx.state.clock.now + busyMs, busy: true }
@@ -77,8 +63,34 @@ export function* callBuiltin(
   return result
 }
 
+/** Suspend the script outside a call. The journal has that as a call, so a copy gets to the same place. */
+export function* pause(journal: Journal, until: number): Run<void> {
+  const name = 'a state change'
+  if (journal.replayed < journal.results.length) yield* replay(journal, name)
+  else {
+    journal.names.push(name)
+    journal.results.push(undefined)
+    journal.replayed++
+    yield { until }
+  }
+}
+
+/** Pass the next call in the journal, for a copy that catches up. */
+function* replay(journal: Journal, name: string): Run<LslValue | undefined> {
+  // Only a list of the script's that a test changed in place can send the copy another way.
+  if (journal.names[journal.replayed] !== name) {
+    throw new Error(`cannot copy the sleeping handler: it called ${journal.names[journal.replayed]} where a second run calls ${name}`)
+  }
+  const result = journal.results[journal.replayed++]
+  journal.passed?.(journal.replayed)
+  // The handler being copied is asleep in the last call it made.
+  if (journal.replayed === journal.results.length) yield { until: 0 }
+  return result
+}
+
 /**
- * Run a builtin now: its result, and how long the script must then sleep
+ * Run a builtin now: its result, whether rezless's own function made that
+ * just now, and how long the script must then sleep
  * (its own sleeps plus the function's forced delay, rounded up to whole
  * simulator frames), or null when it doesn't (a zero-length llSleep still
  * suspends). SLua's host returns the result first
@@ -88,10 +100,12 @@ export function invokeBuiltin(
   dctx: DispatchContext,
   name: string,
   args: ReadonlyArray<LslValue>,
-): { result: LslValue | undefined; delayMs: number | null; busyMs: number | null } {
+): { result: LslValue | undefined; fresh: boolean; delayMs: number | null; busyMs: number | null } {
   const spec = specFor(name)
   const original = dctx.originals?.[name] ?? own(REAL_BUILTINS, name) ?? makeStub(dctx.script, name, spec)
-  const impl = dctx.mocks[name] ?? original
+  const mock = dctx.mocks[name]
+  // What rezless's own function made, called by the script or by a mock. It can also hand back what it was given.
+  let made: LslValue | undefined
   let sleptMs: number | null = null
   let busyMs: number | null = null
   const ctx: CallContext = {
@@ -106,14 +120,19 @@ export function invokeBuiltin(
     busy: (ms) => {
       busyMs = (busyMs ?? 0) + ms
     },
-    callOriginal: (...given) => original(ctx, given.length > 0 ? given : args),
+    callOriginal: (...given) => {
+      const passed = given.length > 0 ? given : args
+      const result = original(ctx, passed)
+      made = passed.includes(result as LslValue) ? undefined : result
+      return result
+    },
   }
   const dying = dctx.state.lifecycle.dying
   const removed = dctx.state.lifecycle.removed
   if (removed && name !== 'llOwnerSay') throw new HaltSignal()
   let result: LslValue | undefined
   try {
-    result = impl(ctx, args)
+    result = mock ? mock(ctx, args) : ctx.callOriginal()
   } catch (e) {
     if (!(e instanceof ScriptError)) throw e
     // A script that died or reset in its last call stops there all the same.
@@ -122,12 +141,13 @@ export function invokeBuiltin(
     e.reported = false
     throw e
   }
+  const fresh = result === made
   dctx.state.calls.push({ name, args, returned: result })
   if (dying || dctx.state.lifecycle.reset) throw new HaltSignal()
   // A call that moved the calling script away (a no-copy gift or load) leaves it nothing to sleep in.
-  if (!removed && dctx.state.lifecycle.removed) return { result, delayMs: null, busyMs: null }
+  if (!removed && dctx.state.lifecycle.removed) return { result, fresh, delayMs: null, busyMs: null }
   const delayMs = spec ? spec.delay * 1000 : 0
-  return { result, delayMs: sleptMs === null && delayMs === 0 ? null : waitFrames(dctx.state.clock.now + (busyMs ?? 0), dctx.script.runningSince ?? dctx.state.clock.now, (sleptMs ?? 0) + delayMs), busyMs }
+  return { result, fresh, delayMs: sleptMs === null && delayMs === 0 ? null : waitFrames(dctx.state.clock.now + (busyMs ?? 0), dctx.script.runningSince ?? dctx.state.clock.now, (sleptMs ?? 0) + delayMs), busyMs }
 }
 
 function makeStub(script: Script, name: string, spec: BuiltinSpec | undefined): BuiltinImpl {

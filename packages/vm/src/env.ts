@@ -144,9 +144,8 @@ export class Env {
     try {
       memory?.alloc(bytes)
     } catch (e) {
-      // After a collision the variable still holds what it held, and what that takes is the same again, unless it's a
-      // test's own array that the test has changed.
-      memory!.used += bytes + this.change(slot, old)
+      // After a collision the variable still holds what it held.
+      this.change(slot, old)
       throw e
     }
   }

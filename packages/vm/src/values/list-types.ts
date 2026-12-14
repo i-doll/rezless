@@ -168,22 +168,7 @@ export function concatLists(...lists: ReadonlyArray<LslValue>[]): ReadonlyArray<
   return all
 }
 
-/** Whether two lists have the same elements, of the same types. */
-export function sameList(a: ReadonlyArray<LslValue>, b: ReadonlyArray<LslValue>): boolean {
-  return a.length === b.length && a.every((v, i) => sameValue(v, b[i]!) && listElementType(a, i) === listElementType(b, i))
-}
-
-/** Whether two elements are the same, a vector's or rotation's parts one by one. */
-function sameValue(a: LslValue, b: LslValue): boolean {
-  if (typeof a !== 'object' || typeof b !== 'object') return Object.is(a, b)
-  const parts: number[] = Object.values(b)
-  return Object.values(a).every((n, i) => Object.is(n, parts[i]))
-}
-
-/** `list` again, each element through `copy`, with its element types, starting texts and room. */
-export function copyList(list: ReadonlyArray<LslValue>, copy: (v: LslValue) => LslValue): ReadonlyArray<LslValue> {
-  const copied = typedList(boxedMap(list, copy), elementTypes.get(list) ?? [])
-  setStartingTexts(copied, startingTexts.get(list))
-  setListRoom(copied, listRoom(list))
-  return copied
+/** A list of its own with the elements of `list` and their types. Its texts are copies. */
+export function newList(list: ReadonlyArray<LslValue>): ReadonlyArray<LslValue> {
+  return typedList(list.slice(), elementTypes.get(list) ?? [])
 }

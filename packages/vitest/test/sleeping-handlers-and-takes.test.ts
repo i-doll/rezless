@@ -240,8 +240,8 @@ describe('an LSL handler asleep when its object is copied', () => {
     expect([made.script, copied.allScripts()[0]!].map((s) => s.chat.map((c) => c.text))).toEqual([['07'], ['07']])
   })
 
-  // A test can also change an array of its own that a global holds, and the script can't tell when.
-  it('copies what a sleeping handler made from an array that a test has changed since', async () => {
+  // The script has a list of its own from the test, and so does the copy.
+  it('copies what a sleeping handler made of a list, whatever the test has done to its array since', async () => {
     const f = await fixture()
     const made = await make(f, `list g; list h; default { touch_start(integer n) { h = g + [3]; llSleep(5.0); llOwnerSay(llList2CSV(g) + "; " + llList2CSV(h)); } }`)
     const own = [1]
@@ -251,21 +251,35 @@ describe('an LSL handler asleep when its object is copied', () => {
     own.push(2)
     const copied = made.linkset.copy({ world: f.world, region: 'home' })
     made.linkset.advanceTime(20_000)
-    expect([made.script, copied.allScripts()[0]!].map((s) => s.chat.map((c) => c.text))).toEqual([['1, 2; 1, 3'], ['1, 2; 1, 3']])
+    expect([made.script, copied.allScripts()[0]!].map((s) => s.chat.map((c) => c.text))).toEqual([['1; 1, 3'], ['1; 1, 3']])
   })
 
-  // The copy would take another path through the handler than the original did, so it is refused.
+  // A state change in on_damage takes two frames before state_exit. The handler has gone on since its last call then.
+  it.each([
+    ['after a call', 'llSetText("", ZERO_VECTOR, 0.0);'],
+    ['without a call', ''],
+  ])('copies a handler that waits as on_damage changes state, %s', async (_, call) => {
+    const f = await fixture()
+    const made = await make(f, `integer g; integer h; default { on_damage(integer n) { ${call} ++g; h = 1; state two; } } state two { state_entry() { llOwnerSay((string)g + (string)h); } }`)
+    queue(f, made.script, 'on_damage', touched)
+    made.linkset.advanceTime(10)
+    made.script.setGlobal('h', 5)
+    const copied = made.linkset.copy({ world: f.world, region: 'home' })
+    made.linkset.advanceTime(1_000)
+    expect([made.script, copied.allScripts()[0]!].map((s) => s.chat.map((c) => c.text))).toEqual([['15'], ['15']])
+  })
+
+  // Only a test can change a list of the script's in place, and the types forbid it. The copy would take another path
+  // through the handler than the original did, so it is refused.
   it.each([
     ['take another path', 'if (g == []) llOwnerSay("empty"); llSleep(5.0);', 'it called llOwnerSay where a second run calls llSleep'],
     ['end early', 'if (g != []) return; llSleep(5.0);', 'a second run does not reach its sleep'],
-  ])('refuses to copy a sleeping handler that a changed array would make %s', async (_, body, why) => {
+  ])('refuses to copy a sleeping handler that a list changed in place would make %s', async (_, body, why) => {
     const f = await fixture()
     const made = await make(f, `list g; default { touch_start(integer n) { ${body} } }`)
-    const own: number[] = []
-    made.script.setGlobal('g', own)
     queue(f, made.script, 'touch_start', touched)
     made.linkset.advanceTime(500)
-    own.push(7)
+    ;(made.script.global('g') as number[]).push(7)
     expect(() => made.linkset.copy()).toThrow(`cannot copy the sleeping handler: ${why}`)
   })
 

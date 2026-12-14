@@ -184,7 +184,8 @@ interface HeldList {
 
 /**
  * The lists a script's variables hold. Second Life counts a list once, however many globals and locals hold it, and a
- * text that a global's list started with once, in however many lists it stands.
+ * text that a global's list started with once, in however many lists it stands. A list never changes: what a test or a
+ * mock gives the script is a copy.
  */
 export class Lists {
   /** What all of them take. */
@@ -192,42 +193,15 @@ export class Lists {
   private readonly held = new Map<List, HeldList>()
   /** How many places in these lists each starting text has. */
   private readonly places = new Map<string, number>()
-  /** When a variable first held each list, by how many lists had come before it. */
-  private readonly arrivals = new WeakMap<List, number>()
-  private arrived = 0
-  private arrivedBefore = 0
-  /** Told each new list while a copy of the script catches up with a handler, and its number since the handler started. */
-  onArrival: ((list: List, number: number) => void) | undefined
-
-  /** A handler starts. A second run of it, for a copy of the script, comes to hold its lists in the same order. */
-  handlerStarts(): void {
-    this.arrivedBefore = this.arrived
-  }
-
-  /** The how-manieth new list since the handler started `list` was, from 0, or undefined if it wasn't one. */
-  arrivalOf(list: List): number | undefined {
-    const arrival = this.arrivals.get(list)
-    return arrival === undefined || arrival < this.arrivedBefore ? undefined : arrival - this.arrivedBefore
-  }
-
-  /** Whether a variable holds `list`. */
-  has(list: List): boolean {
-    return this.held.has(list)
-  }
 
   /** One variable more holds `list`. */
   add(list: List): void {
     const known = this.held.get(list)
-    const types = listElementTypes(list)
-    // A list the script made has element types and never changes. A test's own array may have, so it's counted again.
-    if (known && types) {
+    if (known) {
       known.variables++
       return
     }
-    if (!known && this.arrivalOf(list) === undefined) {
-      this.arrivals.set(list, this.arrived++)
-      this.onArrival?.(list, this.arrivalOf(list)!)
-    }
+    const types = listElementTypes(list)
     const starting = startingTextsOf(list)
     const startingTexts: string[] = []
     let bytes = LIST_HEADER + 4 * listRoom(list)
@@ -237,8 +211,8 @@ export class Lists {
       else if (starting?.[i]) startingTexts.push(v as string)
       else bytes += objectBytes(v, types?.[i])
     }
-    this.held.set(list, { variables: (known?.variables ?? 0) + 1, bytes, startingTexts })
-    this.bytes += bytes - (known?.bytes ?? 0)
+    this.held.set(list, { variables: 1, bytes, startingTexts })
+    this.bytes += bytes
     for (const text of startingTexts) {
       const places = this.places.get(text) ?? 0
       if (places === 0) this.bytes += objectBytes(text, 'string')
