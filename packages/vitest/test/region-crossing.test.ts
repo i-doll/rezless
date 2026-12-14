@@ -661,3 +661,101 @@ describe('a position past the region edge', () => {
     expect(log).toEqual([0, 'SLua Tideland', { x: 253, y: 40, z: 25 }])
   })
 })
+
+describe('an avatar seated on a crossing object', () => {
+  // In-world (Aditi, SLua Tideland and SLua Mesa, 2026-12-14, two runs, LSL and SLua attachments):
+  // an avatar sat on a scripted box 3 m from Tideland's west edge, wearing two attachments, one
+  // with an LSL and one with an SLua script, each holding a URL that answered 200 "alive". The box
+  // went to x = -2 with llSetRegionPos and carried the avatar into Mesa at x = 254, then back to
+  // Tideland at x = 2 with URLs taken in Mesa.
+  // - Each attachment script got changed(256), CHANGED_REGION alone, once, reading the new region.
+  // - The old URL of each attachment answered 404 "cap not found", as the box's did, and no
+  //   http_request came. llGetFreeURLs in the attachments, which counts the avatar's 38, went back
+  //   up by the URLs they had held.
+  // - In both runs the box's changed came first and the attachments' after it.
+  const SEAT = `list log;
+    default {
+      state_entry() { llSitTarget(<0, 0, 0.6>, ZERO_ROTATION); llRequestURL(); }
+      changed(integer c) { log += "changed " + (string)c + " " + llGetRegionName(); llRegionSay(9, "seat " + (string)c); }
+    }`
+  // A second script in each attachment, and a listener in each region, record which changed ran first.
+  const TELL = `default { changed(integer c) { llRegionSay(9, "worn " + (string)c); } }`
+  const HEAR = `list heard; default { state_entry() { llListen(9, "", NULL_KEY, ""); } listen(integer ch, string n, key id, string m) { heard += m; } }`
+
+  async function seated(source: string, language?: 'slua') {
+    const f = await fixture(source, language)
+    const seat = await loadLinkset({ world: f.world, region: 'SLua Tideland', owner: OWNER, position: { x: 3, y: 40, z: 25 },
+      prims: [{ scripts: [{ name: 'seat', source: { source: SEAT } }] }] })
+    const seatScript = seat.scripts['seat']!
+    seatScript.start()
+    seat.linkset.advanceTime(100)
+    f.linkset.remove()
+    const loaded = await loadLinkset({ world: f.world, region: 'SLua Tideland', owner: OWNER, position: { x: 6, y: 48, z: 23 },
+      prims: [{ scripts: [{ name: 'probe', source: { source }, ...(language ? { language } : {}) }, { name: 'tell', source: { source: TELL } }] }] })
+    const worn = { linkset: loaded.linkset, script: loaded.scripts['probe']! }
+    for (const script of Object.values(loaded.scripts)) script.start()
+    worn.linkset.attachToAvatar(OWNER, 5)
+    worn.linkset.advanceTime(100)
+    const hear = async (region: string) => {
+      const { scripts } = await loadLinkset({ world: f.world, region, owner: OWNER, position: { x: 128, y: 40, z: 25 },
+        prims: [{ scripts: [{ name: 'hear', source: { source: HEAR } }] }] })
+      scripts['hear']!.start()
+      return () => list(scripts['hear']!.global('heard'))
+    }
+    const heard = { 'SLua Mesa': await hear('SLua Mesa'), 'SLua Tideland': await hear('SLua Tideland') }
+    expect(f.world.sitAvatar(f.avatar, seat.linkset.prims[0]!)).toBe(true)
+    seat.linkset.advanceTime(100)
+    return { ...f, seat: seat.linkset, worn: worn.linkset, script: worn.script,
+      log: () => list(worn.script.global('log')), heard }
+  }
+
+  const cross = (seat: { prims: { setPrimParam(rule: number, value: unknown[], link: number): void }[] }, x: number) =>
+    seat.prims[0]!.setPrimParam(PRIM_POSITION, [{ x, y: 40, z: 25 }], 0)
+
+  it.each(LANGUAGES)('%s: the attachments lose their URLs and get changed(CHANGED_REGION), after the seat', async (_, source, language) => {
+    const f = await seated(source, language)
+    const url = f.script.urls[0]!
+    expect(url).toBeDefined()
+    const before = f.log().length
+    cross(f.seat, -2)
+    f.seat.advanceTime(2000)
+    expect(f.seat.region).toBe('SLua Mesa')
+    expect(f.avatar.region).toBe('SLua Mesa')
+    expect(f.script.urls).toEqual([])
+    expect(f.script.sendHttpRequest(url + '/x').response?.status).toBe(404)
+    expect(f.log().slice(before)).toEqual([`changed ${CHANGED_REGION} SLua Mesa 38`])
+    expect(f.heard['SLua Mesa']()).toEqual([`seat ${CHANGED_REGION}`, `worn ${CHANGED_REGION}`])
+  })
+
+  it.each(LANGUAGES)('%s: a URL taken in the new region goes on the way back', async (_, source, language) => {
+    const f = await seated(source, language)
+    cross(f.seat, -2)
+    f.seat.advanceTime(1000)
+    f.script.reset()
+    f.seat.advanceTime(100)
+    const second = f.script.urls[0]!
+    expect(second).toBeDefined()
+    const before = f.log().length
+    cross(f.seat, 258)
+    f.seat.advanceTime(1000)
+    expect(f.seat.region).toBe('SLua Tideland')
+    expect(f.script.urls).toEqual([])
+    expect(f.script.sendHttpRequest(second + '/x').response?.status).toBe(404)
+    expect(f.log().slice(before)).toEqual([`changed ${CHANGED_REGION} SLua Tideland 38`])
+    expect(f.heard['SLua Tideland']().slice(-2)).toEqual([`seat ${CHANGED_REGION}`, `worn ${CHANGED_REGION}`])
+  })
+
+  it('leaves a standing avatar\'s attachments alone', async () => {
+    const f = await seated(LSL)
+    f.world.standAvatar(f.avatar)
+    f.seat.advanceTime(1000)
+    const url = f.script.urls[0]!
+    const before = f.log().length
+    cross(f.seat, -2)
+    f.seat.advanceTime(1000)
+    expect(f.seat.region).toBe('SLua Mesa')
+    expect(f.avatar.region).toBe('SLua Tideland')
+    expect(f.script.urls).toEqual([url])
+    expect(f.log().slice(before)).toEqual([])
+  })
+})
