@@ -869,6 +869,7 @@ export class Linkset {
   private crossInto(name: string, position: Vector): void {
     this.crossing?.()
     this.crossing = undefined
+    for (const avatar of this.sitters()) this.world!.carryAvatar(avatar, name)
     this.rezRegion = name
     this.prims[0]!.params.position = { ...position }
     const now = this.clock.now

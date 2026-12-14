@@ -274,7 +274,7 @@ export const llGetAnimation: BuiltinImpl = (ctx, args) => {
   if (present === false) return ''
   if (avatar && present === undefined) {
     if (avatar.region !== ctx.linkset.region) {
-      return ctx.linkset.world!.departingAvatarInfo(avatar, ctx.linkset.region ?? '') === undefined ? '' : 'Init'
+      return ctx.linkset.world!.departingAvatarAnimation(avatar, ctx.linkset.region ?? '') ?? ''
     }
     if (!ctx.linkset.world!.avatarInRegion(avatar, ctx.linkset.region)) return ''
   }
