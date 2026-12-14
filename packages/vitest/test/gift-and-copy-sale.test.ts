@@ -255,15 +255,19 @@ describe('rezzing a no-copy object from inventory', () => {
   // i doll built a box whose prim read next 532480, took it, and set the item to next-owner copy
   // off in inventory. Worn from inventory, both readers read 2147483647 for MASK_BASE and MASK_OWNER
   // and 548864 for MASK_NEXT on attach. A control box whose item was left as taken read 532480.
-  it.each([[548864, 548864], [undefined, 532480]] as const)(
-    "keeps the owner's own prims' base and owner masks when worn, and gives them the item's next-owner mask %s",
-    async (itemNext, next) => {
+  // The third case, an unedited item whose next-owner mask is narrower than the root's, follows the
+  // current model (unedited items give every prim the root's mask). It isn't measured, and neither
+  // https://wiki.secondlife.com/wiki/Permission nor https://wiki.secondlife.com/wiki/LlGetObjectPermMask
+  // says which mask the worn prims get.
+  it.each([[548864, true, 548864], [undefined, false, 532480], [548864, false, 532480]] as const)(
+    "keeps the owner's own prims' base and owner masks when worn, with item next-owner mask %s, edited %s, giving %s",
+    async (itemNext, edited, next) => {
       const { rlva: f } = await loadRlvPair({ source: 'default { touch_start(integer n) { llOwnerSay(llGetObjectDesc()); } }' })
       const { linkset } = await loadLinkset({ world: f.world, region: f.avatar.region, owner: f.avatar.key, prims: [{ name: 'Box' }] })
       linkset.prims[0]!.permMask = { ...linkset.prims[0]!.permMask, next: 532480 }
       const saved = f.world.attemptAvatarTake(f.avatar, linkset.prims[0]!).object!
       const content = makeInventoryItem({ name: 'Box (chest)', type: InventoryType.OBJECT, object: saved })
-      if (itemNext) content.permMask = { ...content.permMask, next: itemNext }
+      if (itemNext) Object.assign(content, { permMask: { ...content.permMask, next: itemNext }, nextOwnerEdited: edited })
       seedRlvInventory(f.avatar, { sharedRootId: 'root', entries: [
         { id: 'root', parentId: null, kind: 'folder', name: '#RLV' },
         { id: 'folder', parentId: 'root', kind: 'folder', name: 'box' },
@@ -451,10 +455,11 @@ describe("rezzing the owner's own item whose masks are narrower than its prims",
   const masks = (scripts: readonly Script[]) => readAll(scripts.concat().sort((a, b) => a.scriptName.localeCompare(b.scriptName)))
     .map(row => [row[0], row[2], row[4], row[6], row[8]])
 
-  function rezOwn(f: Furniture, saved: Linkset, permMask: Partial<InventoryItem['permMask']>) {
+  function rezOwn(f: Furniture, saved: Linkset, permMask: Partial<InventoryItem['permMask']>, nextOwnerEdited = false) {
     seedRlvInventory(f.owner, { sharedRootId: null, entries: [{ id: 'item', kind: 'item', parentId: null, name: 'box', object: saved,
       assetType: 'object', content: makeInventoryItem({ name: 'box', type: InventoryType.OBJECT, object: saved,
-        permMask: { base: PERM_ALL, owner: PERM_ALL, group: 0, everyone: 0, next: MOVE_TRANSFER, ...permMask } }) }] })
+        permMask: { base: PERM_ALL, owner: PERM_ALL, group: 0, everyone: 0, next: MOVE_TRANSFER, ...permMask },
+        nextOwnerEdited }) }] })
     const rez = f.world.attemptAvatarRez(f.owner, 'item', { x: 10, y: 10, z: 20 })
     expect(rez.status).toBe('rezzed')
     rez.object!.advanceTime(100)
@@ -467,16 +472,19 @@ describe("rezzing the owner's own item whose masks are narrower than its prims",
     return linkset
   }
 
+  // The no-copy item's next-owner permissions were set in inventory. The no-transfer item's could
+  // not be changed, so it is left as taken, its next-owner mask narrowed by the notecard, and every
+  // prim gets the root's.
   it.each([
-    ['no-copy', PERM_COPY, 548864],
-    ['no-transfer', PERM_TRANSFER, MOVE_TRANSFER],
-  ] as const)("keeps the base and owner masks of a box holding a %s notecard, rezzed by its owner", async (_, bit, next) => {
+    ['no-copy', PERM_COPY, 548864, true, 548864],
+    ['no-transfer', PERM_TRANSFER, MOVE_TRANSFER & ~PERM_TRANSFER, false, MOVE_TRANSFER],
+  ] as const)("keeps the base and owner masks of a box holding a %s notecard, rezzed by its owner", async (_, bit, itemNext, edited, next) => {
     const f = await furniture()
     const box = await ownBox(f)
     box.prims[0]!.inventory.push(makeInventoryItem({ name: 'card', type: InventoryType.NOTECARD,
       permMask: { base: PERM_ALL & ~bit, owner: PERM_ALL & ~bit, group: 0, everyone: 0, next: PERM_ALL & ~bit } }))
     const saved = f.world.attemptAvatarTake(f.owner, box.prims[0]!).object!
-    const rezzed = rezOwn(f, saved, { owner: PERM_ALL & ~bit, next })
+    const rezzed = rezOwn(f, saved, { owner: PERM_ALL & ~bit, next: itemNext }, edited)
     expect(masks(rezzed.allScripts())).toEqual(Array(2).fill([PERM_ALL, PERM_ALL, 0, 0, next]))
     // In-world: only the no-copy item left inventory when it was rezzed.
     expect(f.owner.viewer.inventory.snapshot().some(entry => entry.id === 'item')).toBe(bit !== PERM_COPY)
@@ -503,6 +511,91 @@ describe("rezzing the owner's own item whose masks are narrower than its prims",
     const f = await furniture()
     const box = await ownBox(f)
     const saved = f.world.attemptAvatarTake(f.owner, box.prims[0]!).object!
-    expect(masks(rezOwn(f, saved, { next }).allScripts())).toEqual(Array(2).fill([PERM_ALL, PERM_ALL, 0, 0, next]))
+    expect(masks(rezOwn(f, saved, { next }, true).allScripts())).toEqual(Array(2).fill([PERM_ALL, PERM_ALL, 0, 0, next]))
   })
+})
+
+describe("rezzing a Take Copy of another owner's object whose item is narrower than its prims", () => {
+  // https://wiki.secondlife.com/wiki/LlGetObjectPermMask
+  // https://wiki.secondlife.com/wiki/LlGetInventoryPermMask
+  // In-world (Aditi, SLua Tideland, 2026-12-14, two runs, an LSL and an SLua reader in both prims
+  // of each two-prim linkset): fivebot built linksets that everyone could copy, prims and contents,
+  // with full next-owner masks on the prims and readers. Into the child went a notecard with
+  // next-owner transfer off (T), one with next-owner modify off (M), or, for D, the LSL readers had
+  // next-owner copy off; C was the unchanged control. i doll's menu offered Take Copy of each. Put
+  // in a prim, i doll's items read 581632 (C), 573440 (T), 565248 (M) and 548864 (D) for base,
+  // owner and next, and everyone 32768 for C and M, 0 for T and D. Rezzed by i doll, every reader
+  // read base, owner and next 581632, group 0 and everyone 32768 in every linkset. With
+  // MASK_COMBINED they read the item's masks for base, owner and next, and everyone 32768 for C
+  // and M, 0 for T and D. The D item left inventory when rezzed.
+  // In-world (same setup, 2026-12-14, C, T and D, three runs with an LSL inspector and two with an
+  // SLua one in each prim of i doll's rezzed copy): llGetInventoryPermMask read the copied T
+  // notecard as 573440, 573440, 0, 0, 573440 (base, owner, group, everyone, next) and D's LSL
+  // readers as 548864, 548864, 0, 0, 548864. Every other copied reader read 581632, 581632, 0,
+  // 32768, 581632. In two more runs with C holding a full notecard and M, both inspectors read the
+  // copied M notecard as 565248, 565248, 0, 32768, 565248 and C's as 581632, 581632, 0, 32768, 581632.
+  const PERM_ALL = 0x7fffffff
+  const FULL_NEXT = 581632
+  const EVERYONE_COPY = PERM_COPY
+
+  it.each([
+    ['C (control)', 'none', FULL_NEXT, EVERYONE_COPY],
+    ['T (notecard next-owner transfer off)', 'notecard', 573440, 0],
+    ['M (notecard next-owner modify off)', 'notecard', 565248, EVERYONE_COPY],
+    ['D (LSL readers next-owner copy off)', 'readers', 548864, 0],
+  ] as const)("keeps every prim's own masks for %s", async (_, narrowed, item, everyoneCombined) => {
+    const f = await furniture()
+    const { linkset } = await loadLinkset({ world: f.world, region: 'home', owner: OWNER,
+      prims: [{ scripts: reader('a-root') }, { scripts: reader('b-child') }] })
+    for (const prim of linkset.prims) {
+      prim.permMask = { base: PERM_ALL, owner: PERM_ALL, group: 0, everyone: EVERYONE_COPY, next: FULL_NEXT }
+      for (const entry of prim.inventory) {
+        const lslNoCopy = narrowed === 'readers' && entry.name.endsWith('-lsl')
+        entry.permMask = { base: PERM_ALL, owner: PERM_ALL, group: 0, everyone: EVERYONE_COPY, next: lslNoCopy ? item : FULL_NEXT }
+      }
+    }
+    if (narrowed === 'notecard') {
+      linkset.prims[1]!.inventory.push(makeInventoryItem({ name: 'card', type: InventoryType.NOTECARD,
+        permMask: { base: PERM_ALL, owner: PERM_ALL, group: 0, everyone: EVERYONE_COPY, next: item } }))
+    }
+    const take = f.world.attemptAvatarTake(f.buyer, linkset.prims[0]!, { copy: true })
+    expect(take.status).toBe('taken')
+    const saved = take.object!
+    seedRlvInventory(f.buyer, { sharedRootId: null, entries: [{ id: 'item', kind: 'item', parentId: null, name: 'copy', object: saved,
+      assetType: 'object', content: makeInventoryItem({ name: 'copy', type: InventoryType.OBJECT, object: saved,
+        permMask: { base: item, owner: item, group: 0, everyone: everyoneCombined, next: item } }) }] })
+    const rez = f.world.attemptAvatarRez(f.buyer, 'item', { x: 10, y: 10, z: 20 })
+    expect(rez.status).toBe('rezzed')
+    rez.object!.advanceTime(100)
+    const scripts = rez.object!.allScripts().concat().sort((a, b) => a.scriptName.localeCompare(b.scriptName))
+    expect(readAll(scripts)).toEqual(Array(4).fill([FULL_NEXT, item, FULL_NEXT, item, 0, 0, EVERYONE_COPY, everyoneCombined, FULL_NEXT, item]))
+    expect(rez.object!.prims.flatMap(prim => prim.inventory).map(entry => [entry.name, entry.permMask]).sort())
+      .toEqual(saved.prims.flatMap(prim => prim.inventory).map(entry => [entry.name, entry.permMask]).sort())
+    for (const entry of saved.prims.flatMap(prim => prim.inventory)) {
+      const narrowedEntry = entry.name === 'card' || narrowed === 'readers' && entry.name.endsWith('-lsl')
+      expect(entry.permMask).toEqual(narrowedEntry
+        ? { base: item, owner: item, group: 0, everyone: everyoneCombined, next: item }
+        : { base: FULL_NEXT, owner: FULL_NEXT, group: 0, everyone: EVERYONE_COPY, next: FULL_NEXT })
+    }
+    expect(f.buyer.viewer.inventory.snapshot().some(entry => entry.id === 'item')).toBe(narrowed !== 'readers')
+  })
+
+  // The item's next-owner mask applies only when the owner changed it in inventory (#948). The
+  // edited case, set to the mask the contents had already narrowed it to, follows the current model.
+  // It isn't measured, and https://wiki.secondlife.com/wiki/Permission and
+  // https://wiki.secondlife.com/wiki/LlGetObjectPermMask don't say what an edit to the same value does.
+  it.each([[false, FULL_NEXT], [true, 548864]] as const)(
+    'gives every prim of the owner\'s own item, edited %s, next-owner mask %i', async (edited, next) => {
+      const f = await furniture()
+      const { linkset } = await loadLinkset({ world: f.world, region: 'home', owner: OWNER, prims: [{}, {}] })
+      for (const prim of linkset.prims) prim.permMask = { ...prim.permMask, next: FULL_NEXT }
+      linkset.prims[1]!.inventory.push(makeInventoryItem({ name: 'card', type: InventoryType.NOTECARD,
+        permMask: { base: PERM_ALL, owner: PERM_ALL, group: 0, everyone: 0, next: 548864 } }))
+      const saved = f.world.attemptAvatarTake(f.owner, linkset.prims[0]!).object!
+      seedRlvInventory(f.owner, { sharedRootId: null, entries: [{ id: 'item', kind: 'item', parentId: null, name: 'box', object: saved,
+        assetType: 'object', content: makeInventoryItem({ name: 'box', type: InventoryType.OBJECT, object: saved,
+          permMask: { base: PERM_ALL, owner: PERM_ALL, group: 0, everyone: 0, next: 548864 }, nextOwnerEdited: edited }) }] })
+      const rezzed = f.world.attemptAvatarRez(f.owner, 'item', { x: 10, y: 10, z: 20 }).object!
+      for (const prim of rezzed.prims) expect(prim.permMask).toMatchObject({ base: PERM_ALL, owner: PERM_ALL, next })
+    })
 })
