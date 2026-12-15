@@ -120,6 +120,9 @@ llSetPrimitiveParams([PRIM_TYPE, PRIM_TYPE_SCULPT, "k", PRIM_SCULPT_TYPE_SPHERE,
     'llSetPrimitiveParams([12345, PRIM_SIZE, PRIM_NAME, "n"]);',
     'llSetPrimitiveParams([9.0, PRIM_SIZE, PRIM_NAME, "n"]);',
     'list l = llGetPrimitiveParams([12345, PRIM_COLOR, PRIM_SIZE]);',
+    'list l = llCastRay(ZERO_VECTOR, <0, 0, 1>, [12345, 0, RC_MAX_HITS, RC_REJECT_TYPES]);',
+    'llSetPrimMediaParams(0, [99, 0, PRIM_MEDIA_AUTO_PLAY, PRIM_MEDIA_CURRENT_URL]);',
+    'llSetLinkGLTFOverrides(LINK_THIS, 0, [12345, 0, OVERRIDE_GLTF_BASE_ALPHA, OVERRIDE_GLTF_METALLIC_FACTOR]);',
   ])('stops where the function stops reading: %s', async (call) => {
     quiet()
     await run(call)

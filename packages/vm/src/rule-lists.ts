@@ -41,6 +41,12 @@ interface RuleList {
 const integer = (list: ReadonlyArray<LslValue | undefined>, at: number): boolean =>
   typeof list[at] === 'number' && (listElementType(list as ReadonlyArray<LslValue>, at) ?? 'integer') === 'integer'
 const pairs = (family: string, arg: number): RuleList => ({ family, arg, params: () => 1 })
+/** Pairs read by a function that stops at the first rule it doesn't know. */
+const strictPairs = (name: string, arg: number): RuleList => ({
+  family: name,
+  arg,
+  params: (list, at) => (integer(list, at) && family(name).byValue.has(list[at]!) ? 1 : undefined),
+})
 const known = (family: string, arg: number, params: (rule: number) => number | undefined): RuleList => ({
   family,
   arg,
@@ -74,16 +80,16 @@ const RULE_LISTS: Readonly<Record<string, RuleList>> = {
   llLinkParticleSystem: pairs('ParticleParam', 1),
   llSetCameraParams: pairs('CameraParam', 0),
   llHTTPRequest: { family: 'HTTPRequestParam', arg: 1, params: (list, at) => (typeof list[at] === 'number' ? httpOptionParams(list[at]) : 0) },
-  llCastRay: pairs('RayCastParam', 2),
-  llSetPrimMediaParams: pairs('PrimMediaParam', 1),
-  llSetLinkMedia: pairs('PrimMediaParam', 2),
+  llCastRay: strictPairs('RayCastParam', 2),
+  llSetPrimMediaParams: strictPairs('PrimMediaParam', 1),
+  llSetLinkMedia: strictPairs('PrimMediaParam', 2),
   llCreateCharacter: pairs('CharacterParam', 0),
   llUpdateCharacter: pairs('CharacterParam', 0),
-  llSetKeyframedMotion: pairs('KeyframedMotionParam', 1),
-  llGetAttachedListFiltered: pairs('AttachedListFilterParam', 1),
-  llGiveAgentInventory: pairs('GiveAgentInventoryParam', 3),
-  llSetParcelForSale: pairs('ParcelSaleParam', 1),
-  llSetLinkGLTFOverrides: pairs('GLTFOverride', 2),
+  llSetKeyframedMotion: strictPairs('KeyframedMotionParam', 1),
+  llGetAttachedListFiltered: strictPairs('AttachedListFilterParam', 1),
+  llGiveAgentInventory: strictPairs('GiveAgentInventoryParam', 3),
+  llSetParcelForSale: strictPairs('ParcelSaleParam', 1),
+  llSetLinkGLTFOverrides: strictPairs('GLTFOverride', 2),
   llSetGroundTexture: known('GroundTextureParam', 0, (rule) => groundTextureRule(rule)?.length),
   llSetEnvironment: known('EnvironmentParam', 1, environmentRuleParams),
   llSetAgentEnvironment: known('EnvironmentParam', 2, environmentRuleParams),
