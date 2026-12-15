@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.17.0](https://github.com/i-doll/rezless/compare/v0.16.0...v0.17.0) (2026-12-15)
+
+
+### Features
+
+* **vm:** warn when a rule list reads a rule constant as a value ([#968](https://github.com/i-doll/rezless/issues/968)) ([99ec166](https://github.com/i-doll/rezless/commit/99ec16657d311f5f7b5e9b45616e225bafa7fbb5))
+
+
+### Bug Fixes
+
+* **vm:** count every list a mocked library function made as its own ([#964](https://github.com/i-doll/rezless/issues/964)) ([aaae57e](https://github.com/i-doll/rezless/commit/aaae57ec03e76bcc16258a5261043ad422dbf403)), refs [#963](https://github.com/i-doll/rezless/issues/963)
+
 ## [0.16.0](https://github.com/i-doll/rezless/compare/v0.15.0...v0.16.0) (2026-12-15)
 
 
