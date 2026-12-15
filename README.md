@@ -2,8 +2,8 @@
 
 A **Vitest-style test framework for LSL** (Linden Scripting Language).
 
-Tests run in milliseconds, in-process, with a virtual clock and mockable
-`ll*` calls — no Second Life or OpenSim dependency.
+Tests run in-process with a virtual clock and mockable `ll*` calls,
+without Second Life or OpenSim.
 
 ```ts
 import { describe, it, expect, beforeEach } from 'vitest'
@@ -37,10 +37,9 @@ describe('greeter.lsl', () => {
 
 ## Why
 
-Up to now, the only way to test an LSL script has been to rez it
-in-world and exercise it by hand. rezless gives you a real type-checked
-TypeScript / Vitest experience with deterministic time, mockable `ll*`
-calls, and rich assertions over chat output, state transitions, HTTP
+Testing an LSL script in-world requires rezzing it and driving it by hand.
+rezless runs scripts inside TypeScript Vitest suites with a virtual clock and
+mockable `ll*` calls. Its matchers check chat output, state transitions, HTTP
 requests, and script globals.
 
 ## Packages
@@ -60,7 +59,7 @@ pnpm add -D @rezless/vitest vitest
 # or: npm i -D @rezless/vitest vitest
 ```
 
-`vitest` is a peer dependency. Then in your test file:
+`vitest` is a peer dependency. Import from the package in a test file:
 
 ```ts
 import { loadScript } from '@rezless/vitest'

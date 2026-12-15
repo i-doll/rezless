@@ -26,15 +26,15 @@ await loadScript({
 })
 ```
 
-Parse errors and type errors SL would refuse to compile (such as `!` on a key) throw `LslParseError` with `file:line:col` location info.
+rezless throws `LslParseError` with `file:line:col` location details when a script has a parse error or a type error that Second Life refuses to compile (such as `!` on a key).
 
-Calls to functions that aren't built in or defined by the script fail to load, as they do in Second Life. If the script calls a function the LSL definitions don't list yet, declare it in `functions` and give it an implementation with `s.mock`.
+rezless rejects scripts that call functions that are neither built in nor defined by the script, matching Second Life. If a script calls a function missing from the LSL definitions, declare it in `functions` and supply an implementation with `s.mock`.
 
 ## Experience key-value controls
 
-An `Experience` shares its store and request controls across every script given
-that instance. Without controls, key-value calls apply immediately and schedule
-`dataserver` answers at the current virtual time.
+An `Experience` shares its store and request controls across every script that
+uses that instance. Without controls, rezless applies key-value calls
+immediately and schedules `dataserver` answers at the current virtual time.
 
 ```ts
 const experience = new Experience()
@@ -53,15 +53,16 @@ s.advanceTime(100)
 
 `failNext` accepts a positive integer XP_ERROR code and an optional predicate over
 `{ key, source, args }`, using the same source names and arguments as
-`s.dataserverRequests`. Failures are selected when a request arrives; the first
-matching failure is consumed once. A held failed request never applies its store
-operation. A held successful request reads or changes the store when released,
-so competing checked updates see earlier released writes and can answer `0,15`
-(`XP_ERROR_RETRY_UPDATE`). `release(count)` accepts a nonnegative integer and
-releases at most that many requests in arrival order. Until release, their
-`dataserverRequests` entries have `fulfilled: false`. Release schedules answers
-at each requesting script's current virtual time; advance each affected linkset
-by a frame or more to dispatch them to the scripts in its prim.
+`s.dataserverRequests`. The experience selects a failure when a request arrives
+and consumes the first matching entry once. A held failed request never applies
+its store operation. A held successful request reads or updates the store on
+release, so competing checked updates see earlier released writes and can answer
+`0,15` (`XP_ERROR_RETRY_UPDATE`). `release(count)` accepts a nonnegative integer
+and releases at most that many requests in arrival order. Until release, their
+`dataserverRequests` entries have `fulfilled: false`. Releasing requests
+schedules answers at each requesting script's current virtual time; advance each
+affected linkset by at least one frame to dispatch them to the scripts in its
+prim.
 
 ## `Script` handle
 
@@ -146,15 +147,15 @@ s.viewerRequests                                // URL/map arguments and floater
 s.setAgentInRegion(key, present = true)          // region-presence override, shared across its scripts
 ```
 
-`start`, `fire`, `reset`, `deliverChat`, `grantPermissions` and the `respondTo*` calls return only after the handlers they started have finished; if one sleeps, the clock moves to its wake time while the other scripts keep running.
+`start`, `fire`, `reset`, `deliverChat`, `grantPermissions` and the `respondTo*` calls return only after the handlers they started finish; if a handler sleeps, rezless advances the clock to its wake time while other scripts keep running.
 
-Recurring events created during those handlers do not extend the synchronous call forever. Use `advanceTime` to continue their handlers.
+Recurring events that those handlers schedule do not extend the synchronous call forever. Call `advanceTime` to run their later handlers.
 
-A script runs one queued event per simulator frame (1/45 s), as in Second Life: its next event or timer tick runs a frame after its previous handler ended, and in LSL a `changed` right after a `changed`, or a tick right after a tick, waits two frames. A timer ticks on the first frame on or after its time, counting frames from when it was set or last ticked: a 0.1 s timer set in a handler ticks at 0.111 s, 0.2 s, 0.311 s and so on. An event a handler raises, such as a link message, chat or a change, runs a frame later at the earliest. The calls above move the clock on, a frame per event, until the script they deliver to has run as many handlers as it had events waiting, the delivered one included; advance time to run what comes after. An event that `llMinEventDelay` holds back stays queued until you advance time past the delay. This is a breaking change: before, queued events ran one after another at the same instant.
+A script runs one queued event per simulator frame (1/45 s), as in Second Life: its next event or timer tick runs one frame after its previous handler ended, and in LSL a `changed` right after a `changed`, or a tick right after a tick, waits two frames. A timer ticks on the first frame on or after its due time, counting frames from when the script set it or when it last ticked: a 0.1 s timer set in a handler ticks at 0.111 s, 0.2 s, 0.311 s, and so on. An event that a handler raises, such as a link message, chat, or a change, runs a frame later at the earliest. The calls above advance the clock one frame per event until the target script has run as many handlers as it had events waiting, including the delivered one; advance time to run later events. An event that `llMinEventDelay` holds back stays queued until the test advances time past the delay. This is a breaking change: earlier versions ran queued events one after another at the same instant.
 
-`advanceTime(ms)` stops the clock exactly `ms` later, so a handler still sleeping at that point stays asleep and carries on during a later `advanceTime`. This is a breaking change: before, one call ran the whole sleep.
+`advanceTime(ms)` stops the clock exactly `ms` later, so a handler still sleeping at that point stays asleep and resumes during a later `advanceTime`. This is a breaking change: earlier versions completed the whole sleep in one call.
 
-A sleep or a builtin's forced delay ends on the first simulator frame on or after it falls due, counting from the call: `llSleep(0.25)` wakes 0.267 s later, and the 0.1 s delay of `llRezObject` takes 0.111 s. This is a breaking change: before, a sleep ended at exactly the time asked for.
+A sleep or a builtin's forced delay ends on the first simulator frame on or after it falls due, counting from the call: `llSleep(0.25)` wakes 0.267 s later, and the 0.1 s delay of `llRezObject` takes 0.111 s. This is a breaking change: earlier versions ended a sleep at the exact requested time.
 
 A mock can take time like a builtin delay by calling `ctx.sleep(ms)`; the script pauses after the mock returns until the first frame on or after `ms` has passed.
 
@@ -164,7 +165,7 @@ A handler that only computes takes no time unless a mock says so. Call `ctx.busy
 s.mock('llOwnerSay', (ctx) => { ctx.busy(10_000); return undefined }) // this call spins for 10 s
 ```
 
-Events that come up while a handler is busy wait for it and run in the order they came up. A `changed`, touch, `timer`, `sensor` or `game_control` event that comes up while one of its kind already waits is held back and merged as in a sleep, and the merged event runs after the others. The first contact's `collision_start`, first `collision` and `collision_end` run where they came up; its later `collision` events are held, and then its `collision_end` is held too. A later contact is held whole and merged with what is held, also through a sleep that follows, and its `collision_start` runs ahead of the held `collision` and `collision_end`. A change held in that sleep runs ahead of the held contact. A `collision_start` from an object that is already in a held `collision` is dropped. A land collision or target event that comes up while one of its kind already waits is dropped. A handler that sleeps instead holds back every such event. An object taken or copied while its handler is busy carries the handler on busy after it is rezzed. On the Aditi grid an empty `for` loop took about 0.2 s per 100,000 rounds in LSL (Mono) and about 0.24 s in SLua.
+Events that arrive while a handler is busy wait for it and run in arrival order. When a `changed`, touch, `timer`, `sensor`, or `game_control` event arrives while one of its kind already waits, rezless holds it back and merges it as during a sleep; the merged event runs after the others. The first contact's `collision_start`, first `collision`, and `collision_end` run in arrival order; rezless holds its later `collision` events and then holds its `collision_end` as well. rezless holds a later contact whole and merges it with what it already holds, including across a following sleep, and runs its `collision_start` ahead of the held `collision` and `collision_end`. A change held in that sleep runs ahead of the held contact. rezless drops a `collision_start` from an object already in a held `collision`. rezless drops a land collision or target event that arrives while one of its kind already waits. When a handler sleeps instead, rezless holds back every such event. If a test or script takes or copies an object while its handler is busy, rezless resumes that handler as busy after rezzing. On the Aditi grid, an empty `for` loop took about 0.2 s per 100,000 rounds in LSL (Mono) and about 0.24 s in SLua.
 
 A mock that throws `ScriptError` raises an error in the script at the call. In SLua it is a Lua error that `pcall` and `xpcall` catch; uncaught, it crashes the script as any SLua run-time error does. In LSL it crashes the script with a run-time error that says the message. Unlike other crashes, this one doesn't throw from the call that ran the script (`start()`, `fire()`, `advanceTime()`), so a test can check what the script did after it. Any other exception from a mock reaches the test.
 
@@ -177,7 +178,7 @@ s.start()
 s.printed // ['handled lua_script:1: no region']
 ```
 
-`s.mock` returns a function that removes that mock, as `s.unmock` does; if the function has been mocked again since, the newer mock stays. Inside a mock, `ctx.callOriginal()` runs the function the mock replaced, with the same arguments, or with the ones you pass, and returns its result. Its delays and its effect on the script are the same as when the script calls it.
+`s.mock` returns a function that removes that mock, like `s.unmock`; if the test mocked the function again since, the newer mock stays. Inside a mock, `ctx.callOriginal()` runs the replaced function with the original arguments, or with arguments the mock passes, and returns its result. Its delays and its effect on the script match a direct call from the script.
 
 ```ts
 let failed = false

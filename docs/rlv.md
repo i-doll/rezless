@@ -1,11 +1,12 @@
 # RLV/RLVa viewer fixtures
 
 The [RLV/RLVa coverage matrix](rlv-coverage.md) lists delivered command
-forms, profile versions, support depths, test references and explicit exclusions.
-It is generated from the command manifest and checked by a test. The
-[paired viewer example](../examples/rlv/README.md) runs one LSL source against both
-profiles with version detection, two controllers, status, cleanup and named
-channel-policy differences. Run it from the repository root without a build:
+forms, profile versions, support depths, test references, and explicit
+exclusions. A generator builds it from the command manifest, and a test checks
+that it matches. The [paired viewer example](../examples/rlv/README.md) runs one
+LSL source against both profiles with version detection, two controllers,
+status, cleanup, and named channel-policy differences. Run it from the
+repository root without a build:
 
 ```sh
 pnpm exec vitest run examples/rlv/paired-viewers.test.ts
@@ -58,9 +59,14 @@ the same reach as Take, `clicked` being the clicked point from the prim's center
 
 `linkset.duplicate(offset)` is a shift-drag copy, or with an `offset` the viewer's Duplicate:
 a new object at the original's place plus `offset`, for an object in the world that its owner
-may copy. The region leaves the copy's last script out of its count. The copy's scripts start from the top with `state_entry` and no `on_rez` (a stopped
-script stays stopped until it is started). They all start together, unless the test passes `{ startScripts: false }`; then each waits until the test passes it to `copy.startAll`. The copy of a crashed script runs when the script is set running, except an SLua one,
-whose copy runs only if it was stopped and started again, or taken and rezzed or worn from inventory, since the crash. An avatar sitting on the original stays there.
+may copy. The region leaves the copy's last script out of its count. The copy's scripts start from the top with `state_entry` and no `on_rez` (a
+stopped script stays stopped until a test or script starts it). They all start
+together, unless the test passes `{ startScripts: false }`; then each waits
+until the test passes it to `copy.startAll`. The copy of a crashed script runs
+when a test or script sets it running, except an SLua script, whose copy runs
+only if a test or script stopped and started it again, or took and rezzed or
+wore it from inventory, since the crash. An avatar sitting on the original stays
+there.
 `linkset.dropFromAvatar(position)` drops a worn object to the ground, at `position` or where
 its wearer stands. It keeps its key and its scripts' state, they get `attach(NULL_KEY)`, the
 region counts its scripts again, its inventory item is gone, and RLV restrictions it set stay
@@ -82,13 +88,13 @@ Alternate auto-attach settings are outside this contract.
 
 Optional per-avatar RLV and RLVa fixtures expose immutable per-prim restriction
 snapshots for no-option `detach`, `sendchat`, `sit`, `unsit`, `tploc`, and `tplm`.
-The seating rules are enforced by explicit user actions. Attachment locks enforce explicit viewer detach and attach attempts. Named `detach` locks block removal in both profiles and adding in RLVa; `addattach` and `remattach` lock adding and removal globally or by point. Bare, point and root-UUID force detach honor every issuer lock. Kokua resolves child UUIDs to the root; RLVa accepts them as no-ops. RLVa also removes point groups (`head`, `torso`, `arms`, `legs`, `hud`) when no shared folder matches; Kokua treats those names as folder paths. RLVa `hud` selects viewer group 8 and excludes screen HUD points. Root self-detach
+Explicit user actions enforce the seating rules. Attachment locks enforce explicit viewer detach and attach attempts. Named `detach` locks block removal in both profiles and adding in RLVa; `addattach` and `remattach` lock adding and removal globally or by point. Bare, point and root-UUID force detach honor every issuer lock. Kokua resolves child UUIDs to the root; RLVa accepts them as no-ops. RLVa also removes point groups (`head`, `torso`, `arms`, `legs`, `hud`) when no shared folder matches; Kokua treats those names as folder paths. RLVa `hud` selects viewer group 8 and excludes screen HUD points. Root self-detach
 respects every issuer lock; child self-detach resolves the attachment in Kokua
 and is inert in RLVa. Simulator detach remains separate. Locked inventory attachments recover at their
 original point: Kokua delays and replaces occupants; RLVa adds after inventory
 saving or its watchdog timeout. `tploc` constrains location travel; `tplm` enforces landmark travel. Explicit user landmark and map actions record deciding restrictions and outcomes. Avatar teleport offers support acceptance, decline, tplure exceptions and accepttp automatic acceptance. Teleport requests enforce tprequest and accepttprequest, and send ordinary offers when accepted. `emote` extends safe emotes; `redirchat` and `rediremote` route avatar chat to allowed option channels with profile-specific filtering and volume. Public `sendchat` filtering rewrites speech and emotes per profile and blocks DEBUG_CHANNEL. `sendchannel_except` denies listed private channels; RLVa requires its no-option activation switch. Avatar chat supports whisper, say and shout with matching script and avatar hearing ranges. Public `chatshout`, `chatwhisper` and `chatnormal` transform volume per profile and retain requested and delivered volumes. Prepared gesture actions record playback outcomes and enforce `sendgesture` before emitting chat through the avatar chat rules. Explicit avatar chat actions enforce `sendchannel`,
 its numeric exceptions, `sendchannel_sec`, and this family's `permissive` scope.
-Denied attempts are logged; simulator chat builtins stay independent.
+The viewer logs denied attempts; simulator chat builtins stay independent.
 `World.attemptAvatarIM` records sender IM actions, enforcing `sendim`, `sendimto`,
 `startim` and `startimto` with UUID exceptions and secure issuer scope. Start locks
 block new conversations; send locks deliver the default blocked notice. Existing
@@ -131,7 +137,7 @@ after the command (the grid took 8 to 11 frames, mostly 10) and expose action ou
 command log. Until then the issuing script, `getsitid` and the rest of the message see the old
 seat, so tests must step virtual time after an RLV force sit or stand before reading the seat. A ground sit from a seat stands the
 avatar first and lands on the ground after a further short delay. A viewer or RLV teleport in that delay lands the ground sit at once at a destination in the same region; after a script teleport within the region it lands there after its delay. A teleport to another region drops it. `getsitid` reports the object root, null standing, or the avatar
-UUID for RLVa ground sitting. Profile-specific force lock checks are supported;
+UUID for RLVa ground sitting. rezless supports profile-specific force lock checks;
 explicit simulator sit responses supply surface poses at any same-region distance
 and timed autopilot outcomes. A refused response stands the avatar up from another object it sits on and changes nothing else.
 User sit/stand attempts have no issuer exemption. `sittp[:distance]` combines
@@ -163,8 +169,8 @@ an avatar-following rear view in both profiles. Firestorm RLVa 2.4.2 also
 supports `setcam`, `setcam_mouselook`, `setcam_eyeoffset`,
 `setcam_eyeoffsetscale` and `setcam_focusoffset`. Exclusive `setcam` control
 selects one issuer for distance and FOV limits and rejects competing force
-changes. Offset restrictions use first-added precedence; force offsets require
-all offset restrictions to be released. Empty offset restrictions and all
+changes. Offset restrictions use first-added precedence; force offsets require issuers to
+release all offset restrictions. Empty offset restrictions and all
 focus-offset restrictions fail; focus-offset force commands accept slash-separated
 vectors. Entry into the override preset copies the rear-view defaults,
 resetting all controls, including the triggering value. Subsequent offset
@@ -235,7 +241,7 @@ Viewer fixtures also support explicit startup and session reset. Not-ready viewe
 retain commands; Kokua can bypass retention for version requests, while RLVa can
 flush version queries during its misc startup phase. Virtual-time collection
 separates known and never-resolved issuers, and completed RLVa detach clears rules
-immediately. Viewer object-list membership can be supplied independently of range
+immediately. Tests can supply viewer object-list membership independently of range
 or region. Kokua also supports its legacy frame counter (first pass after 200
 eligible frames, then every frame), with a configurable virtual frame rate.
 Its time mode can delay the initial collection wait until the avatar de-clouds
@@ -259,30 +265,30 @@ events: at the landing for a move within the region, and 640 ms after the avatar
 Forced location travel applies parcel landing points and facing, anywhere routing,
 and diversion from blocked parcels to the nearest available location in the region.
 If no location is available, travel refuses before standing. Parcel owners and
-configured estate owners/managers bypass routing. Final heights use the region's
-bilinear terrain with a fixed 0.975 m settled clearance. Collision geometry,
-telehubs and camera pose are excluded.
+configured estate owners/managers bypass routing. Final heights use the region's bilinear terrain with a fixed 0.975 m settled
+clearance. rezless excludes collision geometry, telehubs, and camera pose.
 
 RLV/RLVa force removal covers direct shared-folder attachments with
 `@detach:<path>=force` and selected or all clothing layers with
 `@remoutfit[:<layer>]=force`. Bodyparts remain worn and every controller's
-removal locks apply. Per-item results are available in `removeResults` on the
-viewer command log. Global and named `addoutfit`/`remoutfit` locks also apply to
+removal locks apply. The viewer command log exposes per-item results in
+`removeResults`. Global and named `addoutfit`/`remoutfit` locks also apply to
 the paired fixture's explicit `attemptWearable(itemId, wear)` clothing action.
-`sharedwear`, `unsharedwear`, `sharedunwear` and `unsharedunwear` additionally
+`sharedwear`, `unsharedwear`, `sharedunwear`, and `unsharedunwear` additionally
 lock explicit user clothing and mapped attachment actions by shared inventory
 ancestry, including replacement of protected attachments. The paired fixture
 documentation describes folded-folder and issuer-precedence differences.
 
 
-Captured avatar `llGiveInventoryList` offers can be resolved with
+Resolve captured avatar `llGiveInventoryList` offers with
 `respondRlvInventoryOffer(avatar, offer, { accept, allowSharedRouting })` from
-`@rezless/vitest`. Offers stay pending until explicitly resolved. Shared routing
-requires `allowSharedRouting: true`; omitted or false accepts into ordinary
-inventory, and `accept: false` adds nothing. The inventory fixture's
-`forbidGiveToRlv` setting also prevents shared routing. Acceptance appends frozen
-item metadata and queues profile-specific notify messages without wearing content.
-See the vitest inventory offer documentation for root and path differences.
+`@rezless/vitest`. Offers stay pending until the test resolves them. Shared
+routing requires `allowSharedRouting: true`; omitted or false accepts into
+ordinary inventory, and `accept: false` adds nothing. The inventory fixture's
+`forbidGiveToRlv` setting also prevents shared routing. Acceptance appends
+frozen item metadata and queues profile-specific notify messages without wearing
+content. See the vitest inventory offer documentation for root and path
+differences.
 
 `getRlvViewerState(avatar, { target?, distance?, hud? })` returns a frozen array
 of viewer restriction effects, each with `behaviour`, `support`, `restricted`,
@@ -293,8 +299,8 @@ or an exact prim UUID for hover text, distance in metres for nametags, and
 `restricted: null`. The query covers inventory, location/maps, names/nametags,
 nearby lists, hover text, self visibility, note/script/texture viewing and
 transparent/wireframe controls. It reports restriction policy independently of
-current window openness or rendered pixels. Removal, clear and session cleanup
-are reflected in the next snapshot.
+current window openness or rendered pixels. The next snapshot reflects removal,
+clear, and session cleanup.
 
 Firestorm RLVa 2.4.2 applies UUID exceptions, self exemptions, strict issuer
 checks and the smallest nametag distance (strictly inside the boundary).
@@ -303,20 +309,21 @@ nametag hiding has no exception and also follows name hiding with the default
 settings. Its self visibility, transparent/wireframe controls, strict nametag
 forms and nametag distance modifiers remain inspectably unsupported.
 
-Camera render effects share `getRlvViewerState`: texture replacement, overlay
-alpha/texture/tint and touch blocking, and sphere mode/origin/distance/value/param
-configuration are exposed as frozen `parameters`. Firestorm keeps independent
-sphere issuers and selects overlay hierarchies; Kokua combines spheres by mode
-and leaves overlays unsupported. See the [render effect contract](../packages/vitest/README.md#camera-render-effects).
+Camera render effects share `getRlvViewerState`, which exposes texture
+replacement, overlay alpha/texture/tint and touch blocking, and sphere
+mode/origin/distance/value/param configuration as frozen `parameters`. Firestorm
+keeps independent sphere issuers and selects overlay hierarchies; Kokua combines
+spheres by mode and leaves overlays unsupported. See the
+[render effect contract](../packages/vitest/README.md#camera-render-effects).
 
 
 RLV avatar movement inputs use `world.attemptAvatarMovement(avatar, action)`
 (or paired-fixture `move`), returning allowed/blocked outcomes and deciding
 restrictions. Flight updates `AGENT_FLYING`; run locks stop the corresponding
 viewer modes, with profile-specific clearing behavior. RLVa additionally
-supports jump restrictions and forced flight. Hover adjustment and RLVa idle
-policy are exposed through `getRlvViewerState`; jump physics and automatic
-away timers are not simulated. See the vitest RLV movement documentation.
+supports jump restrictions and forced flight. `getRlvViewerState` exposes hover
+adjustment and RLVa idle policy; rezless does not simulate jump physics or
+automatic away timers. See the vitest RLV movement documentation.
 
 Debug commands use per-avatar `viewer.debugSettings` initial values and
 `avatar.viewer.debugSettings` state. Both profiles enforce the `setdebug` lock
@@ -344,13 +351,14 @@ from `world.setObjectSale`. RLVa `pay` blocks avatar payments, while `buy` block
 object payments and original, copy or contents purchase requests. Kokua keeps
 both commands unsupported. An allowed object payment goes to the owner and runs the
 paid prim's `money` handlers, or the root's when the prim has none running. Pass
-`{ menu: true }` to pay through the Pay menu. On a rezzed object it is offered only
-when the prim or its root has a running money handler; otherwise the payment is `unsupported` with
+`{ menu: true }` to pay through the Pay menu. On a rezzed object, the viewer offers the Pay menu only when the prim or its
+root has a running money handler; otherwise the payment is `unsupported` with
 reason `not-payable`. A payment to an attachment goes to its wearer and runs its
-handlers as on a rezzed object, while the Pay menu on an attachment pays the wearer
-as an avatar, checked by `pay`, with no money event, and isn't offered on your own
-attachment. Under RLVa the Pay menu on an avatar or its attachment is also blocked
-while `shownames` hides that avatar's name. Purchases capture
+handlers as on a rezzed object, while the Pay menu on an attachment pays the
+wearer as an avatar, checked by `pay`, with no money event; the viewer does not
+offer the Pay menu on the avatar's own attachment. Under RLVa, the viewer also
+blocks the Pay menu on an avatar or its attachment while `shownames` hides that
+avatar's name. Purchases capture
 requests without money events. Balances, settlement and purchase inventory delivery are outside the fixture.
 
 ## Giving an object to another owner
@@ -369,14 +377,16 @@ const rezzed = world.attemptAvatarRez(buyer, 'item', { x: 10, y: 10, z: 20 }).ob
 rezzed.advanceTime(100)
 ```
 
-A take removes the object from the world; with `{ copy: true }` the original stays, and a copy of
-an object the owner can't copy is refused with reason `no-copy`. The rezzed
-object has new keys and belongs to the buyer: its scripts get `on_rez(0)`, then a `changed` event
-with `CHANGED_OWNER` set, and hold no permissions. When the owner rezzes the saved object
-themselves, its scripts keep their permissions and no `changed` event carries `CHANGED_OWNER`.
-Other events come as they do for any take and rez. A seat someone sat on when it was taken gets
-`changed` with `CHANGED_LINK` after `on_rez`, in the same event as `CHANGED_OWNER` for the buyer,
-and a Take Copy of a physical object that is still settling can give the original a `moving_end`.
+A take removes the object from the world; with `{ copy: true }` the original
+stays, and rezless refuses a copy of an object the owner cannot copy with reason
+`no-copy`. The rezzed object has new keys and belongs to the buyer: its scripts
+get `on_rez(0)`, then a `changed` event with `CHANGED_OWNER` set, and hold no
+permissions. When the owner rezzes the saved object themselves, its scripts keep
+their permissions and no `changed` event carries `CHANGED_OWNER`. Other events
+come as they do for any take and rez. A seat someone sat on when it was taken
+gets `changed` with `CHANGED_LINK` after `on_rez`, in the same event as
+`CHANGED_OWNER` for the buyer, and a Take Copy of a physical object that is
+still settling can give the original a `moving_end`.
 
 `seedRlvInventory` replaces the avatar's whole inventory fixture, so if the test seeded the buyer
 before, pass that configuration again with the item added to its entries. Giving the item this
@@ -384,16 +394,19 @@ way applies no next-owner permissions: set `take.object!.prims[0]!.permMask` to 
 buyer should get. The take and the rez go through the avatars' viewers, so RLV restrictions can refuse them
 (the rez under `rez` or `interact`); the result's `status` is then `blocked`.
 
-A copyable item stays in the buyer's inventory and can be rezzed again. A no-copy item leaves
-their inventory when it is rezzed, so a second rez of it returns `unsupported` with reason
-`item`. The item is no-copy when the buyer can't copy it, one of the object's prims, or anything in
-a prim's contents. An item seeded with its own masks (`content`) applies them to the rezzed object.
-When the saved object belongs to someone other than the avatar rezzing it, the item's base and
-owner masks limit each prim's, and every prim gets the item's next-owner mask. Rezzed by its owner,
-each prim keeps its own base and owner masks, even when the item is no-copy because of something in
-its contents. The owner's own item gives every prim its next-owner mask when
-`content.nextOwnerEdited` is set, as when the owner changed the item's next-owner permissions in
-inventory, and the root prim's next-owner mask otherwise, as for an item left as taken or a Take
-Copy of another avatar's object. Wearing the item with an RLV command applies its masks the same
-way, and the worn prims keep them through a detach and a later rez. An item seeded without its own masks leaves every
-prim's masks as they were saved.
+A copyable item stays in the buyer's inventory for later rezzes. A no-copy item
+leaves the buyer's inventory when the buyer rezzes it, so a second rez returns
+`unsupported` with reason `item`. The item is no-copy when the buyer cannot copy
+it, one of the object's prims, or anything in a prim's contents. An item seeded
+with its own masks (`content`) applies them to the rezzed object. When the saved
+object belongs to someone other than the avatar rezzing it, the item's base and
+owner masks limit each prim's, and every prim gets the item's next-owner mask.
+When its owner rezzes the item, each prim keeps its own base and owner masks,
+even when the item is no-copy because of something in its contents. The owner's
+own item gives every prim its next-owner mask when `content.nextOwnerEdited` is
+set, as when the owner changed the item's next-owner permissions in inventory,
+and the root prim's next-owner mask otherwise, as for an item left as taken or a
+Take Copy of another avatar's object. Wearing the item with an RLV command
+applies its masks the same way, and the worn prims keep them through a detach
+and a later rez. An item seeded without its own masks leaves every prim's masks
+as they were saved.

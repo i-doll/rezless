@@ -28,19 +28,19 @@ from `llGetObjectPrimCount`, its prims from `OBJECT_PRIM_COUNT` and 0 from
 `OBJECT_ATTACHED_POINT`. For other objects its key is gone by then.
 
 `OBJECT_SERVER_COST` is half a point for each prim and a quarter for each
-script the region counted when it last worked the cost out, and never more
-than one point for each prim. Second Life counts the scripts again when the
-object is rezzed or worn from inventory, when prims are linked or unlinked,
-when an avatar sits down on it or stands up, when a script is removed, when a
-child prim moves or turns in the object, and when a prim's size, shape,
-physics shape type, physics or temporary status changes, including
-`llDerezObject(id, DEREZ_MAKE_TEMP)`. `llLookAt` and `llRotLookAt` turning a
-child prim do not count again. When a script is added it counts the
-scripts that were there before. So a new box with one script reads 0.5 until one of those changes, and 0.75 after. An object built
-with `loadLinkset` is such a box: its last script is not counted. Call
-`linkset.recountScripts()` for the value an object fresh from inventory reads.
-A stopped script counts, and LSL and SLua scripts count the same. A seated
-avatar reads the cost of the object it sits on, and 0 when it stands.
+script the region counted when it last calculated the cost, capped at one point
+per prim. Second Life recounts the scripts when the object rezzes or attaches
+from inventory, when prims link or unlink, when an avatar sits or stands, when
+the owner or a script removes a script, when a child prim moves or turns in the
+object, and when a prim's size, shape, physics shape type, physics, or
+temporary status changes, including `llDerezObject(id, DEREZ_MAKE_TEMP)`.
+Turning a child prim with `llLookAt` or `llRotLookAt` does not trigger a
+recount. Adding a script counts only the scripts already present, so a new box
+with one script reads 0.5 until one of those changes and 0.75 after.
+`loadLinkset` builds such a box, leaving its last script uncounted. Call
+`linkset.recountScripts()` to get the value an object fresh from inventory
+reads. A stopped script counts, and LSL and SLua scripts count the same. A
+seated avatar reads the cost of the object it sits on, and 0 when it stands.
 `PRIM_PHYSICS_SHAPE_TYPE` keeps its value when a script sets an unknown type,
 or `PRIM_PHYSICS_SHAPE_NONE` on a root prim.
 
@@ -66,49 +66,50 @@ tag; body shape uses `visualParams[80]` and hover height uses `movement.hoverOff
 the script's region. `llRequestUserKey` searches all World avatar usernames and
 answers every script in the prim through `dataserver`, with a UUID string or
 `NULL_KEY`. An owner gets about 20 lookups per 10 seconds in each region, counted
-over a sliding window. A call past that returns `NULL_KEY`, says an error message
-on `DEBUG_CHANNEL` and gets no answer, and calls stay refused for the rest of that
-10-second period and all of the next, longer if calls keep going past the limit.
+over a sliding window. A call past that limit returns `NULL_KEY`, says an error
+message on `DEBUG_CHANNEL`, and receives no answer; rezless refuses further
+calls for the rest of that 10-second period and all of the next, and longer if
+calls keep exceeding the limit.
 `llGetAgentList` uses parcel fixtures for parcel scopes and rejects
 nonempty options. `llIsFriend` reads fixture friendships; `llSameGroup` compares
 active avatar groups, prim groups from `world.sensorProperties`, World object
 groups, or a literal group UUID.
 
 These fixtures do not simulate name caches, child agents, historical usernames,
-lookup throttles, or physics and animation changes to info flags beyond seating. Positive
-friendship, foreign-avatar groups, successful Resident-name lookup and
+lookup throttles, or physics and animation changes to info flags beyond seating.
+Positive friendship, foreign-avatar groups, successful Resident-name lookup, and
 multi-avatar parcel filtering follow the wiki and need another avatar for
-in-world validation. The single-avatar queries, name parsing, dataserver replies,
-visual parameters, group changes and standing/sitting/flying/type/away/busy flags
-were measured on Aditi in SLua Tideland on 2026-11-01.
+in-world validation. In-world probes on Aditi in SLua Tideland on 2026-11-01
+measured the single-avatar queries, name parsing, dataserver replies, visual
+parameters, group changes, and standing/sitting/flying/type/away/busy flags.
 
 ## Sitting and teleporting
 
 Use `world.sitAvatar(avatar, prim)` and `world.standAvatar(avatar)` to seed
 simulator seating independently of viewer restrictions. Explicit user attempts
 use `world.userSitAvatar(avatar, prim, offset?)` and `world.userStandAvatar(avatar)`;
-both return whether the action was accepted. `avatar.sittingOn` identifies the occupied prim. A sitter is a
+both return whether rezless accepted the action. `avatar.sittingOn` identifies the occupied prim. A sitter is a
 child of the object's root: it moves with the root and stays put when its seat
-prim moves or the sit target is edited, which only affects future sits. Deleting the object clears occupancy. Seating updates
+prim moves or a script edits the sit target, which affects only future sits. Deleting the object clears occupancy. Seating updates
 `AGENT_SITTING` and `AGENT_ON_OBJECT`, clears movement bits, and fires
 `changed(CHANGED_LINK)` throughout the object. The sit-target readers return
 the avatar that took the sit target when it sat, for as long as it sits there,
-even after the sit target is changed or removed. An avatar that sat before the
-sit target was set never takes it. `llSitOnLink` requires an allowed
+even after a script changes or removes the sit target. An avatar that sat before
+a script set the sit target never takes it. `llSitOnLink` requires an allowed
 experience and an accepted avatar; `llUnSit` needs no runtime permission for a
 sitter on its own object. Land ownership also permits unsitting other sitters.
 
-`world.sitAvatar` seats the avatar whatever the sit flags say. The wiki says
-`SIT_FLAG_SCRIPTED_ONLY` leaves scripted sits open; that was not measured,
-because `llSitOnLink` needs an experience. `world.userSitAvatar(avatar, prim)`
-is a viewer's sit request, and Second Life refuses it for
-`SIT_FLAG_SCRIPTED_ONLY`. The request takes the asked-for prim's sit target
-when it is free and not scripted-only, and otherwise the first such one in
-link order. With no sit target to take, one scripted-only
-prim anywhere in the object refuses it: the call returns `false` and no script
-in that object gets an event. An avatar sitting on another object stands up
-from it, and one sitting on the ground stays there. `@sit:<key>=force` is
-refused the same way.
+`world.sitAvatar` seats the avatar regardless of sit flags. The wiki says
+`SIT_FLAG_SCRIPTED_ONLY` leaves scripted sits open; in-world probing did not
+measure that because `llSitOnLink` needs an experience.
+`world.userSitAvatar(avatar, prim)` sends a viewer sit request, and Second Life
+refuses it for `SIT_FLAG_SCRIPTED_ONLY`. The request takes the asked-for prim's
+sit target when it is free and not scripted-only, and otherwise the first such
+target in link order. With no sit target to take, one scripted-only prim
+anywhere in the object refuses the request: the call returns `false` and no
+script in that object gets an event. An avatar sitting on another object stands
+up from it, and one sitting on the ground stays there. rezless refuses
+`@sit:<key>=force` the same way.
 
 A sit request on another prim of the object the avatar already sits on leaves
 it where it was, as in Second Life: it stays on its prim, no script gets an
@@ -120,28 +121,28 @@ are all taken seats the avatar on the prim it asked for, where and within the
 reach it would sit on a prim without a sit target (below), unless the object
 has a scripted-only prim. An avatar seated beside a sit target never takes it
 over when the avatar holding it stands. `world.sitAvatar` seats an avatar on a
-prim other avatars sit on; when the prim's sit target is taken, at the prim's
-centre or at the placement it is given. rezless refuses a sit request that
+prim other avatars sit on; when another avatar holds the prim's sit target, it
+places the new sitter at the prim's centre or at the placement the test passes. rezless refuses a sit request that
 would seat the avatar where another sitter already is with `CantSitNoRoom`, and
 an avatar sitting on another object stands up from it. It seats the avatar at
 its spot when the other sitter is anywhere else. Second Life, with another
 sitter within about half a metre to the side or above, or 1.2 m below, refuses
 the request or seats the avatar higher, lower, to one side or at the spot
-itself. The result changes with the camera, the sitter's rotation and from one
-try to the next, and no rule found yet fits it.
+itself. The result changes with the camera, the sitter's rotation, and from one
+try to the next, and no known rule fits all cases.
 
 A prim without a sit target is out of reach more than 8 m away, unless
 `world.setSitResponse` gives it a response. Second Life's rule for that reach
-is not known, and 8 m from the prim's centre is an approximation: it gets 70
-of 113 requests measured with prims of several sizes, shapes, turns and
-heights right, and 14 of 21 with prims tilted about X or Y. A sit request on a
-prim out of reach is refused too, and again an avatar sitting on another
+is not known, and 8 m from the prim's centre is an approximation: it matches 70
+of 113 requests measured with prims of several sizes, shapes, turns, and
+heights, and 14 of 21 with prims tilted about X or Y. rezless refuses a sit
+request on a prim out of reach as well, and again an avatar sitting on another
 object stands up from it. A sit target seats the avatar at any distance in the
 region.
 
 A sit request seats the avatar on a prim without a sit target where Second
-Life does on a box. Take the line from a point 3 m behind the avatar and
-1.94 m above it to the prim's centre. Seen from above, it leaves the prim
+Life does on a box. rezless traces the line from a point 3 m behind the avatar
+and 1.94 m above it to the prim's centre. Seen from above, it leaves the prim
 through a side. The avatar sits 0.09 m out from that side, in line with where
 the line first meets the prim, and 0.63 m above the prim's top. It sits
 upright, facing out from that side, and `PRIM_POS_LOCAL` and `PRIM_ROT_LOCAL`
@@ -193,9 +194,9 @@ or the message last showed 10 s ago or less. A request refused for a prim out
 of reach adds nothing. A request refused because another sitter is at the
 spot adds `CantSitNoRoom`, "No room to sit here, try another spot.".
 
-A seated avatar is a link of the object, numbered after the prims. Several
-sitters are numbered in seating order, and later sitters move down a link when
-an earlier one stands. The first other link of a lone prim with several
+A seated avatar is a link of the object, numbered after the prims. rezless
+numbers multiple sitters in seating order, and later sitters move down a link
+when an earlier one stands. The first other link of a lone prim with several
 sitters is the first sitter. `llGetNumberOfPrims` counts it, `llGetObjectPrimCount` does not, and a
 lone prim is link 1 instead of 0 while someone sits on it. `llGetLinkKey`,
 `llGetLinkName`, `llGetObjectLinkKey` and `llGetLinkPrimitiveParams` read the
@@ -217,9 +218,9 @@ In most link-taking calls a link number below `LINK_THIS`, such as -5 or -100,
 names the first link that is not the caller: link 2 from the root, the root
 from a child, and the sitter from a lone prim someone sits on. Calls that take
 `LINK_SET`, `LINK_ALL_OTHERS` and `LINK_ALL_CHILDREN` as groups of prims read
-it that way. That was measured in Second Life for `llMessageLinked` and the
-calls that set prim parameters, colour, alpha, texture, material and sit flags,
-the link sound calls, `llSetLinkTextureAnim` and `llLinkParticleSystem`. The
+it that way. In-world probes in Second Life measured this behavior for `llMessageLinked` and the
+calls that set prim parameters, colour, alpha, texture, material, and sit flags,
+the link sound calls, `llSetLinkTextureAnim`, and `llLinkParticleSystem`. The
 link sound calls and `llSetLinkTextureAnim` also reach seated avatars: the
 three group flags take every sitter as well as their prims, and a link number
 that names a sitter gives that avatar the sound or animation. Read them from
@@ -236,14 +237,14 @@ negative number. `llBreakLink` reads `LINK_THIS` as the root and every other
 negative number as link 2, whichever prim calls it.
 
 Link 0 is the root when a child prim calls and names nothing when the root
-calls. A lone prim is link 0 until an avatar sits on it. That was measured for
-the calls above. `llGetObjectLinkKey` reads link 0 as the root from any
-prim, `llBreakLink(0)` does nothing, and `llSitOnLink` keeps its own rule, which
-needs an experience to measure. `llGetLinkSitFlags` and
+calls. A lone prim is link 0 until an avatar sits on it. In-world probes
+measured this rule for the calls above. `llGetObjectLinkKey` reads link 0 as the
+root from any prim, `llBreakLink(0)` does nothing, and `llSitOnLink` keeps its
+own rule, which needs an experience to measure. `llGetLinkSitFlags` and
 `PRIM_SIT_FLAGS` report `SIT_FLAG_SIT_TARGET` while the prim has a sit target;
 a script cannot set that bit. `PRIM_ALLOW_UNSIT` and `PRIM_SCRIPTED_SIT_ONLY`
-are the matching bits of the sit flags. A media error is said by the link the
-call named: that prim, or the seated avatar from where it sits. The calling
+are the matching bits of the sit flags. The link that the call named says any
+media error: that prim, or the seated avatar from where it sits. The calling
 script's `chat` keeps the error, with `from` set to that link's key when it is
 not the script's own prim. Objects the avatar wears hear it from the avatar.
 
@@ -259,8 +260,8 @@ time advances. Existing unsit checks still decide whether a viewer stand may beg
 requested while sitting applies when standing. `llTeleportAgent` and
 `llTeleportAgentGlobalCoords` require teleport permission from the owner, or
 an accepted experience. Holding someone else's teleport permission gets
-"Script trying to teleport agent without current permission!". An avatar out of
-the region is passed over without a word. A non-owner who granted the permission
+"Script trying to teleport agent without current permission!". rezless ignores a target avatar outside
+the region without an error. A non-owner who granted the permission
 gets "Teleport LSL functions can only teleport the owner of the object."
 Temporary attachments reject teleport calls and new
 teleport-permission requests. Accepted teleports stand a sitter and move the avatar fixture.
@@ -270,26 +271,27 @@ look-at vectors denote positions; cross-region vectors denote directions.
 Map landmark asset UUIDs to `{ region, position }` in `world.landmarks`.
 `llTeleportAgentHome` requires parcel ownership under both the script and target avatar and sleeps
 five seconds. Supply `avatar.home` or the `addAvatar` option `home` to move to
-a virtual destination; without it an authorized home request is recorded only.
+a virtual destination; without it, rezless records an authorized home request
+without moving the avatar.
 
 `world.logOffAvatar(avatar)` logs an avatar off. A seat it sits on gets
-`changed(CHANGED_LINK)` and its sit target is free again; scripts that hold
-permissions for the avatar keep them. Its worn objects go back to its
-inventory without an `attach` event, and temporary attachments are deleted.
+`changed(CHANGED_LINK)` and its sit target becomes free again; scripts that hold
+permissions for the avatar keep them. Its worn objects return to its inventory
+without an `attach` event, and rezless deletes temporary attachments.
 Its viewer session ends as on a relog, so RLV restrictions and pending replies
-go, and at logon the viewer starts up again as its `viewer` options say.
+clear, and at logon the viewer starts up again according to its `viewer` options.
 Until it logs on, scripts read it as no avatar at all: empty names, a zero
-size, `llGetObjectDetails` `[]`, no `llGetAgentList` entry and nothing for a
+size, `llGetObjectDetails` `[]`, no `llGetAgentList` entry, and nothing for a
 sensor. `llRequestAgentData(key, DATA_ONLINE)` about it answers `"0"` by itself
 0.15 s after the call, and `"1"` once it has logged on again; for an avatar
 that has never logged off, the test still answers.
-`world.logOnAvatar(avatar, { region?, position? })` brings it back
-where it logged off, or where you say. It falls to the ground as after a
-teleport and does not sit again. Two seconds later its worn objects are worn
-again: each script gets `on_rez(0)` and then `attach`, with its variables and
-permissions kept, and every prim has a new key. Each returns `false` when the
-avatar is already logged off or on. `linkset.attachToAvatar` throws for an
-avatar that is logged off.
+`world.logOnAvatar(avatar, { region?, position? })` brings it back where it
+logged off, or at the requested region and position. It falls to the ground as
+after a teleport and does not sit again. Two seconds later, rezless reattaches
+its worn objects: each script gets `on_rez(0)` and then `attach`, with its
+variables and permissions kept, and every prim gets a new key. Each returns
+`false` when the avatar is already logged off or on. `linkset.attachToAvatar`
+throws for an avatar that is logged off.
 `world.avatars` lists only the avatars that are logged on, and
 `world.loggedOffAvatars` the others, in the order they logged off.
 `world.avatarByKey(key)` finds an avatar in either list, ignoring the case of
@@ -305,14 +307,14 @@ The model does not simulate other avatar skeleton offsets, occupied avatar links
 prim counts, parcel access/routing, group land powers, teleport throttles,
 viewer smoothing, or network failures.
 Successful forced seating needs an experience-enabled parcel for in-world
-validation. Cross-region and real
-home success were not probed because i Doll must stay in SLua Tideland.
+validation. In-world probes did not test cross-region or real home teleport
+success because i Doll must stay in SLua Tideland.
 
 ## Avatar animations
 
-Use `s.setAnimationState(avatar, "Standing")` to register an avatar and choose its locomotion state. `s.getPlayingAnimations(avatar)` returns the same UUIDs as `llGetAnimationList`. Animation state is shared by scripts in the same region of a `World`, or the same linkset when no world is supplied. It survives script reset and removal. Permission-granted animation calls also register their target avatar, initially standing.
+Use `s.setAnimationState(avatar, "Standing")` to register an avatar and choose its locomotion state. `s.getPlayingAnimations(avatar)` returns the same UUIDs as `llGetAnimationList`. Scripts in the same region of a `World` share animation state, or scripts in the same linkset when the test supplies no world. Animation state survives script reset and removal. Permission-granted animation calls also register their target avatar, initially standing.
 
-`llGetAnimation` reports locomotion, even while a script plays another animation. Overrides change the animation used for that state. Playback records animation UUIDs; it does not simulate asset duration, blending or priorities. Tests drive locomotion changes explicitly with `setAnimationState`. In a world, sitting and standing set it as well: "Sitting" on an object, "Sitting on Ground" on the ground. Standing up, the avatar reads `AGENT_IN_AIR` and "Striding" for 50 ms, then "Standing"; after a stand from an object it also reads `AGENT_WALKING` and "Walking" from 350 to 480 ms. When the seat is deleted under it, it reads as gone from the region for 22 ms, then `AGENT_IN_AIR` and "Striding" until 270 ms, then "Standing". After a teleport, from a seat or not, it reads `AGENT_IN_AIR` and "Falling Down" for 600 ms, then "Landing" for 250 ms, then "Standing"; a flying avatar keeps "Hovering". An avatar that arrives from another region reads without `AGENT_ATTACHMENTS` and `AGENT_SCRIPTED` for its first 350 ms there. A flying avatar that sits down with no sit pilot keeps `AGENT_FLYING` for 320 ms; if it stands up in that time it reads "Hovering Up" until the flag clears, or "Hovering" after a teleport, then falls as after a teleport. A ground sit keeps `AGENT_FLYING`, and standing up from it reads "Hovering Up" for 60 ms, then "Hovering". With no state recorded, an avatar in the region reads its `llGetAgentInfo` flags: "Sitting", "Sitting on Ground", "Hovering" when flying, otherwise "Standing". An avatar of the world in another region reads "", except for the first 200 ms after it teleports out, when the region it left still reads it as "Init", with its size and without its sitting, walking and in-air flags. The region keeps it in `llGetAgentList` 22 ms longer, in the parcel scopes by the parcel it left from. After that the region still reads its names (`llKey2Name`, `llGetUsername`, `llGetDisplayName`), `llGetVisualParams`, `llSameGroup`, `llGetAttachedList` "NOT ON REGION" and most `llGetObjectDetails` fields, with its scripts and attachments gone, while the avatar is in a region that shares an edge with it (live position, rotation and velocity), and for about 50 s after it goes further. A list asking for `OBJECT_POS` then reads [] unless the region last saw the avatar next door, where it keeps that position. `OBJECT_VELOCITY` reads zero from the "Init" reads on, except while the avatar is next door. `llName2Key` finds any avatar the region knows, keeps finding one that has teleported out of it after the other reads lose it (measured to 7 minutes, with no end seen), and finds a sitter through the frame a dying seat hides it. A teleport takes the avatar's state with it.
+`llGetAnimation` reports locomotion, even while a script plays another animation. Overrides change the animation used for that state. Playback records animation UUIDs; it does not simulate asset duration, blending or priorities. Tests drive locomotion changes explicitly with `setAnimationState`. In a world, sitting and standing set it as well: "Sitting" on an object, "Sitting on Ground" on the ground. Standing up, the avatar reads `AGENT_IN_AIR` and "Striding" for 50 ms, then "Standing"; after a stand from an object it also reads `AGENT_WALKING` and "Walking" from 350 to 480 ms. When rezless deletes the seat under it, it reads as gone from the region for 22 ms, then `AGENT_IN_AIR` and "Striding" until 270 ms, then "Standing". After a teleport, from a seat or not, it reads `AGENT_IN_AIR` and "Falling Down" for 600 ms, then "Landing" for 250 ms, then "Standing"; a flying avatar keeps "Hovering". An avatar that arrives from another region reads without `AGENT_ATTACHMENTS` and `AGENT_SCRIPTED` for its first 350 ms there. A flying avatar that sits down with no sit pilot keeps `AGENT_FLYING` for 320 ms; if it stands up in that time it reads "Hovering Up" until the flag clears, or "Hovering" after a teleport, then falls as after a teleport. A ground sit keeps `AGENT_FLYING`, and standing up from it reads "Hovering Up" for 60 ms, then "Hovering". With no state recorded, an avatar in the region reads its `llGetAgentInfo` flags: "Sitting", "Sitting on Ground", "Hovering" when flying, otherwise "Standing". An avatar of the world in another region reads "", except for the first 200 ms after it teleports out, when the region it left still reads it as "Init", with its size and without its sitting, walking and in-air flags. The region keeps it in `llGetAgentList` 22 ms longer, in the parcel scopes by the parcel it left from. After that the region still reads its names (`llKey2Name`, `llGetUsername`, `llGetDisplayName`), `llGetVisualParams`, `llSameGroup`, `llGetAttachedList` "NOT ON REGION" and most `llGetObjectDetails` fields, with its scripts and attachments gone, while the avatar is in a region that shares an edge with it (live position, rotation and velocity), and for about 50 s after it goes further. A list asking for `OBJECT_POS` then reads [] unless the region last saw the avatar next door, where it keeps that position. `OBJECT_VELOCITY` reads zero from the "Init" reads on, except while the avatar is next door. `llName2Key` finds any avatar the region knows, keeps finding one that has teleported out of it after the other reads lose it (measured to 7 minutes, with no end seen), and finds a sitter through the frame a dying seat hides it. A teleport takes the avatar's state with it.
 
 Use `world.addParcel({ region, bounds, owner, ...settings })` to configure parcel
 reads. Bounds use region coordinates with `min` inclusive and `max` exclusive;
@@ -334,7 +336,7 @@ with empty strings and zero land impact.
 
 Each configured parcel has an `effects` log. Entries contain `function`, `args`,
 `source` prim key, `owner`, virtual `time` in milliseconds, `accepted`, and any
-immediate `result`. Both refused and accepted requests are recorded. Acceptance
+immediate `result`. rezless records both refused and accepted requests. Acceptance
 means the fixture's permission and argument checks passed, not that an external
 transaction completed. Requests without a parcel fixture have no persistent log.
 
@@ -342,8 +344,8 @@ transaction completed. Requests without a parcel fixture have no persistent log.
 it. `llParcelMediaCommandList` updates shared `media` settings for owner calls,
 and `llParcelMediaQuery` reads them with LSL types. Agent-targeted media commands
 stay in the log without changing shared settings. Playback has no renderer.
-Ban/pass list edits and ejections are recorded without simulating access or
-moving avatars. Object returns are recorded without deleting objects or changing
+rezless records ban/pass list edits and ejections without simulating access or
+moving avatars. It records object returns without deleting objects or changing
 fixture land-impact counts; accepted return requests report zero objects returned.
 
 `llSetParcelForSale` requires owner-granted `PERMISSION_PRIVILEGED_LAND_ACCESS`
@@ -352,7 +354,7 @@ fixture to refuse a sale. Region `estateManagers` lists the UUIDs allowed to
 submit `llManageEstateAccess` requests. These requests do not model estate-wide
 list propagation or throttling. `llTransferOwnership` records an offer to an
 avatar fixture in the same region without changing ownership or inventory.
-Attachment and object transfer/copy permissions are not modeled.
+rezless does not model attachment and object transfer/copy permissions here.
 
 Both money functions require `PERMISSION_DEBIT` granted by the object owner;
 asking anyone else for it fails with a debug error. They record requests and
@@ -364,9 +366,10 @@ known object, and the measured error for missing debit or invalid arguments.
 A transfer to any other key stays pending. Tests can supply its result with
 `s.fire('transaction_result', { id, success, data })`.
 
-Refusals, errors, return codes and forced delays were measured on Aditi in
-SLua Tideland on 2026-11-01. Successful mutations and offers follow the wiki;
-land/estate rights were unavailable, and actual parcel edits, returns, ejections,
-payments and ownership transfers were prohibited. No debit permission was
-requested in-world. Group return-power reads follow the wiki; no group with
-return powers on group-owned land was available to measure them.
+In-world probes on Aditi in SLua Tideland on 2026-11-01 measured the refusals,
+errors, return codes, and forced delays. Successful mutations and offers follow
+the wiki because land/estate rights were unavailable and the probe account could
+not run parcel edits, returns, ejections, payments, or ownership transfers, and
+did not request debit permission in-world. Group return-power reads follow the
+wiki because no group with return powers on group-owned land was available to
+measure them.
