@@ -125,7 +125,7 @@ export const llModifyLand: BuiltinImpl = (ctx, args) => {
 }
 
 // Value types by TERRAIN_* rule, from https://wiki.secondlife.com/wiki/LlSetGroundTexture.
-const groundTextureRule = (rule: number): readonly ('texture' | 'float' | 'vector')[] | undefined =>
+export const groundTextureRule = (rule: number): readonly ('texture' | 'float' | 'vector')[] | undefined =>
   !Number.isInteger(rule) || rule < 0 ? undefined : rule <= 3 ? ['texture'] : rule <= 7 ? ['float', 'float'] : rule <= 11 ? ['vector']
     : rule <= 15 ? ['float'] : rule <= 19 ? ['vector'] : undefined
 

@@ -228,6 +228,9 @@ export const llSetParcelForSale: BuiltinImpl = (ctx, args) => {
   return result
 }
 
+/** How many values the PARCEL_MEDIA_COMMAND_* rule `rule` reads. */
+export const parcelMediaParams = (rule: number): number => rule === 11 ? 2 : [4,5,6,7,9,10,12,13].includes(rule) ? 1 : 0
+
 export const llParcelMediaCommandList: BuiltinImpl = (ctx, args) => {
   const parcel = current(ctx)
   const commands = args[0] as readonly LslValue[]
@@ -239,8 +242,7 @@ export const llParcelMediaCommandList: BuiltinImpl = (ctx, args) => {
   for (let i = 0; i < commands.length; i++) {
     const rule = commands[i]
     if (rule === 7) agentOnly = true
-    if (rule === 11) i += 2
-    else if ([4,5,6,7,9,10,12,13].includes(rule as number)) i++
+    i += parcelMediaParams(rule as number)
   }
   if (agentOnly) return undefined
   const media = parcel.media

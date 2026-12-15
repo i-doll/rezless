@@ -1239,6 +1239,9 @@ const RULE_CONSTANTS: Readonly<Record<string, number>> = {
 }
 const RULE_NAMES = new Map(Object.entries(RULE_CONSTANTS).map(([name, value]) => [value, name]))
 
+/** Whether `param` is a PRIM_* rule. */
+export const isPrimRule = (param: number): boolean => RULE_NAMES.has(param)
+
 /** Rules whose string value must be a string; PRIM_TEXTURE and PRIM_RENDER_MATERIAL take a key as well. */
 const STRING_ONLY_RULES: ReadonlySet<number> = new Set([PRIM_NAME, PRIM_DESC, PRIM_TEXT, PRIM_PROJECTOR])
 

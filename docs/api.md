@@ -21,12 +21,48 @@ await loadScript({
     llNewThing: { returns: 'integer', params: ['string'] },
   },
   stubs: 'warn',                  // optional: 'allow' (default), 'warn' or 'throw' when the script calls a stubbed function
+  swallowedRules: 'throw',        // optional: 'warn' (default), 'allow' or 'throw' when a rule list holds one of its function's rule constants where a rule reads a value (see rule lists)
   memoryLimit: true,              // optional: true crashes the script with a Stack-Heap Collision when it uses more memory than its limit, by rezless's count (see script memory). Default: the world's setting, false unless the world sets it. Also a loadLinkset option, per linkset, per inventory object and per script
   experience: new Experience({ name: 'Quest' }), // optional: compile the script with an experience; scripts given the same one share its key-value store. Also a loadLinkset option, per linkset, per inventory object and per script
 })
 ```
 
 rezless throws `LslParseError` with `file:line:col` location details when a script has a parse error or a type error that Second Life refuses to compile (such as `!` on a key).
+
+## Rule lists
+
+A rule that is missing a value takes the next rule's constant as that value,
+and Second Life runs the list that way without an error. rezless runs it the
+same way. By default it also warns, once for each call in the script, when a
+value in a rule list is one of that function's own rule constants as the script
+wrote it:
+
+```lsl
+llRezObjectWithParams("bullet", [
+    REZ_VEL, f * vel,           // REZ_VEL takes a vector and two integers
+    REZ_FLAGS, flags
+]);
+```
+
+```
+rules.lsl:3: llRezObjectWithParams reads REZ_FLAGS as a value of REZ_VEL, not as a rule; REZ_VEL may be missing a value
+```
+
+A number, `TRUE`, a variable, or a constant of another kind (`PRIM_TYPE_BOX`,
+`LINK_THIS`) in that place never warns. The check follows the list however the
+script built it: written in the call, kept in a variable, joined with `+`, or
+returned from a function. Pass `swallowedRules: 'allow'` to turn it off, or
+`'throw'` to fail the call with the same message. It covers
+`llRezObjectWithParams`, `llSetPrimitiveParams`, `llSetLinkPrimitiveParams`,
+`llSetLinkPrimitiveParamsFast`, `llGetPrimitiveParams`,
+`llGetLinkPrimitiveParams`, `llParticleSystem`, `llLinkParticleSystem`,
+`llSetCameraParams`, `llHTTPRequest`, `llCastRay`, `llSetPrimMediaParams`,
+`llSetLinkMedia`, `llCreateCharacter`, `llUpdateCharacter`,
+`llSetKeyframedMotion`, `llGetAttachedListFiltered`, `llGiveAgentInventory`,
+`llSetParcelForSale`, `llSetLinkGLTFOverrides`, `llSetGroundTexture`,
+`llSetEnvironment`, `llSetAgentEnvironment` and `llParcelMediaCommandList`.
+SLua scripts are checked when they load; the rule lists entry in
+[SLua scripts](slua.md) says what that check can follow.
 
 rezless rejects scripts that call functions that are neither built in nor defined by the script, matching Second Life. If a script calls a function missing from the LSL definitions, declare it in `functions` and supply an implementation with `s.mock`.
 

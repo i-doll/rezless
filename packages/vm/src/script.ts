@@ -46,9 +46,9 @@ import { HaltSignal, ResetScriptSignal } from './builtins/object.js'
 import { Mulberry32, seedFrom } from './random.js'
 import { inventoryItemName } from './inventory.js'
 import { faceTextureIsItem } from './builtins/slua-result-kinds.js'
-import { ownValue, typedList } from './values/list-types.js'
+import { markWrittenConstants, ownValue, typedList } from './values/list-types.js'
 import { NULL_KEY } from './values/types.js'
-import { execHandler, StateChangeSignal } from './interpreter.js'
+import { execHandler, StateChangeSignal, writtenConstants } from './interpreter.js'
 import { buildCoveragePlan, CoverageCollector, coverageAsFits, mapCoverage } from './coverage.js'
 import type { CoverageAs, CoverageReport } from './coverage.js'
 import type { EvalResult, LslType, LslValue } from './values/types.js'
@@ -78,6 +78,7 @@ import type { Experience } from './experience.js'
 import type { ExperienceRequestEntry } from './builtins/experience.js'
 import { grantExperience } from './builtins/experience.js'
 import { SluaEngine, WRAPPED } from './slua/engine.js'
+import type { SluaRuleListCall } from './slua/engine.js'
 import { SluaCoverage, sluaCoverageAs } from './slua/coverage.js'
 import { invokeBuiltin } from './dispatch.js'
 import type { Journal } from './dispatch.js'
@@ -87,6 +88,8 @@ import type { BuiltinSpec } from './generated/functions.js'
 import { LslParseError, parse } from '@rezless/parser'
 import { flood, FLOOD, ownerErrorText } from './builtins/debug.js'
 import { sayToOwner } from './builtins/chat.js'
+import { ruleListArg, swallowedRuleMessage, swallowedRules } from './rule-lists.js'
+import type { SwallowedRule, SwallowedRules } from './rule-lists.js'
 
 /** Signature of an unlisted function that a test provides through `script.mock`. */
 export interface FunctionSignature {
@@ -172,6 +175,16 @@ export interface ScriptOptions {
    */
   readonly stubs?: 'allow' | 'warn' | 'throw'
   /**
+   * What happens when a rule list passed to a function such as
+   * llSetPrimitiveParams or llRezObjectWithParams holds one of that
+   * function's own rule constants where a rule reads a value, as when a rule
+   * is missing a value: 'warn' (default) warns once for each call in the
+   * script, 'allow' says
+   * nothing, 'throw' fails the call (SLua: the load). The script still runs as
+   * Second Life runs it.
+   */
+  readonly swallowedRules?: SwallowedRules
+  /**
    * Set true to crash the script with a Stack-Heap Collision when it outgrows
    * its memory limit, as Second Life does. Default false: memory is still
    * measured, but the script keeps running. Defaults to the world's setting.
@@ -206,6 +219,10 @@ export class Script {
   rezHeld = false
   private readonly stubs: 'allow' | 'warn' | 'throw'
   private readonly warnedStubs = new Set<string>()
+  private readonly swallowedRulesMode: SwallowedRules
+  private readonly warnedRuleLists = new WeakSet<object>()
+  /** Whether the script checks its rule lists, keeping track of which list elements it wrote as constants. */
+  readonly checksRuleLists: boolean
   /** Per-script clock facade (timer state + time reference). */
   readonly clockView: ScriptClockView
   readonly host: Prim
@@ -416,7 +433,9 @@ export class Script {
     // …). Script globals get their own scope below; typecheck() rejects
     // globals named after constants, as SL does.
     this.globals = new Env(buildConstantsEnv(), this.state.memory)
-    initGlobals(this.globals, ast.globals)
+    this.swallowedRulesMode = options.swallowedRules ?? 'warn'
+    this.checksRuleLists = this.swallowedRulesMode !== 'allow'
+    initGlobals(this.globals, ast.globals, this.checksRuleLists)
     this.userFunctions = new Map(ast.functions.map((f) => [f.name, f]))
     this.functions = options.functions ?? {}
     this.invalidPrograms = invalidPrograms(ast, this.functions)
@@ -430,7 +449,8 @@ export class Script {
     if (sluaSource !== undefined) {
       // SLua scripts get 128 KiB (Executor/src/Script.cpp).
       this.state.memory.limit = SLUA_MEMORY_LIMIT
-      const engine = this.newSluaEngine()
+      const engine = this.newSluaEngine(this.checksRuleLists)
+      for (const call of engine.ruleListCalls) this.checkSluaRuleList(call)
       if (options.coverage) {
         const collector = new SluaCoverage(engine.plan, filename, source)
         collector.attach(engine)
@@ -1109,6 +1129,15 @@ export class Script {
     }
   }
 
+  /** Internal: called with the rule constants a call's rule list reads as values; `site` is the call. */
+  reportSwallowedRules(fn: string, found: ReadonlyArray<SwallowedRule>, site: object): void {
+    if (found.length === 0 || this.warnedRuleLists.has(site)) return
+    const messages = found.map((f) => swallowedRuleMessage(fn, this.state.filename, f))
+    if (this.swallowedRulesMode === 'throw') throw new Error(messages[0])
+    this.warnedRuleLists.add(site)
+    for (const message of messages) console.warn(message)
+  }
+
   /** Read a global variable's current value. White-box hook for tests. */
   global(name: string): LslValue {
     if (this.slua) {
@@ -1570,7 +1599,7 @@ export class Script {
     }
     this.globals.clear()
     try {
-      initGlobals(this.globals, this.ast.globals)
+      initGlobals(this.globals, this.ast.globals, this.checksRuleLists)
     } catch (e) {
       if (e instanceof RuntimeError) this.crash(e)
       throw e
@@ -1997,7 +2026,22 @@ export class Script {
   }
 
   /** A new SLua VM for this script, replacing any it had. */
-  private newSluaEngine(): SluaEngine {
+  /** Report each rule constant the rule list an SLua `ll` call is written with reads as a value. */
+  private checkSluaRuleList(call: SluaRuleListCall): void {
+    const fn = `ll${call.fn}`
+    const arg = ruleListArg(fn)
+    const items = arg === undefined ? undefined : call.args[arg]
+    if (!items) return
+    const values = items.map((item) => (item === null ? undefined : 'c' in item ? own(CONSTANT_TABLE, item.c)?.value : 'n' in item ? item.n : ''))
+    // As the call passes them: a whole number that fits an integer is one, any other number a float.
+    const types = items.map((item): LslType | undefined =>
+      item === null ? undefined : 'c' in item ? own(CONSTANT_TABLE, item.c)?.type
+        : 'n' in item ? (Number.isInteger(item.n) && item.n === (item.n | 0) ? 'integer' : 'float') : 'string')
+    const written = items.map((item) => (item !== null && 'c' in item ? { name: item.c, line: item.line } : undefined))
+    this.reportSwallowedRules(fn, swallowedRules(fn, typedList(values as LslValue[], types), written), call)
+  }
+
+  private newSluaEngine(findRuleLists = false): SluaEngine {
     const engine = new SluaEngine(
       {
         call: (name, args, passed) => this.sluaCall(name, args, passed),
@@ -2027,6 +2071,7 @@ export class Script {
       this.sluaSource!,
       this.options.coverage ?? false,
       this.memoryLimitSetting ? this.state.memory.limit : 0,
+      findRuleLists,
     )
     this.slua = engine
     this.sluaUnseeded = true
@@ -2358,10 +2403,14 @@ function indexHandlers(ast: Ast): Map<string, Map<string, EventHandler>> {
   return out
 }
 
-function initGlobals(env: Env, globals: ReadonlyArray<GlobalVariable>): void {
+function initGlobals(env: Env, globals: ReadonlyArray<GlobalVariable>, markConstants: boolean): void {
   for (const g of globals) {
     let init: EvalResult | undefined
     if (g.init) init = literalToEval(env, g.init)
+    if (markConstants && init?.type === 'list' && g.init!.kind === 'ListLiteral') {
+      const constants = writtenConstants(g.init!)
+      if (constants) markWrittenConstants(init.value as ReadonlyArray<LslValue>, constants)
+    }
     env.declare(g.name, g.typeName as LslType, init)
   }
 }

@@ -100,6 +100,7 @@ await loadScript({
     llNewThing: { returns: 'integer', params: ['string'] },
   },
   stubs: 'warn',                  // optional: 'allow' (default), 'warn' or 'throw' when the script calls a stubbed function
+  swallowedRules: 'throw',        // optional: 'warn' (default), 'allow' or 'throw' when a rule list holds one of its function's rule constants where a rule reads a value (see rule lists)
   memoryLimit: true,              // optional: true crashes the script with a Stack-Heap Collision when it uses more memory than its limit, by rezless's count (see script memory). Default: the world's setting, false unless the world sets it. Also a loadLinkset option, per linkset, per inventory object and per script
   experience: new Experience({ name: 'Quest' }), // optional: compile the script with an experience; scripts given the same one share its key-value store. Also a loadLinkset option, per linkset, per inventory object and per script
 })

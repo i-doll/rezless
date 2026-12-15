@@ -269,6 +269,9 @@ function textureKey(ctx: CallContext, ident: string): string | undefined {
   return ctx.prim.inventory.find(item => item.type === InventoryType.TEXTURE && item.name === ident)?.key.toLowerCase()
 }
 
+/** How many values the setter rule `rule` reads, or undefined for an unknown rule. */
+export const environmentRuleParams = (rule: number): number | undefined => SET_RULES[rule]?.length
+
 /**
  * Parse setter rules into values by rule, later repeats winning. Nothing is
  * applied unless every rule is valid: an unknown rule, a missing or
