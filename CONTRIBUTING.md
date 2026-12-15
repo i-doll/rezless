@@ -90,6 +90,7 @@ Keep each pull request small and scoped to one issue. The description starts fro
 - Link the issue in the description, and say what changed and why.
 - Add or update unit tests when behavior changes. Put them with the existing tests for that package.
 - CI has to pass. On every pull request the title and every commit message are [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary` or `type: summary`, with an optional `!` before the colon for a breaking change. Allowed types are `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, and `revert`. For example, `fix(vm): describe the behavior change`.
+- Sign every commit. `main` only accepts signed commits, so a pull request with an unsigned commit can't merge even after CI and review pass. GitHub explains how to [sign commits](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits) with a GPG, SSH or S/MIME key, and `git config commit.gpgsign true` signs every commit from then on. To sign commits you have already pushed, run `git rebase --exec 'git commit --amend --no-edit -S' $(git merge-base HEAD origin/main)` and force-push.
 - When the change can affect the build, the tests, or the linter, CI also checks:
   - `pnpm install --frozen-lockfile`. Commit `pnpm-lock.yaml` if dependencies change.
   - Generated files match a fresh `pnpm gen`.
