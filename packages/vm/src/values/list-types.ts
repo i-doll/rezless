@@ -1,4 +1,4 @@
-import type { LslType, LslValue } from './types.js'
+import type { LslType, LslValue, Rotation, Vector } from './types.js'
 import { toFloat32 } from './types.js'
 import { boxedArray, boxedMap } from './nan.js'
 
@@ -181,7 +181,24 @@ export function newList(list: ReadonlyArray<LslValue>): ReadonlyArray<LslValue> 
   return typedList(boxedMap(list, ownObject), elementTypes.get(list) ?? [])
 }
 
+/**
+ * A list that a library function made, with vectors and rotations of its own. It may hold one that a prim's or the
+ * world's record holds, and a later change to that record mustn't reach the script. The copy keeps what this file
+ * records for the list, its texts included. Any other value comes back as it is.
+ */
+export function withOwnObjects(value: LslValue): LslValue {
+  if (!Array.isArray(value) || !value.some(isObject)) return value
+  const copy = typedList(boxedMap(value, ownObject), elementTypes.get(value) ?? [])
+  for (const records of [luaKinds, luaResultKinds, startingTexts, rooms] as WeakMap<ReadonlyArray<LslValue>, unknown>[]) {
+    if (records.has(value)) records.set(copy, records.get(value))
+  }
+  return copy
+}
+
+const isObject = (value: LslValue): value is Vector | Rotation =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
 /** A copy of a vector or rotation. Spreading it keeps a NaN's sign, which structuredClone would drop. */
 function ownObject(value: LslValue): LslValue {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? { ...value } : value
+  return isObject(value) ? { ...value } : value
 }

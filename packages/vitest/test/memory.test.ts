@@ -299,6 +299,21 @@ describe('script memory: lists that variables share', () => {
     expect(await taken(globals, change)).toBe(bytes)
   })
 
+  // A list from llList2List that holds a vector gets a vector of its own, and still holds the texts it was made from.
+  it('keeps the texts in a list that a library function made with a vector in it', async () => {
+    const slice = (item: string) => taken(`list a; list b = [${A}, ${B}, ${A}, ${item}];`, 'a = llList2List(b, 0, 3);')
+    const alone = (item: string) => taken(`list a; list b = [${item}];`, 'a = llList2List(b, 0, 0);')
+    const vector = '<1.0, 2.0, 3.0>'
+    expect((await slice(vector)) - (await slice('7'))).toBe((await alone(vector)) - (await alone('7')))
+  })
+
+  it('keeps the types in a list that a library function made with a vector in it', async () => {
+    const s = await run(`list l; default { state_entry() {
+      l = llGetObjectDetails(llGetKey(), [OBJECT_OWNER, OBJECT_POS]);
+      llOwnerSay((string)llGetListEntryType(l, 0) + " " + (string)llGetListEntryType(l, 1)); } }`)
+    expect(s.chat.map((c) => c.text)).toEqual(['4 5']) // TYPE_KEY, TYPE_VECTOR
+  })
+
   // A text counts for each variable that holds it.
   it.each([
     ['a text is given to another global', `string a; string b = ${A};`, 'a = b;', 200],

@@ -272,6 +272,20 @@ describe('an LSL handler asleep when its object is copied', () => {
     expect(said).toEqual([['<1.00000, 2.00000, 3.00000>'], ['<1.00000, 2.00000, 3.00000>']])
   })
 
+  // A library function's list may hold a vector of the prim's own record. The script's list keeps what it read.
+  it('copies a list of the prim\'s values, whatever the test has done to the prim since', async () => {
+    const f = await fixture()
+    const made = await make(f, 'list l; default { touch_start(integer n) { l = llGetPrimitiveParams([PRIM_SIZE]); } touch_end(integer n) { llOwnerSay(llList2CSV(l)); } }')
+    made.script.fire('touch_start', touched)
+    const copied = made.linkset.copy({ world: f.world, region: 'home' })
+    made.linkset.prims[0]!.params.size.y = 8
+    const said = [made.script, copied.allScripts()[0]!].map((s) => {
+      s.fire('touch_end', touched)
+      return s.chat.map((c) => c.text)
+    })
+    expect(said).toEqual([['<0.500000, 0.500000, 0.500000>'], ['<0.500000, 0.500000, 0.500000>']])
+  })
+
   // A state change in on_damage takes two frames before state_exit. The handler has gone on since its last call then.
   it.each([
     ['after a call', 'llSetText("", ZERO_VECTOR, 0.0);'],

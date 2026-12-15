@@ -9,7 +9,7 @@ import type { Script } from './script.js'
 import { own } from './own.js'
 import { HaltSignal } from './builtins/object.js'
 import { ScriptError } from './script-error.js'
-import { ownValue } from './values/list-types.js'
+import { ownValue, withOwnObjects } from './values/list-types.js'
 
 /** Look up the generated spec for a function name, if any. */
 export function specFor(name: string): BuiltinSpec | undefined {
@@ -55,7 +55,8 @@ export function* callBuiltin(
   const { result: given, fresh, delayMs, busyMs } = invokeBuiltin(dctx, name, args)
   // In-world (main grid, Mono, 2026-12-14): a library function gives a new list, also when llListSort or llListRandomize
   // leaves the list as it was because the stride doesn't fit, and its texts are copies then. What a mock gives is copied too.
-  const result = fresh ? given : ownValue(given as LslValue)
+  // A list the function made gets vectors and rotations of its own (one alone becomes a new one in the interpreter).
+  const result = fresh ? withOwnObjects(given as LslValue) : ownValue(given as LslValue)
   journal.results.push(result)
   journal.replayed++
   if (busyMs !== null) yield { until: dctx.state.clock.now + busyMs, busy: true }
