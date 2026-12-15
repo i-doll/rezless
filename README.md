@@ -101,6 +101,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests, and pull requests.
 - [experience-kv](examples/experience-kv/README.md): an Experience key-value store.
 - [scoreboard](examples/scoreboard), [multi-script](examples/multi-script) and [json](examples/json): Linkset Data, several scripts and JSON.
 - [coverage](examples/coverage): coverage tracking.
+- [memory](examples/memory/README.md) and [slua-memory](examples/slua-memory/README.md): checking a script's memory use against its limit.
 
 ## License
 
