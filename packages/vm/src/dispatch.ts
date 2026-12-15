@@ -106,7 +106,7 @@ export function invokeBuiltin(
   const original = dctx.originals?.[name] ?? own(REAL_BUILTINS, name) ?? makeStub(dctx.script, name, spec)
   const mock = dctx.mocks[name]
   // What rezless's own function made, called by the script or by a mock. It can also hand back what it was given.
-  let made: LslValue | undefined
+  const made = new Set<LslValue | undefined>()
   let sleptMs: number | null = null
   let busyMs: number | null = null
   const ctx: CallContext = {
@@ -124,7 +124,7 @@ export function invokeBuiltin(
     callOriginal: (...given) => {
       const passed = given.length > 0 ? given : args
       const result = original(ctx, passed)
-      made = passed.includes(result as LslValue) ? undefined : result
+      if (!passed.includes(result as LslValue)) made.add(result)
       return result
     },
   }
@@ -142,7 +142,7 @@ export function invokeBuiltin(
     e.reported = false
     throw e
   }
-  const fresh = result === made
+  const fresh = made.has(result)
   dctx.state.calls.push({ name, args, returned: result })
   if (dying || dctx.state.lifecycle.reset) throw new HaltSignal()
   // A call that moved the calling script away (a no-copy gift or load) leaves it nothing to sleep in.
