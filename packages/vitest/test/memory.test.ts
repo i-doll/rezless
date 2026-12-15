@@ -484,6 +484,33 @@ describe('script memory: lists that variables share', () => {
     expect(await held(true)).toEqual(await held(false))
   })
 
+  it.each([
+    ['first', 0],
+    ['last', 1],
+  ])('a mock that returns the %s of two results from a library function changes nothing', async (_, pick) => {
+    const held = async (mocked: boolean) => {
+      const s = await run(`list a = [${A}, ${A}]; default { touch_start(integer n) { list l = llList2List(a, 0, -1); ${REPORT} } }`)
+      if (mocked) s.mock('llList2List', (ctx) => [ctx.callOriginal(), ctx.callOriginal()][pick])
+      s.fire('touch_start', { num_detected: 1 })
+      return reports(s)
+    }
+    expect(await held(true)).toEqual(await held(false))
+  })
+
+  it('a list a mock was given is not one the library function made, even after it ran twice', async () => {
+    // A stride that doesn't divide the list makes llListSort hand back the list it was given.
+    const held = async (calls: number) => {
+      const s = await run(`list a = [${A}, ${A}]; default { touch_start(integer n) { list l = llListSort(a, 3, TRUE); ${REPORT} } }`)
+      s.mock('llListSort', (ctx, given) => {
+        for (let i = 0; i < calls; i++) ctx.callOriginal()
+        return given[0]!
+      })
+      s.fire('touch_start', { num_detected: 1 })
+      return reports(s)
+    }
+    expect(await held(2)).toEqual(await held(0))
+  })
+
   it('a list that llListSort hands back to a mock is a new one for the script', async () => {
     const held = async (mocked: boolean) => {
       const s = await run(`${WORDS} default { touch_start(integer n) { list l = llListSort(${mocked ? '[1]' : 'g'}, 2, TRUE); ${REPORT} } }`)
