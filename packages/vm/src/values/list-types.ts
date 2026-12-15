@@ -168,7 +168,20 @@ export function concatLists(...lists: ReadonlyArray<LslValue>[]): ReadonlyArray<
   return all
 }
 
+/**
+ * `value` as the script's own, so that nothing a test or a mock does to its array or object afterwards reaches the
+ * script: a list is new, and so is a vector or a rotation, on its own or in the list.
+ */
+export function ownValue(value: LslValue): LslValue {
+  return Array.isArray(value) ? newList(value) : ownObject(value)
+}
+
 /** A list of its own with the elements of `list` and their types. Its texts are copies. */
 export function newList(list: ReadonlyArray<LslValue>): ReadonlyArray<LslValue> {
-  return typedList(list.slice(), elementTypes.get(list) ?? [])
+  return typedList(boxedMap(list, ownObject), elementTypes.get(list) ?? [])
+}
+
+/** A copy of a vector or rotation. Spreading it keeps a NaN's sign, which structuredClone would drop. */
+function ownObject(value: LslValue): LslValue {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? { ...value } : value
 }

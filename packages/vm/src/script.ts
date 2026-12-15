@@ -46,7 +46,7 @@ import { HaltSignal, ResetScriptSignal } from './builtins/object.js'
 import { Mulberry32, seedFrom } from './random.js'
 import { inventoryItemName } from './inventory.js'
 import { faceTextureIsItem } from './builtins/slua-result-kinds.js'
-import { newList, typedList } from './values/list-types.js'
+import { ownValue, typedList } from './values/list-types.js'
 import { NULL_KEY } from './values/types.js'
 import { execHandler, StateChangeSignal } from './interpreter.js'
 import { buildCoveragePlan, CoverageCollector, coverageAsFits, mapCoverage } from './coverage.js'
@@ -1126,8 +1126,8 @@ export class Script {
       this.slua.setGlobal(name, value, inferred)
       return
     }
-    // The script gets a list of its own, and doesn't see what a test does to its array later.
-    const set = { type: inferred, value: Array.isArray(value) ? newList(value) : value } as EvalResult
+    // The script gets a list or vector of its own, and doesn't see what a test does to its array or object later.
+    const set = { type: inferred, value: ownValue(value) } as EvalResult
     this.globals.set(name, set)
     // A copy made while the handler sleeps runs it again, and then needs this at the same place.
     const run = (this.task ?? this.stepping)?.lsl
@@ -2331,8 +2331,8 @@ function bindPayload(
     if (v === undefined) {
       args.push(defaultEvalFor(p.type as LslType))
     } else {
-      // Each event brings a list of its own, also when a test fires two with one array.
-      args.push({ type: p.type as LslType, value: Array.isArray(v) ? newList(v) : v as LslValue })
+      // Each event brings a list or vector of its own, also when a test fires two with one array or object.
+      args.push({ type: p.type as LslType, value: ownValue(v as LslValue) })
     }
   }
   return args

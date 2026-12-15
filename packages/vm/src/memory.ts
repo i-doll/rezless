@@ -185,7 +185,7 @@ interface HeldList {
 /**
  * The lists a script's variables hold. Second Life counts a list once, however many globals and locals hold it, and a
  * text that a global's list started with once, in however many lists it stands. A list never changes: what a test or a
- * mock gives the script is a copy.
+ * mock gives the script is a copy (`ownValue`).
  */
 export class Lists {
   /** What all of them take. */

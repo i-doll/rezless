@@ -254,6 +254,24 @@ describe('an LSL handler asleep when its object is copied', () => {
     expect([made.script, copied.allScripts()[0]!].map((s) => s.chat.map((c) => c.text))).toEqual([['1; 1, 3'], ['1; 1, 3']])
   })
 
+  // The script has a vector of its own from the test, and so has its copy.
+  it.each<[string, (s: Script, v: { x: number; y: number; z: number }) => void]>([
+    ['setGlobal', (s, v) => s.setGlobal('p', v)],
+    ['an event', (s, v) => s.fire('at_target', { tnum: 1, targetpos: v, ourpos: v })],
+  ])('copies a vector that a test gave the script with %s, whatever the test has done to it since', async (_, give) => {
+    const f = await fixture()
+    const made = await make(f, 'vector p; default { at_target(integer t, vector target, vector here) { p = target; } touch_end(integer n) { llOwnerSay((string)p); } }')
+    const v = { x: 1, y: 2, z: 3 }
+    give(made.script, v)
+    const copied = made.linkset.copy({ world: f.world, region: 'home' })
+    v.x = 9
+    const said = [made.script, copied.allScripts()[0]!].map((s) => {
+      s.fire('touch_end', touched)
+      return s.chat.map((c) => c.text)
+    })
+    expect(said).toEqual([['<1.00000, 2.00000, 3.00000>'], ['<1.00000, 2.00000, 3.00000>']])
+  })
+
   // A state change in on_damage takes two frames before state_exit. The handler has gone on since its last call then.
   it.each([
     ['after a call', 'llSetText("", ZERO_VECTOR, 0.0);'],

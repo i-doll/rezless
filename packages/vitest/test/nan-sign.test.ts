@@ -168,6 +168,17 @@ describe('the NaN sign through casts and lists', () => {
       .toBe('-nan, -nan, -nan, -nan')
   })
 
+  it('a vector and a list that a test gives the script keep their NaN signs', async () => {
+    // Not measured: the script gets copies of what a test gives it.
+    const { signedNaN } = await import('../../vm/src/values/nan.js')
+    const s = await loadScript({ source: 'vector V; list L; default { touch_start(integer n) { llSay(0, llList2CSV([V] + L)); } }' })
+    s.start()
+    s.setGlobal('V', { x: signedNaN(true), y: 0, z: signedNaN(false) })
+    s.setGlobal('L', [signedNaN(true), signedNaN(false)])
+    s.fire('touch_start', { num_detected: 1 })
+    expect(s.chat.map((c) => c.text)).toEqual(['<-nan, 0.000000, nan>, -nan, nan'])
+  })
+
   it('globals keep their NaN signs when the object is taken and rezzed again', async () => {
     // In-world: after a take and a rez from inventory, on_rez printed the same line as
     // state_entry had.

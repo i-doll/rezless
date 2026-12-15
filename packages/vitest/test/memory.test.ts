@@ -422,7 +422,8 @@ describe('script memory: lists that variables share', () => {
     expect(() => s.start()).toThrow('Stack-Heap Collision')
   })
 
-  // A test may give one array twice and change it later. The script gets a new list each time, which stays as it is.
+  // A test may give one array twice and change it, and a vector in it, later. The script gets a new list each time, which
+  // stays as it is.
   it.each<[string, (s: Script, array: LslValue[]) => void]>([
     ['an event', (s, array) => s.fire('http_response', { request_id: '', status: 200, metadata: array, body: '' })],
     ['a mock', (s, array) => {
@@ -448,11 +449,14 @@ describe('script memory: lists that variables share', () => {
       for (const array of arrays) give(s, array)
       return s
     }
-    const array = ['x']
+    const vector = { x: 1, y: 2, z: 3 }
+    const array: LslValue[] = ['x', vector]
     const s = await given(array, array)
     array.push('y')
-    expect([s.global('a'), s.global('b')]).toEqual([['x'], ['x']])
-    expect(s.usedMemory).toBe((await given(['x'], ['x'])).usedMemory)
+    vector.x = 9
+    const kept = ['x', { x: 1, y: 2, z: 3 }]
+    expect([s.global('a'), s.global('b')]).toEqual([kept, kept])
+    expect(s.usedMemory).toBe((await given(['x', { x: 1, y: 2, z: 3 }], ['x', { x: 1, y: 2, z: 3 }])).usedMemory)
   })
 
   it('a mock that only passes a library function on changes nothing', async () => {
