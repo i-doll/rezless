@@ -2,7 +2,7 @@ import type { LslValue } from './values/types.js'
 import { CONSTANT_TABLE } from './generated/constants_table.js'
 import { RULE_FAMILIES } from './generated/rule-families.js'
 import { PRIM_LINK_TARGET, PRIM_TYPE } from './generated/constants.js'
-import { checkPrimRule, isPerFaceRule, isPrimRule, writePrimParamSlots } from './prim-params.js'
+import { checkPrimRule, isPerFaceRule, isPrimRule, primGetRuleCheck, writePrimParamSlots } from './prim-params.js'
 import { listElementType } from './values/list-types.js'
 import { rezRuleFails, rezRuleParams } from './builtins/rez.js'
 import { httpOptionParams } from './builtins/http.js'
@@ -68,8 +68,10 @@ const setPrim = (arg: number): RuleList => ({
   fails: (list, at) => checkPrimRule(list, at, 1)?.ends ?? false,
 })
 
-const getPrim = (arg: number): RuleList =>
-  known('PrimParam', arg, (rule) => (!isPrimRule(rule) ? undefined : rule === PRIM_LINK_TARGET || isPerFaceRule(rule) ? 1 : 0))
+const getPrim = (arg: number): RuleList => ({
+  ...known('PrimParam', arg, (rule) => (!isPrimRule(rule) ? undefined : rule === PRIM_LINK_TARGET || isPerFaceRule(rule) ? 1 : 0)),
+  fails: (list, at) => primGetRuleCheck(list, at) !== 'ok',
+})
 
 /** Every function that reads a list as rules, and how. */
 const RULE_LISTS: Readonly<Record<string, RuleList>> = {
