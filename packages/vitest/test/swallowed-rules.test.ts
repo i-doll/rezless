@@ -61,7 +61,9 @@ llRezObjectWithParams("payload", a + b);
 llRezObjectWithParams("payload", made());
 llRezObjectWithParams("payload", g + [REZ_FLAGS, 3]);
 llRezObjectWithParams("payload", [REZ_VEL, <1, 0, 0>] + REZ_FLAGS + 3);
-llRezObjectWithParams("payload", llList2List(a + b, 0, -1));`,
+llRezObjectWithParams("payload", llList2List(a + b, 0, -1));
+llRezObjectWithParams("payload", llList2ListStrided(a + b, 0, -1, 1));
+llRezObjectWithParams("payload", llListSort(a + b, 4, TRUE));`,
       undefined,
       `list g = [REZ_VEL, <10, 0, 0>];
 list made() { list l = [REZ_VEL, ZERO_VECTOR]; l += [REZ_FLAGS]; return l + [2]; }`,
@@ -71,6 +73,8 @@ list made() { list l = [REZ_VEL, ZERO_VECTOR]; l += [REZ_FLAGS]; return l + [2];
       'rules.lsl:2: llRezObjectWithParams reads REZ_FLAGS as a value of REZ_VEL, not as a rule; REZ_VEL may be missing a value',
       'rules.lsl:8: llRezObjectWithParams reads REZ_FLAGS as a value of REZ_VEL, not as a rule; REZ_VEL may be missing a value',
       'rules.lsl:9: llRezObjectWithParams reads REZ_FLAGS as a value of REZ_VEL, not as a rule; REZ_VEL may be missing a value',
+      'rules.lsl:5: llRezObjectWithParams reads REZ_FLAGS as a value of REZ_VEL, not as a rule; REZ_VEL may be missing a value',
+      'rules.lsl:5: llRezObjectWithParams reads REZ_FLAGS as a value of REZ_VEL, not as a rule; REZ_VEL may be missing a value',
       'rules.lsl:5: llRezObjectWithParams reads REZ_FLAGS as a value of REZ_VEL, not as a rule; REZ_VEL may be missing a value',
     ])
   })
@@ -238,6 +242,7 @@ llcompat.SetPrimitiveParams({PRIM_COLOR, -1, vector(1, 0, 0), PRIM_GLOW, -1, 0.5
     ['a literal, true or a variable in the slot', 'local v = 1\nll.RezObjectWithParams("p", {REZ_VEL, vector(1, 0, 0), 1, true, REZ_VEL, vector(1, 0, 0), v, v})'],
     ['a constant of another family', 'll.RezObjectWithParams("p", {REZ_VEL, vector(1, 0, 0), PRIM_TYPE_BOX, LINK_THIS})'],
     ['a number too large for a float', 'll.SetPrimitiveParams({PRIM_GLOW, 0, 1e999})'],
+    ['a rule after a float the call refuses', 'll.RezObjectWithParams("p", {REZ_PARAM, 1.5, REZ_VEL, vector(1, 0, 0), REZ_FLAGS, 3})'],
     ['a table with a [key] = value item', 'll.SetPrimitiveParams({PRIM_COLOR, -1, vector(1, 0, 0), PRIM_GLOW, [4] = 1})'],
     ['a local the script changes', 'local t = {REZ_VEL, vector(1, 0, 0), REZ_FLAGS, 3}\nt[3] = false\nll.RezObjectWithParams("p", t)'],
     ['a local the script hands to another function', 'local t = {REZ_VEL, vector(1, 0, 0), REZ_FLAGS}\ntable.insert(t, 3, true)\nll.RezObjectWithParams("p", t)'],

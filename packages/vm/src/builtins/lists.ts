@@ -21,6 +21,7 @@ import {
   listElementType,
   luaKind,
   luaNumbersAsFloats,
+  pickWrittenConstants,
   sliceList,
   typedList,
   uniformList,
@@ -329,7 +330,9 @@ function sortStrided(
   }
   const values = boxedMap(order, (i) => src[i]!)
   const types = order.map((i) => listElementType(src, i))
-  return typedList(values, types)
+  const sorted = typedList(values, types)
+  pickWrittenConstants(sorted, src, order)
+  return sorted
 }
 
 /** Whether `a` sorts after `b`. A NaN sorts after everything. */
@@ -371,10 +374,12 @@ function ranges(start: number, end: number, len: number): Array<[number, number]
 }
 
 function pick(src: ReadonlyArray<LslValue>, indexes: number[]): ReadonlyArray<LslValue> {
-  return typedList(
+  const picked = typedList(
     boxedMap(indexes, (i) => src[i]!),
     indexes.map((i) => listElementType(src, i)),
   )
+  pickWrittenConstants(picked, src, indexes)
+  return picked
 }
 
 /**

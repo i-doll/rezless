@@ -2033,8 +2033,12 @@ export class Script {
     const items = arg === undefined ? undefined : call.args[arg]
     if (!items) return
     const values = items.map((item) => (item === null ? undefined : 'c' in item ? own(CONSTANT_TABLE, item.c)?.value : 'n' in item ? item.n : ''))
+    // As the call passes them: a whole number that fits an integer is one, any other number a float.
+    const types = items.map((item): LslType | undefined =>
+      item === null ? undefined : 'c' in item ? own(CONSTANT_TABLE, item.c)?.type
+        : 'n' in item ? (Number.isInteger(item.n) && item.n === (item.n | 0) ? 'integer' : 'float') : 'string')
     const written = items.map((item) => (item !== null && 'c' in item ? { name: item.c, line: item.line } : undefined))
-    this.reportSwallowedRules(fn, swallowedRules(fn, values, written), call)
+    this.reportSwallowedRules(fn, swallowedRules(fn, typedList(values as LslValue[], types), written), call)
   }
 
   private newSluaEngine(findRuleLists = false): SluaEngine {

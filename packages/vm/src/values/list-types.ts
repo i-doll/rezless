@@ -146,6 +146,12 @@ export function writtenConstantsOf(list: ReadonlyArray<LslValue>): ReadonlyArray
   return writtenConstants.get(list)
 }
 
+/** Record on `list` the constants written for the elements of `src` it was made from, `src[indexes[i]]` being `list[i]`. */
+export function pickWrittenConstants(list: ReadonlyArray<LslValue>, src: ReadonlyArray<LslValue>, indexes: ReadonlyArray<number>): void {
+  const constants = writtenConstants.get(src)
+  if (constants) markWrittenConstants(list, indexes.map((i) => constants[i]))
+}
+
 /** How many elements a list has room for in Second Life, where that is known. */
 const rooms = new WeakMap<ReadonlyArray<LslValue>, number>()
 
