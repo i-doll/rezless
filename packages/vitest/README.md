@@ -2402,7 +2402,7 @@ Skeleton animation, camera lag, smoothing and collision are outside this fixture
 Use `getRlvViewerState(avatar, context?)` to assert on show/view restrictions.
 It returns frozen effects with support depth, resolved `restricted` state and
 issuer rules including options and exceptions. `restricted: null` identifies an
-unsupported effect. See the [viewer-state query contract](../../README.md#rlvrlva-viewer-fixtures)
+unsupported effect. See the [viewer-state query contract](../../docs/rlv.md)
 for target UUID, distance and HUD/world context and profile differences.
 
 ```ts
