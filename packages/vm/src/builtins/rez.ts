@@ -76,6 +76,10 @@ const REZ_RULES: Readonly<Record<number, readonly [string, readonly LslType[]]>>
 /** How many values the REZ_* rule `rule` reads, or undefined for an unknown rule. */
 export const rezRuleParams = (rule: number): number | undefined => REZ_RULES[rule]?.[1].length
 
+/** Whether the REZ_* rule at `list[at]` can't be read, which ends the call. */
+export const rezRuleFails = (list: readonly LslValue[], at: number): boolean =>
+  !matches(list, at, 'integer') || (REZ_RULES[list[at] as number]?.[1].some((type, j) => !matches(list, at + 1 + j, type)) ?? true)
+
 function matches(list: readonly LslValue[], i: number, type: LslType): boolean {
   const value = list[i]
   if (value === undefined) return false

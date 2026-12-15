@@ -2,9 +2,9 @@ import type { LslValue } from './values/types.js'
 import { CONSTANT_TABLE } from './generated/constants_table.js'
 import { RULE_FAMILIES } from './generated/rule-families.js'
 import { PRIM_LINK_TARGET, PRIM_TYPE } from './generated/constants.js'
-import { isPerFaceRule, isPrimRule, writePrimParamSlots } from './prim-params.js'
+import { checkPrimRule, isPerFaceRule, isPrimRule, writePrimParamSlots } from './prim-params.js'
 import { listElementType } from './values/list-types.js'
-import { rezRuleParams } from './builtins/rez.js'
+import { rezRuleFails, rezRuleParams } from './builtins/rez.js'
 import { httpOptionParams } from './builtins/http.js'
 import { groundTextureRule } from './builtins/ground.js'
 import { environmentRuleParams } from './builtins/environment.js'
@@ -35,6 +35,8 @@ interface RuleList {
   readonly family: string
   readonly arg: number
   readonly params: (list: ReadonlyArray<LslValue | undefined>, at: number) => number | undefined
+  /** Whether the rule at `at`, all of whose values are known, ends the call with an error, so nothing after it is read. */
+  readonly fails?: (list: ReadonlyArray<LslValue>, at: number) => boolean
 }
 
 /** Whether `list[at]` is an integer, as the functions read a rule: a float with a whole value is not one. */
@@ -63,6 +65,7 @@ const setPrim = (arg: number): RuleList => ({
     if (rule === PRIM_TYPE && !integer(list, at + 1)) return undefined
     return writePrimParamSlots(rule, list as ReadonlyArray<LslValue>, at + 1) ?? undefined
   },
+  fails: (list, at) => checkPrimRule(list, at, 1)?.ends ?? false,
 })
 
 const getPrim = (arg: number): RuleList =>
@@ -70,7 +73,7 @@ const getPrim = (arg: number): RuleList =>
 
 /** Every function that reads a list as rules, and how. */
 const RULE_LISTS: Readonly<Record<string, RuleList>> = {
-  llRezObjectWithParams: known('RezParam', 1, rezRuleParams),
+  llRezObjectWithParams: { ...known('RezParam', 1, rezRuleParams), fails: rezRuleFails },
   llSetPrimitiveParams: setPrim(0),
   llSetLinkPrimitiveParams: setPrim(1),
   llSetLinkPrimitiveParamsFast: setPrim(1),
@@ -136,11 +139,13 @@ export function swallowedRules(
     if (list[at] === undefined) break
     const params = shape.params(list, at)
     if (params === undefined) break
-    const rule = byValue.get(list[at]!)
+    const rule = integer(list, at) ? byValue.get(list[at]!) : undefined
     for (let i = at + 1; rule !== undefined && i <= at + params && i < list.length; i++) {
       const constant = written[i]
       if (constant && names.has(constant.name)) found.push({ rule, constant: constant.name, line: constant.line })
     }
+    const span = list.slice(at, at + 1 + params)
+    if (shape.fails && !span.includes(undefined) && shape.fails(list as ReadonlyArray<LslValue>, at)) break
     at += 1 + params
   }
   return found
