@@ -93,6 +93,7 @@ interface RawConstant {
   value?: string | number
   deprecated?: unknown
   'member-of'?: string[]
+  private?: boolean
 }
 
 interface RawDefs {
@@ -428,8 +429,10 @@ function emitRuleFamilies(defs: RawDefs): string {
     ),
   )
   const lines = [...families].sort().map((family) => {
-    const names = Object.entries(defs.constants)
-      .filter(([, c]) => c['member-of']?.includes(family))
+    const members = Object.entries(defs.constants).filter(([, c]) => c['member-of']?.includes(family))
+    // A private constant that shares its value with a public member (PSYS_SRC_OBJ_REL_MASK) isn't a rule of its own.
+    const names = members
+      .filter(([, c]) => !c.private || !members.some(([, other]) => !other.private && Number(other.value) === Number(c.value)))
       .map(([name]) => name)
       .sort()
     return `  ${family}: [${names.map((n) => JSON.stringify(n)).join(', ')}],`

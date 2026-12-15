@@ -18,6 +18,7 @@
 #include "Luau/Compiler.h"
 #include "Luau/Parser.h"
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -783,7 +784,7 @@ using namespace Luau;
 // The tables a script writes for its `ll.*` and `llcompat.*` calls, for
 // rezless to check the rule lists among them. A table counts if it is written
 // in the call, or held in a local that the script uses nowhere but as an
-// argument to `ll` functions. Each call is written as
+// argument to `ll` functions, and has no `[key] = value` items. Each call is written as
 // {"fn":name,"args":[table or null, ...]}, and each table as its list items:
 // {"c":constant,"line":n} for a global's name, {"n":number} for a number or
 // boolean, {"s":1} for a string, and null for anything else.
@@ -847,7 +848,7 @@ struct RuleListFinder : AstVisitor
         double sign = 1;
         if (auto* unary = value->as<AstExprUnary>(); unary && unary->op == AstExprUnary::Minus)
             value = unary->expr, sign = -1;
-        if (auto* number = value->as<AstExprConstantNumber>())
+        if (auto* number = value->as<AstExprConstantNumber>(); number && std::isfinite(number->value))
         {
             char buf[32];
             snprintf(buf, sizeof(buf), "%.17g", sign * number->value);
@@ -874,6 +875,11 @@ struct RuleListFinder : AstVisitor
                 if (!args.empty())
                     args += ",";
                 AstExprTable* found = table(arg);
+                // A `[key] = value` item may set a list slot, so such a table isn't followed.
+                if (found)
+                    for (const AstExprTable::Item& entry : found->items)
+                        if (entry.kind == AstExprTable::Item::General)
+                            found = nullptr;
                 if (!found)
                 {
                     args += "null";

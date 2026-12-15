@@ -599,7 +599,7 @@ function* evalListLiteral(ctx: InterpreterContext, env: Env, e: ListLiteral): Ex
 const constantsByLiteral = new WeakMap<ListLiteral, ReadonlyArray<WrittenConstant | undefined> | null>()
 
 /** The elements of a list literal written as the name of a constant, or null if none are. */
-function writtenConstants(e: ListLiteral): ReadonlyArray<WrittenConstant | undefined> | null {
+export function writtenConstants(e: ListLiteral): ReadonlyArray<WrittenConstant | undefined> | null {
   let constants = constantsByLiteral.get(e)
   if (constants === undefined) {
     const found = e.elements.map(writtenConstant)
@@ -697,7 +697,11 @@ function* evalAssignment(
   if (newValue.type === 'integer' && isFoldedConstant(e.value, false) && assignsFloat(env, e.target)) {
     newValue = toFloatConstant(newValue)
   }
-  return assignTo(env, e.target, e.operator, newValue)
+  const result = assignTo(env, e.target, e.operator, newValue)
+  if (ctx.script.checksRuleLists && e.operator === '+=' && result.type === 'list' && newValue.type !== 'list') {
+    markAddedConstant(result.value as ReadonlyArray<LslValue>, e.value, false)
+  }
+  return result
 }
 
 function readComponent(obj: EvalResult, member: string): { value: Vector | Rotation; field: EvalResult } {

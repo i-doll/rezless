@@ -2,7 +2,8 @@ import type { LslValue } from './values/types.js'
 import { CONSTANT_TABLE } from './generated/constants_table.js'
 import { RULE_FAMILIES } from './generated/rule-families.js'
 import { PRIM_LINK_TARGET, PRIM_TYPE } from './generated/constants.js'
-import { isPerFaceRule, writePrimParamSlots } from './prim-params.js'
+import { isPerFaceRule, isPrimRule, writePrimParamSlots } from './prim-params.js'
+import { listElementType } from './values/list-types.js'
 import { rezRuleParams } from './builtins/rez.js'
 import { httpOptionParams } from './builtins/http.js'
 import { groundTextureRule } from './builtins/ground.js'
@@ -36,28 +37,30 @@ interface RuleList {
   readonly params: (list: ReadonlyArray<LslValue | undefined>, at: number) => number | undefined
 }
 
-const integer = (value: LslValue | undefined): value is number => typeof value === 'number'
+/** Whether `list[at]` is an integer, as the functions read a rule: a float with a whole value is not one. */
+const integer = (list: ReadonlyArray<LslValue | undefined>, at: number): boolean =>
+  typeof list[at] === 'number' && (listElementType(list as ReadonlyArray<LslValue>, at) ?? 'integer') === 'integer'
 const pairs = (family: string, arg: number): RuleList => ({ family, arg, params: () => 1 })
 const known = (family: string, arg: number, params: (rule: number) => number | undefined): RuleList => ({
   family,
   arg,
-  params: (list, at) => (integer(list[at]) ? params(list[at]) : undefined),
+  params: (list, at) => (integer(list, at) ? params(list[at] as number) : undefined),
 })
 
 const setPrim = (arg: number): RuleList => ({
   family: 'PrimParam',
   arg,
   params: (list, at) => {
-    const rule = list[at]
-    if (!integer(rule)) return undefined
+    if (!integer(list, at)) return undefined
+    const rule = list[at] as number
     if (rule === PRIM_LINK_TARGET) return 1
-    if (rule === PRIM_TYPE && !integer(list[at + 1])) return undefined
+    if (rule === PRIM_TYPE && !integer(list, at + 1)) return undefined
     return writePrimParamSlots(rule, list as ReadonlyArray<LslValue>, at + 1) ?? undefined
   },
 })
 
 const getPrim = (arg: number): RuleList =>
-  known('PrimParam', arg, (rule) => (rule === PRIM_LINK_TARGET || isPerFaceRule(rule) ? 1 : 0))
+  known('PrimParam', arg, (rule) => (!isPrimRule(rule) ? undefined : rule === PRIM_LINK_TARGET || isPerFaceRule(rule) ? 1 : 0))
 
 /** Every function that reads a list as rules, and how. */
 const RULE_LISTS: Readonly<Record<string, RuleList>> = {
@@ -70,7 +73,7 @@ const RULE_LISTS: Readonly<Record<string, RuleList>> = {
   llParticleSystem: pairs('ParticleParam', 0),
   llLinkParticleSystem: pairs('ParticleParam', 1),
   llSetCameraParams: pairs('CameraParam', 0),
-  llHTTPRequest: { family: 'HTTPRequestParam', arg: 1, params: (list, at) => (integer(list[at]) ? httpOptionParams(list[at]) : 0) },
+  llHTTPRequest: { family: 'HTTPRequestParam', arg: 1, params: (list, at) => (typeof list[at] === 'number' ? httpOptionParams(list[at]) : 0) },
   llCastRay: pairs('RayCastParam', 2),
   llSetPrimMediaParams: pairs('PrimMediaParam', 1),
   llSetLinkMedia: pairs('PrimMediaParam', 2),
@@ -80,6 +83,7 @@ const RULE_LISTS: Readonly<Record<string, RuleList>> = {
   llGetAttachedListFiltered: pairs('AttachedListFilterParam', 1),
   llGiveAgentInventory: pairs('GiveAgentInventoryParam', 3),
   llSetParcelForSale: pairs('ParcelSaleParam', 1),
+  llSetLinkGLTFOverrides: pairs('GLTFOverride', 2),
   llSetGroundTexture: known('GroundTextureParam', 0, (rule) => groundTextureRule(rule)?.length),
   llSetEnvironment: known('EnvironmentParam', 1, environmentRuleParams),
   llSetAgentEnvironment: known('EnvironmentParam', 2, environmentRuleParams),

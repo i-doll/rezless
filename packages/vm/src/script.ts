@@ -46,9 +46,9 @@ import { HaltSignal, ResetScriptSignal } from './builtins/object.js'
 import { Mulberry32, seedFrom } from './random.js'
 import { inventoryItemName } from './inventory.js'
 import { faceTextureIsItem } from './builtins/slua-result-kinds.js'
-import { ownValue, typedList } from './values/list-types.js'
+import { markWrittenConstants, ownValue, typedList } from './values/list-types.js'
 import { NULL_KEY } from './values/types.js'
-import { execHandler, StateChangeSignal } from './interpreter.js'
+import { execHandler, StateChangeSignal, writtenConstants } from './interpreter.js'
 import { buildCoveragePlan, CoverageCollector, coverageAsFits, mapCoverage } from './coverage.js'
 import type { CoverageAs, CoverageReport } from './coverage.js'
 import type { EvalResult, LslType, LslValue } from './values/types.js'
@@ -178,7 +178,8 @@ export interface ScriptOptions {
    * What happens when a rule list passed to a function such as
    * llSetPrimitiveParams or llRezObjectWithParams holds one of that
    * function's own rule constants where a rule reads a value, as when a rule
-   * is missing a value: 'warn' (default) warns once per call, 'allow' says
+   * is missing a value: 'warn' (default) warns once for each call in the
+   * script, 'allow' says
    * nothing, 'throw' fails the call (SLua: the load). The script still runs as
    * Second Life runs it.
    */
@@ -432,13 +433,13 @@ export class Script {
     // …). Script globals get their own scope below; typecheck() rejects
     // globals named after constants, as SL does.
     this.globals = new Env(buildConstantsEnv(), this.state.memory)
-    initGlobals(this.globals, ast.globals)
+    this.swallowedRulesMode = options.swallowedRules ?? 'warn'
+    this.checksRuleLists = this.swallowedRulesMode !== 'allow'
+    initGlobals(this.globals, ast.globals, this.checksRuleLists)
     this.userFunctions = new Map(ast.functions.map((f) => [f.name, f]))
     this.functions = options.functions ?? {}
     this.invalidPrograms = invalidPrograms(ast, this.functions)
     this.stubs = options.stubs ?? 'allow'
-    this.swallowedRulesMode = options.swallowedRules ?? 'warn'
-    this.checksRuleLists = this.swallowedRulesMode !== 'allow'
     this.handlersByState = indexHandlers(ast)
     if (!this.handlersByState.has('default')) {
       throw new Error('LSL script has no default state')
@@ -1598,7 +1599,7 @@ export class Script {
     }
     this.globals.clear()
     try {
-      initGlobals(this.globals, this.ast.globals)
+      initGlobals(this.globals, this.ast.globals, this.checksRuleLists)
     } catch (e) {
       if (e instanceof RuntimeError) this.crash(e)
       throw e
@@ -2398,10 +2399,14 @@ function indexHandlers(ast: Ast): Map<string, Map<string, EventHandler>> {
   return out
 }
 
-function initGlobals(env: Env, globals: ReadonlyArray<GlobalVariable>): void {
+function initGlobals(env: Env, globals: ReadonlyArray<GlobalVariable>, markConstants: boolean): void {
   for (const g of globals) {
     let init: EvalResult | undefined
     if (g.init) init = literalToEval(env, g.init)
+    if (markConstants && init?.type === 'list' && g.init!.kind === 'ListLiteral') {
+      const constants = writtenConstants(g.init!)
+      if (constants) markWrittenConstants(init.value as ReadonlyArray<LslValue>, constants)
+    }
     env.declare(g.name, g.typeName as LslType, init)
   }
 }

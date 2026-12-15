@@ -33,8 +33,9 @@ rezless throws `LslParseError` with `file:line:col` location details when a scri
 
 A rule that is missing a value takes the next rule's constant as that value,
 and Second Life runs the list that way without an error. rezless runs it the
-same way. By default it also warns, once per call, when a value in a rule list
-is one of that function's own rule constants as the script wrote it:
+same way. By default it also warns, once for each call in the script, when a
+value in a rule list is one of that function's own rule constants as the script
+wrote it:
 
 ```lsl
 llRezObjectWithParams("bullet", [
@@ -58,10 +59,10 @@ returned from a function. Pass `swallowedRules: 'allow'` to turn it off, or
 `llSetCameraParams`, `llHTTPRequest`, `llCastRay`, `llSetPrimMediaParams`,
 `llSetLinkMedia`, `llCreateCharacter`, `llUpdateCharacter`,
 `llSetKeyframedMotion`, `llGetAttachedListFiltered`, `llGiveAgentInventory`,
-`llSetParcelForSale`, `llSetGroundTexture`, `llSetEnvironment`,
-`llSetAgentEnvironment` and `llParcelMediaCommandList`. SLua scripts are
-checked when they load; the rule lists entry in [SLua scripts](slua.md) says
-what that check can follow.
+`llSetParcelForSale`, `llSetLinkGLTFOverrides`, `llSetGroundTexture`,
+`llSetEnvironment`, `llSetAgentEnvironment` and `llParcelMediaCommandList`.
+SLua scripts are checked when they load; the rule lists entry in
+[SLua scripts](slua.md) says what that check can follow.
 
 rezless rejects scripts that call functions that are neither built in nor defined by the script, matching Second Life. If a script calls a function missing from the LSL definitions, declare it in `functions` and supply an implementation with `s.mock`.
 
