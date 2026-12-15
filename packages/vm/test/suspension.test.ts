@@ -75,13 +75,15 @@ describe('suspension', () => {
       journal: { names: [], results: [], replayed: 0 },
     }
     const memory = state.memory
-    const before = { locals: memory.locals, stack: memory['stack'] }
+    // The stack counts at its high-water mark until the next event.
+    const held = () => ({ variables: memory.used - memory['stackHighWater'], stack: memory['stack'] })
+    const before = held()
     const run = execHandler(ctx, s['handlersByState'].get('default')!.get('state_entry')!)
     expect(run.next().done).toBe(false)
-    expect(memory.locals).toBeGreaterThan(before.locals)
-    expect(memory['stack']).toBeGreaterThan(before.stack)
+    expect(held().variables).toBeGreaterThan(before.variables)
+    expect(held().stack).toBeGreaterThan(before.stack)
     run.return(undefined)
-    expect({ locals: memory.locals, stack: memory['stack'] }).toEqual(before)
+    expect(held()).toEqual(before)
   })
 })
 

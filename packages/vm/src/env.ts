@@ -2,7 +2,7 @@ import type { EvalResult, LslType, LslValue } from './values/types.js'
 import { defaultEvalFor, toFloat32 } from './values/types.js'
 import { coerce } from './values/coerce.js'
 import type { Memory } from './memory.js'
-import { globalBytes, listBytes, stringBytes } from './memory.js'
+import { globalBytes, stringBytes } from './memory.js'
 
 interface Slot {
   type: LslType
@@ -11,6 +11,9 @@ interface Slot {
   /** A function or event handler parameter. */
   param?: boolean
 }
+
+/** What a variable holds before its declaration and after its scope. */
+const NOTHING: EvalResult = { type: 'void', value: 0 }
 
 /**
  * Lexical environment with a single parent pointer. The interpreter pushes
@@ -56,10 +59,9 @@ export class Env {
     if (this.slots.has(name)) {
       throw new Error(`variable '${name}' already declared in this scope`)
     }
-    const value = init ? stored(coerce(init, type)) : uninitialized(type)
-    const bytes = this.bytesFor(value)
-    this.charge(bytes)
-    this.slots.set(name, param ? { type, value, bytes, param } : { type, value, bytes })
+    const slot: Slot = param ? { type, value: NOTHING, bytes: 0, param } : { type, value: NOTHING, bytes: 0 }
+    this.store(slot, init ? stored(coerce(init, type)) : uninitialized(type))
+    this.slots.set(name, slot)
   }
 
   /**
@@ -102,6 +104,14 @@ export class Env {
     return env.global ? slot.value : coerced
   }
 
+  /** Have this scope's variables hold `values`, in the order of their declarations, as one change of the memory. */
+  restore(values: ReadonlyArray<EvalResult>): void {
+    let bytes = 0
+    let i = 0
+    for (const slot of this.slots.values()) bytes += this.change(slot, values[i++]!)
+    this.memory?.alloc(bytes)
+  }
+
   /** Whether `name` is a global, a parameter or a local, or undefined if it isn't declared. */
   scopeOf(name: string): 'global' | 'param' | 'local' | undefined {
     const found = this.find(name)
@@ -117,8 +127,8 @@ export class Env {
   /** Drop every slot in *this* scope and give back its memory; doesn't touch the parent chain. */
   clear(): void {
     let bytes = 0
-    for (const s of this.slots.values()) bytes += s.bytes
-    this.charge(-bytes)
+    for (const slot of this.slots.values()) bytes += this.change(slot, NOTHING)
+    this.memory?.alloc(bytes)
     this.slots.clear()
   }
 
@@ -128,22 +138,41 @@ export class Env {
   }
 
   private store(slot: Slot, value: EvalResult): void {
-    const bytes = this.bytesFor(value)
-    this.charge(bytes - slot.bytes)
+    const { memory } = this
+    const old = slot.value
+    const bytes = this.change(slot, value)
+    try {
+      memory?.alloc(bytes)
+    } catch (e) {
+      // After a collision the variable still holds what it held.
+      this.change(slot, old)
+      throw e
+    }
+  }
+
+  /** Have `slot` hold `value`, and return how many more bytes that takes, for the caller to charge. */
+  private change(slot: Slot, value: EvalResult): number {
+    const old = slot.value
+    let more = 0
+    if (this.memory) {
+      const { lists } = this.memory
+      const before = slot.bytes + lists.bytes
+      const bytes = this.bytesFor(value)
+      if (value.type === 'list') lists.add(value.value as ReadonlyArray<LslValue>)
+      if (old.type === 'list') lists.drop(old.value as ReadonlyArray<LslValue>)
+      slot.bytes = bytes
+      more = bytes + lists.bytes - before
+    }
     slot.value = value
-    slot.bytes = bytes
+    return more
   }
 
-  private charge(bytes: number): void {
-    if (this.global) this.memory!.alloc(bytes)
-    else this.memory?.allocLocal(bytes)
-  }
-
-  private bytesFor(value: EvalResult): number {
-    if (!this.memory) return 0
-    if (this.global) return globalBytes(value.type, value.value)
-    if (value.type === 'string') return stringBytes(value.value as string)
-    return value.type === 'list' ? listBytes(value.value as ReadonlyArray<LslValue>) : 0
+  /** What a variable holding `value` takes, for a list without the list itself. A text counts for each variable. */
+  private bytesFor({ type, value }: EvalResult): number {
+    if (type === 'void') return 0
+    if (this.global) return globalBytes(type, value)
+    if (type === 'string') return stringBytes(value as string)
+    return type === 'list' ? 4 : 0
   }
 
   private find(name: string): [Env, Slot] | null {

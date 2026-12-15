@@ -1,13 +1,12 @@
-import type { Expression, FunctionDeclaration, Script as Ast, Statement } from '@rezless/parser'
+import type { FunctionDeclaration, GlobalVariable, Statement } from '@rezless/parser'
 import type { LslType, LslValue } from './values/types.js'
-import { listElementTypes } from './values/list-types.js'
+import { listElementTypes, listRoom, markStartingTexts, setListRoom, startingTextsOf } from './values/list-types.js'
 
 /** Mono's default and largest script memory limit. */
 const MAX_MEMORY = 65536
 
 /** Memory a fresh script reports beyond its code. */
 const SCRIPT_BASE = 292
-const CODE_BLOCK = 512
 
 const FRAME_BYTES = 46
 
@@ -46,8 +45,8 @@ export class Memory {
   used: number
   peak = 0
   profiling = false
-  /** Bytes held by local variables. */
-  locals = 0
+  /** The lists the script's variables hold. */
+  readonly lists = new Lists()
   private stack = 0
   private stackHighWater = 0
 
@@ -64,17 +63,6 @@ export class Memory {
     if (bytes > 0 && this.enforced && used > this.limit) throw new StackHeapCollision()
     this.used = used
     if (this.profiling && used > this.peak) this.peak = used
-  }
-
-  allocLocal(bytes: number): void {
-    this.alloc(bytes)
-    this.locals += bytes
-  }
-
-  /** Free every local allocated since `locals` read `mark`. */
-  releaseLocals(mark: number): void {
-    this.alloc(mark - this.locals)
-    this.locals = mark
   }
 
   /** Enter a call frame. Stack memory stays at its high-water mark until the next event. */
@@ -167,7 +155,7 @@ function localsIn(s: Statement): number {
   }
 }
 
-/** Bytes a global variable holding `value` takes. */
+/** Bytes a global variable holding `value` takes. For a list that is its reference: `Lists` counts the list. */
 export function globalBytes(type: LslType, value: LslValue): number {
   switch (type) {
     case 'string':
@@ -178,11 +166,80 @@ export function globalBytes(type: LslType, value: LslValue): number {
       return 12
     case 'rotation':
       return 16
-    case 'list':
-      return listBytes(value as ReadonlyArray<LslValue>)
     default:
       return 4
   }
+}
+
+type List = ReadonlyArray<LslValue>
+
+/** A list that variables hold. */
+interface HeldList {
+  /** How many variables hold it. */
+  variables: number
+  /** What it takes without the starting texts in it. */
+  readonly bytes: number
+  readonly startingTexts: ReadonlyArray<string>
+}
+
+/**
+ * The lists a script's variables hold. Second Life counts a list once, however many globals and locals hold it, and a
+ * text that a global's list started with once, in however many lists it stands. A list never changes: what a test or a
+ * mock gives the script is a copy (`ownValue`).
+ */
+export class Lists {
+  /** What all of them take. */
+  bytes = 0
+  private readonly held = new Map<List, HeldList>()
+  /** How many places in these lists each starting text has. */
+  private readonly places = new Map<string, number>()
+
+  /** One variable more holds `list`. */
+  add(list: List): void {
+    const known = this.held.get(list)
+    if (known) {
+      known.variables++
+      return
+    }
+    const types = listElementTypes(list)
+    const starting = startingTextsOf(list)
+    const startingTexts: string[] = []
+    let bytes = LIST_HEADER + 4 * listRoom(list)
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i]!
+      if (typeof v === 'number') bytes += 12
+      else if (starting?.[i]) startingTexts.push(v as string)
+      else bytes += objectBytes(v, types?.[i])
+    }
+    this.held.set(list, { variables: 1, bytes, startingTexts })
+    this.bytes += bytes
+    for (const text of startingTexts) {
+      const places = this.places.get(text) ?? 0
+      if (places === 0) this.bytes += objectBytes(text, 'string')
+      this.places.set(text, places + 1)
+    }
+  }
+
+  /** One variable less holds `list`. */
+  drop(list: List): void {
+    const known = this.held.get(list)!
+    if (--known.variables > 0) return
+    this.held.delete(list)
+    this.bytes -= known.bytes
+    for (const text of known.startingTexts) {
+      const places = this.places.get(text)! - 1
+      if (places > 0) this.places.set(text, places)
+      else {
+        this.places.delete(text)
+        this.bytes -= objectBytes(text, 'string')
+      }
+    }
+  }
+}
+
+/** The globals' fields in the script object take a multiple of 8 bytes in all: what is missing to one. */
+export function fieldPadding(globals: ReadonlyArray<GlobalVariable>): number {
+  return globals.filter((g) => g.typeName !== 'rotation').length % 2 === 1 ? 4 : 0
 }
 
 /** A reference to a string object: 4 + 14 + 2 bytes per UTF-16 unit. */
@@ -190,86 +247,32 @@ export function stringBytes(s: string): number {
   return 18 + 2 * s.length
 }
 
-export function listBytes(list: ReadonlyArray<LslValue>): number {
-  const types = listElementTypes(list)
-  let bytes = 4 + LIST_HEADER
-  for (let i = 0; i < list.length; i++) {
-    const v = list[i]!
-    if (typeof v === 'number') bytes += 16
-    else if (typeof v === 'string') bytes += types?.[i] === 'key' ? 30 + 2 * v.length : stringBytes(v)
-    else bytes += 's' in v ? 28 : 24
-  }
-  return bytes
+/** What an element of a list that isn't a number takes besides its place, which takes 4. */
+function objectBytes(v: Exclude<LslValue, number>, type: LslType | undefined): number {
+  if (typeof v === 'string') return (type === 'key' ? 26 : 14) + 2 * v.length
+  return 's' in v ? 24 : 20
+}
+
+/** Record that a global starts with `list`. */
+export function startingList(list: List): List {
+  markStartingTexts(list)
+  setListRoom(list, roomFor(list.length, 4))
+  return list
+}
+
+/** Record that the script wrote `list` out while it ran, as `[a, b, c]`. */
+export function writtenList(list: List): List {
+  setListRoom(list, roomFor(list.length, 1))
+  return list
 }
 
 /**
- * Code size estimated from the AST, rounded up to whole 512-byte blocks.
- * The weights come from a few small in-world probe scripts; expect real scripts
- * to differ, often by a lot.
+ * How many items a list of `items` that was written out has room for. Mono's ArrayList doubles its room as it fills:
+ * from 4 when it is filled from the front, as a global's starting list is, and from 1 when it is filled from the back,
+ * as a list in an expression is.
  */
-export function codeBytes(ast: Ast): number {
-  let bytes = 2984
-  for (const g of ast.globals) bytes += 60 + (g.init ? expressionBytes(g.init) : 0)
-  for (const f of ast.functions) bytes += 40 + 4 * f.params.length + statementBytes(f.body)
-  for (const s of ast.states) {
-    for (const h of s.handlers) bytes += 46 + 4 * h.params.length + statementBytes(h.body)
-  }
-  return Math.ceil(bytes / CODE_BLOCK) * CODE_BLOCK
-}
-
-function statementBytes(s: Statement): number {
-  switch (s.kind) {
-    case 'BlockStatement':
-      return s.body.reduce((n, b) => n + statementBytes(b), 0)
-    case 'VariableDeclaration':
-      return 5 + (s.init ? expressionBytes(s.init) : 0)
-    case 'ExpressionStatement':
-      return 5 + expressionBytes(s.expression)
-    case 'IfStatement':
-      return 5 + expressionBytes(s.test) + statementBytes(s.consequent) + (s.alternate ? statementBytes(s.alternate) : 0)
-    case 'WhileStatement':
-    case 'DoWhileStatement':
-      return 5 + expressionBytes(s.test) + statementBytes(s.body)
-    case 'ForStatement':
-      return (
-        5 +
-        [...s.init, ...s.update].reduce((n, e) => n + expressionBytes(e), 0) +
-        (s.test ? expressionBytes(s.test) : 0) +
-        statementBytes(s.body)
-      )
-    case 'ReturnStatement':
-      return 5 + (s.argument ? expressionBytes(s.argument) : 0)
-    default:
-      return 5
-  }
-}
-
-function expressionBytes(e: Expression): number {
-  switch (e.kind) {
-    case 'StringLiteral':
-      return 14 + 2 * e.value.length
-    case 'CallExpression':
-      return e.args.reduce((n, a) => n + expressionBytes(a), 16)
-    case 'IntegerLiteral':
-    case 'FloatLiteral':
-    case 'Identifier':
-      return 1
-    case 'VectorLiteral':
-      return 1 + expressionBytes(e.x) + expressionBytes(e.y) + expressionBytes(e.z)
-    case 'RotationLiteral':
-      return 1 + expressionBytes(e.x) + expressionBytes(e.y) + expressionBytes(e.z) + expressionBytes(e.s)
-    case 'ListLiteral':
-      return e.elements.reduce((n, a) => n + expressionBytes(a), 1)
-    case 'BinaryExpression':
-      return 1 + expressionBytes(e.left) + expressionBytes(e.right)
-    case 'AssignmentExpression':
-      return 1 + expressionBytes(e.target) + expressionBytes(e.value)
-    case 'MemberExpression':
-      return 1 + expressionBytes(e.object)
-    case 'UnaryExpression':
-    case 'CastExpression':
-    case 'UpdateExpression':
-    case 'PrintExpression':
-      return 1 + expressionBytes(e.argument)
-  }
+function roomFor(items: number, room: number): number {
+  if (items === 0) return 0
+  while (room < items) room *= 2
+  return room
 }

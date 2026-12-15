@@ -156,10 +156,30 @@ describe('the NaN sign through casts and lists', () => {
       .toBe('[-nan,nan,"<-nan, nan, 0.000000>"], {"a":-nan}')
   })
 
+  it('a list that llListSort leaves as it was keeps them too', async () => {
+    // Not measured separately: the stride doesn't fit, so the new list has the same items.
+    expect(await csv('', 'list L = [N, P, one, N]; list S = llListSort(L, 3, TRUE); llSay(0, llList2CSV(S));'))
+      .toBe('-nan, nan, 1.000000, -nan')
+  })
+
   it('(list) of a float keeps its sign', async () => {
     // Not measured separately: a cast to list holds the float as it is.
     expect(await csv('', 'list B; integer i; for (i = 0; i < 3; i++) B += (list)N; llSay(0, llList2CSV((list)N + B));'))
       .toBe('-nan, -nan, -nan, -nan')
+  })
+
+  it('a vector and a list that a test gives the script keep their NaN signs', async () => {
+    // Not measured: the script gets copies of what a test gives it.
+    const { boxedArray, signedNaN } = await import('../../vm/src/values/nan.js')
+    const s = await loadScript({ source: 'vector V; list L; default { touch_start(integer n) { llSay(0, llList2CSV([V] + L)); } }' })
+    s.start()
+    s.setGlobal('V', { x: signedNaN(true), y: 0, z: signedNaN(false) })
+    // An all-number array of the test's own may lose a NaN's sign in V8, so the test gives a boxed one.
+    const given = boxedArray<number>()
+    given.push(signedNaN(true), signedNaN(false))
+    s.setGlobal('L', given)
+    s.fire('touch_start', { num_detected: 1 })
+    expect(s.chat.map((c) => c.text)).toEqual(['<-nan, 0.000000, nan>, -nan, nan'])
   })
 
   it('globals keep their NaN signs when the object is taken and rezzed again', async () => {
