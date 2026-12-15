@@ -3,6 +3,7 @@ export { SluaCompileError, SluaRuntimeError } from './slua/engine.js'
 export { ScriptError } from './script-error.js'
 export { typecheck } from './typecheck.js'
 export type { FunctionSignature, ScriptOptions } from './script.js'
+export type { SwallowedRules } from './rule-lists.js'
 export { CoverageCollector, buildCoveragePlan, mergeReports } from './coverage.js'
 export type {
   CoverageAs,

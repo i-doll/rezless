@@ -1,6 +1,7 @@
 import type { LslType, LslValue, Rotation, Vector } from './types.js'
 import { toFloat32 } from './types.js'
 import { boxedArray, boxedMap } from './nan.js'
+import type { WrittenConstant } from '../rule-lists.js'
 
 /**
  * LSL list elements keep their own type, but list values here are plain JS
@@ -129,6 +130,22 @@ export function startingTextsOf(list: ReadonlyArray<LslValue>): ReadonlyArray<bo
   return startingTexts.get(list)
 }
 
+/**
+ * Which elements of a list the script wrote as the name of a constant, and on which line. Kept only for scripts that
+ * check their rule lists, and carried wherever the element goes when lists are added, cut or copied.
+ */
+const writtenConstants = new WeakMap<ReadonlyArray<LslValue>, ReadonlyArray<WrittenConstant | undefined>>()
+
+/** Record which elements of `list` the script wrote as the name of a constant. */
+export function markWrittenConstants(list: ReadonlyArray<LslValue>, constants: ReadonlyArray<WrittenConstant | undefined>): void {
+  if (constants.some((c) => c !== undefined)) writtenConstants.set(list, constants)
+}
+
+/** Which elements of `list` the script wrote as the name of a constant, or undefined if none are known. */
+export function writtenConstantsOf(list: ReadonlyArray<LslValue>): ReadonlyArray<WrittenConstant | undefined> | undefined {
+  return writtenConstants.get(list)
+}
+
 /** How many elements a list has room for in Second Life, where that is known. */
 const rooms = new WeakMap<ReadonlyArray<LslValue>, number>()
 
@@ -147,6 +164,8 @@ export function sliceList(list: ReadonlyArray<LslValue>, start: number, end?: nu
   const types = elementTypes.get(list)
   const slice = typedList(list.slice(start, end), types ? types.slice(start, end) : [])
   setStartingTexts(slice, startingTexts.get(list)?.slice(start, end))
+  const constants = writtenConstants.get(list)
+  if (constants) markWrittenConstants(slice, constants.slice(start, end))
   return slice
 }
 
@@ -165,6 +184,9 @@ export function concatLists(...lists: ReadonlyArray<LslValue>[]): ReadonlyArray<
   if (lists.some((list) => startingTexts.has(list))) {
     setStartingTexts(all, lists.flatMap((list) => startingTexts.get(list) ?? list.map(() => false)))
   }
+  if (lists.some((list) => writtenConstants.has(list))) {
+    markWrittenConstants(all, lists.flatMap((list) => writtenConstants.get(list) ?? list.map(() => undefined)))
+  }
   return all
 }
 
@@ -178,7 +200,10 @@ export function ownValue(value: LslValue): LslValue {
 
 /** A list of its own with the elements of `list` and their types. Its texts are copies. */
 export function newList(list: ReadonlyArray<LslValue>): ReadonlyArray<LslValue> {
-  return typedList(boxedMap(list, ownObject), elementTypes.get(list) ?? [])
+  const copy = typedList(boxedMap(list, ownObject), elementTypes.get(list) ?? [])
+  const constants = writtenConstants.get(list)
+  if (constants) writtenConstants.set(copy, constants)
+  return copy
 }
 
 /**
@@ -189,7 +214,7 @@ export function newList(list: ReadonlyArray<LslValue>): ReadonlyArray<LslValue> 
 export function withOwnObjects(value: LslValue): LslValue {
   if (!Array.isArray(value) || !value.some(isObject)) return value
   const copy = typedList(boxedMap(value, ownObject), elementTypes.get(value) ?? [])
-  for (const records of [luaKinds, luaResultKinds, startingTexts, rooms] as WeakMap<ReadonlyArray<LslValue>, unknown>[]) {
+  for (const records of [luaKinds, luaResultKinds, startingTexts, rooms, writtenConstants] as WeakMap<ReadonlyArray<LslValue>, unknown>[]) {
     if (records.has(value)) records.set(copy, records.get(value))
   }
   return copy

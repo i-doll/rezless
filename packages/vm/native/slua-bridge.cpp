@@ -84,6 +84,7 @@ struct RzScript : lua_SLRuntimeState
     std::string trace;      // the call stack of the last run that failed with a string
     bool coverage = false;  // the script calls the coverage counters
     std::string plan;       // coverage plan, JSON
+    std::string ruleLists;  // the tables written for ll calls, JSON (see RuleListFinder)
     std::vector<int32_t> statementHits;
     std::vector<int32_t> branchHits; // [true, false] per branch
     std::vector<int32_t> functionHits;
@@ -773,18 +774,157 @@ struct Instrumenter : AstVisitor
 };
 } // namespace
 
+// ---- Rule lists ----
+
+namespace
+{
+using namespace Luau;
+
+// The tables a script writes for its `ll.*` and `llcompat.*` calls, for
+// rezless to check the rule lists among them. A table counts if it is written
+// in the call, or held in a local that the script uses nowhere but as an
+// argument to `ll` functions. Each call is written as
+// {"fn":name,"args":[table or null, ...]}, and each table as its list items:
+// {"c":constant,"line":n} for a global's name, {"n":number} for a number or
+// boolean, {"s":1} for a string, and null for anything else.
+struct RuleListFinder : AstVisitor
+{
+    std::vector<AstExprCall*> calls;
+    std::unordered_map<AstLocal*, AstExprTable*> tables;
+    std::unordered_map<AstLocal*, int> uses;
+    std::unordered_map<AstLocal*, int> llUses;
+
+    static bool isLl(AstExpr* func)
+    {
+        auto* index = func->as<AstExprIndexName>();
+        auto* global = index ? index->expr->as<AstExprGlobal>() : nullptr;
+        return global && (strcmp(global->name.value, "ll") == 0 || strcmp(global->name.value, "llcompat") == 0);
+    }
+
+    bool visit(AstStatLocal* local) override
+    {
+        for (size_t i = 0; i < local->vars.size && i < local->values.size; i++)
+            if (auto* table = local->values.data[i]->as<AstExprTable>())
+                tables[local->vars.data[i]] = table;
+        return true;
+    }
+
+    bool visit(AstExprLocal* ref) override
+    {
+        uses[ref->local]++;
+        return true;
+    }
+
+    bool visit(AstExprCall* call) override
+    {
+        if (!call->self && isLl(call->func))
+        {
+            calls.push_back(call);
+            for (AstExpr* arg : call->args)
+                if (auto* ref = arg->as<AstExprLocal>())
+                    llUses[ref->local]++;
+        }
+        return true;
+    }
+
+    AstExprTable* table(AstExpr* arg)
+    {
+        if (auto* table = arg->as<AstExprTable>())
+            return table;
+        auto* ref = arg->as<AstExprLocal>();
+        if (!ref)
+            return nullptr;
+        auto found = tables.find(ref->local);
+        return found != tables.end() && uses[ref->local] == llUses[ref->local] ? found->second : nullptr;
+    }
+
+    static std::string item(AstExpr* value)
+    {
+        while (auto* group = value->as<AstExprGroup>())
+            value = group->expr;
+        if (auto* global = value->as<AstExprGlobal>())
+            return std::string("{\"c\":\"") + global->name.value + "\",\"line\":" + std::to_string(value->location.begin.line + 1) + "}";
+        double sign = 1;
+        if (auto* unary = value->as<AstExprUnary>(); unary && unary->op == AstExprUnary::Minus)
+            value = unary->expr, sign = -1;
+        if (auto* number = value->as<AstExprConstantNumber>())
+        {
+            char buf[32];
+            snprintf(buf, sizeof(buf), "%.17g", sign * number->value);
+            return std::string("{\"n\":") + buf + "}";
+        }
+        if (sign < 0)
+            return "null";
+        if (auto* boolean = value->as<AstExprConstantBool>())
+            return boolean->value ? "{\"n\":1}" : "{\"n\":0}";
+        if (value->is<AstExprConstantString>())
+            return "{\"s\":1}";
+        return "null";
+    }
+
+    std::string json()
+    {
+        std::string out = "[";
+        for (AstExprCall* call : calls)
+        {
+            std::string args;
+            bool any = false;
+            for (AstExpr* arg : call->args)
+            {
+                if (!args.empty())
+                    args += ",";
+                AstExprTable* found = table(arg);
+                if (!found)
+                {
+                    args += "null";
+                    continue;
+                }
+                any = true;
+                std::string items;
+                for (const AstExprTable::Item& entry : found->items)
+                {
+                    if (entry.kind != AstExprTable::Item::List)
+                        continue;
+                    if (!items.empty())
+                        items += ",";
+                    items += item(entry.value);
+                }
+                args += "[" + items + "]";
+            }
+            if (!any)
+                continue;
+            if (out.size() > 1)
+                out += ",";
+            out += std::string("{\"fn\":\"") + call->func->as<AstExprIndexName>()->index.value + "\",\"args\":[" + args + "]}";
+        }
+        return out + "]";
+    }
+};
+} // namespace
+
+RZ_EXPORT const char* rz_rule_lists(RzScript* s)
+{
+    return s->ruleLists.c_str();
+}
+
+RZ_EXPORT int rz_rule_lists_len(RzScript* s)
+{
+    return (int)s->ruleLists.size();
+}
+
 // ---- Loading ----
 
 // Compile `source` and load it as the script's main chunk on a new sandboxed
 // thread, ready for rz_resume. Returns 0, or 1 with the error in rz_string.
-static int load(RzScript* s, const char* name, const char* source, int sourceLen, int coverage);
+// `flags`: 1 instruments the script for coverage, 2 finds its rule lists.
+static int load(RzScript* s, const char* name, const char* source, int sourceLen, int coverage, int ruleLists);
 
-RZ_EXPORT int rz_load(RzScript* s, const char* name, const char* source, int sourceLen, int coverage)
+RZ_EXPORT int rz_load(RzScript* s, const char* name, const char* source, int sourceLen, int flags)
 {
     try
     {
-        s->coverage = coverage != 0;
-        return load(s, name, source, sourceLen, coverage);
+        s->coverage = (flags & 1) != 0;
+        return load(s, name, source, sourceLen, flags & 1, flags & 2);
     }
     catch (std::exception& e)
     {
@@ -793,7 +933,7 @@ RZ_EXPORT int rz_load(RzScript* s, const char* name, const char* source, int sou
     }
 }
 
-static int load(RzScript* s, const char* name, const char* source, int sourceLen, int coverage)
+static int load(RzScript* s, const char* name, const char* source, int sourceLen, int coverage, int ruleLists)
 {
     lua_State* GL = s->GL;
     if (coverage)
@@ -821,6 +961,12 @@ static int load(RzScript* s, const char* name, const char* source, int sourceLen
         const auto& e = parsed.errors.front();
         s->scratch = std::string(name) + ":" + std::to_string(e.getLocation().begin.line + 1) + ": " + e.getMessage();
         return 1;
+    }
+    if (ruleLists)
+    {
+        RuleListFinder finder;
+        parsed.root->visit(&finder);
+        s->ruleLists = finder.json();
     }
     if (coverage)
     {

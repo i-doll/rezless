@@ -98,6 +98,9 @@ interface ParsedOptions {
   bodyMaxLengthAt: number
 }
 
+/** How many values the HTTP_* option `code` reads. */
+export const httpOptionParams = (code: number): number => (code === HTTP_CUSTOM_HEADER ? 2 : 1)
+
 function parseOptions(raw: ReadonlyArray<LslValue>): ParsedOptions {
   const out: ParsedOptions = {
     method: 'GET',

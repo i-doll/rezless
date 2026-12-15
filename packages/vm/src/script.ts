@@ -78,6 +78,7 @@ import type { Experience } from './experience.js'
 import type { ExperienceRequestEntry } from './builtins/experience.js'
 import { grantExperience } from './builtins/experience.js'
 import { SluaEngine, WRAPPED } from './slua/engine.js'
+import type { SluaRuleListCall } from './slua/engine.js'
 import { SluaCoverage, sluaCoverageAs } from './slua/coverage.js'
 import { invokeBuiltin } from './dispatch.js'
 import type { Journal } from './dispatch.js'
@@ -87,6 +88,8 @@ import type { BuiltinSpec } from './generated/functions.js'
 import { LslParseError, parse } from '@rezless/parser'
 import { flood, FLOOD, ownerErrorText } from './builtins/debug.js'
 import { sayToOwner } from './builtins/chat.js'
+import { ruleListArg, swallowedRuleMessage, swallowedRules } from './rule-lists.js'
+import type { SwallowedRule, SwallowedRules } from './rule-lists.js'
 
 /** Signature of an unlisted function that a test provides through `script.mock`. */
 export interface FunctionSignature {
@@ -172,6 +175,15 @@ export interface ScriptOptions {
    */
   readonly stubs?: 'allow' | 'warn' | 'throw'
   /**
+   * What happens when a rule list passed to a function such as
+   * llSetPrimitiveParams or llRezObjectWithParams holds one of that
+   * function's own rule constants where a rule reads a value, as when a rule
+   * is missing a value: 'warn' (default) warns once per call, 'allow' says
+   * nothing, 'throw' fails the call (SLua: the load). The script still runs as
+   * Second Life runs it.
+   */
+  readonly swallowedRules?: SwallowedRules
+  /**
    * Set true to crash the script with a Stack-Heap Collision when it outgrows
    * its memory limit, as Second Life does. Default false: memory is still
    * measured, but the script keeps running. Defaults to the world's setting.
@@ -206,6 +218,10 @@ export class Script {
   rezHeld = false
   private readonly stubs: 'allow' | 'warn' | 'throw'
   private readonly warnedStubs = new Set<string>()
+  private readonly swallowedRulesMode: SwallowedRules
+  private readonly warnedRuleLists = new WeakSet<object>()
+  /** Whether the script checks its rule lists, keeping track of which list elements it wrote as constants. */
+  readonly checksRuleLists: boolean
   /** Per-script clock facade (timer state + time reference). */
   readonly clockView: ScriptClockView
   readonly host: Prim
@@ -421,6 +437,8 @@ export class Script {
     this.functions = options.functions ?? {}
     this.invalidPrograms = invalidPrograms(ast, this.functions)
     this.stubs = options.stubs ?? 'allow'
+    this.swallowedRulesMode = options.swallowedRules ?? 'warn'
+    this.checksRuleLists = this.swallowedRulesMode !== 'allow'
     this.handlersByState = indexHandlers(ast)
     if (!this.handlersByState.has('default')) {
       throw new Error('LSL script has no default state')
@@ -430,7 +448,8 @@ export class Script {
     if (sluaSource !== undefined) {
       // SLua scripts get 128 KiB (Executor/src/Script.cpp).
       this.state.memory.limit = SLUA_MEMORY_LIMIT
-      const engine = this.newSluaEngine()
+      const engine = this.newSluaEngine(this.checksRuleLists)
+      for (const call of engine.ruleListCalls) this.checkSluaRuleList(call)
       if (options.coverage) {
         const collector = new SluaCoverage(engine.plan, filename, source)
         collector.attach(engine)
@@ -1107,6 +1126,15 @@ export class Script {
       this.warnedStubs.add(name)
       console.warn(message)
     }
+  }
+
+  /** Internal: called with the rule constants a call's rule list reads as values; `site` is the call. */
+  reportSwallowedRules(fn: string, found: ReadonlyArray<SwallowedRule>, site: object): void {
+    if (found.length === 0 || this.warnedRuleLists.has(site)) return
+    const messages = found.map((f) => swallowedRuleMessage(fn, this.state.filename, f))
+    if (this.swallowedRulesMode === 'throw') throw new Error(messages[0])
+    this.warnedRuleLists.add(site)
+    for (const message of messages) console.warn(message)
   }
 
   /** Read a global variable's current value. White-box hook for tests. */
@@ -1997,7 +2025,18 @@ export class Script {
   }
 
   /** A new SLua VM for this script, replacing any it had. */
-  private newSluaEngine(): SluaEngine {
+  /** Report each rule constant the rule list an SLua `ll` call is written with reads as a value. */
+  private checkSluaRuleList(call: SluaRuleListCall): void {
+    const fn = `ll${call.fn}`
+    const arg = ruleListArg(fn)
+    const items = arg === undefined ? undefined : call.args[arg]
+    if (!items) return
+    const values = items.map((item) => (item === null ? undefined : 'c' in item ? own(CONSTANT_TABLE, item.c)?.value : 'n' in item ? item.n : ''))
+    const written = items.map((item) => (item !== null && 'c' in item ? { name: item.c, line: item.line } : undefined))
+    this.reportSwallowedRules(fn, swallowedRules(fn, values, written), call)
+  }
+
+  private newSluaEngine(findRuleLists = false): SluaEngine {
     const engine = new SluaEngine(
       {
         call: (name, args, passed) => this.sluaCall(name, args, passed),
@@ -2027,6 +2066,7 @@ export class Script {
       this.sluaSource!,
       this.options.coverage ?? false,
       this.memoryLimitSetting ? this.state.memory.limit : 0,
+      findRuleLists,
     )
     this.slua = engine
     this.sluaUnseeded = true

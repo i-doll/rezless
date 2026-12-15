@@ -7,6 +7,7 @@
  *   - constants_table.ts — CONSTANT_TABLE keyed by name with LslType tags
  *   - functions.ts       — BUILTIN_SPECS metadata array for every function
  *   - events.ts          — EVENT_SPECS + EventPayloads mapped type for every event
+ *   - rule-families.ts   — RULE_FAMILIES: the rule constants of each list a function reads as rules
  *
  * And under packages/parser/src/generated/:
  *   - event-names.ts — EVENT_NAMES set; event names are reserved words in LSL
@@ -28,7 +29,10 @@ const PARSER_OUT_DIR = resolve(ROOT, 'packages/parser/src/generated')
 // ---- YAML loading ----
 
 type RawArguments = Array<
-  Record<string, { type: string; 'index-semantics'?: boolean; 'bool-semantics'?: boolean; 'slua-type'?: string }>
+  Record<
+    string,
+    { type: string; 'index-semantics'?: boolean; 'bool-semantics'?: boolean; 'slua-type'?: string; 'param-semantics'?: string }
+  >
 >
 
 interface RawFunction {
@@ -88,6 +92,7 @@ interface RawConstant {
   type: string
   value?: string | number
   deprecated?: unknown
+  'member-of'?: string[]
 }
 
 interface RawDefs {
@@ -415,6 +420,26 @@ ${names.map((n) => `  ${JSON.stringify(n)},`).join('\n')}
 `
 }
 
+/** The constants of each group a function's list argument names as its rules (`param-semantics`), by group. */
+function emitRuleFamilies(defs: RawDefs): string {
+  const families = new Set(
+    Object.values(defs.functions).flatMap((f) =>
+      (f.arguments ?? []).flatMap((a) => Object.values(a).flatMap((p) => p['param-semantics'] ?? [])),
+    ),
+  )
+  const lines = [...families].sort().map((family) => {
+    const names = Object.entries(defs.constants)
+      .filter(([, c]) => c['member-of']?.includes(family))
+      .map(([name]) => name)
+      .sort()
+    return `  ${family}: [${names.map((n) => JSON.stringify(n)).join(', ')}],`
+  })
+  return `${HEADER}export const RULE_FAMILIES: Readonly<Record<string, ReadonlyArray<string>>> = {
+${lines.join('\n')}
+}
+`
+}
+
 // ---- Main ----
 
 function main(): void {
@@ -430,6 +455,7 @@ function main(): void {
   writeFileSync(resolve(OUT_DIR, 'constants_table.ts'), tableTs)
   writeFileSync(resolve(OUT_DIR, 'functions.ts'), functionsTs)
   writeFileSync(resolve(OUT_DIR, 'events.ts'), eventsTs)
+  writeFileSync(resolve(OUT_DIR, 'rule-families.ts'), emitRuleFamilies(defs))
   writeFileSync(resolve(PARSER_OUT_DIR, 'event-names.ts'), emitEventNames(defs))
 
   const functions = Object.keys(defs.functions).length

@@ -46,6 +46,15 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   mocks one, the mock answers it and rezless logs the call, as in LSL. Its
   `ctx.callOriginal` runs SLua's own function, which reads a whole number in
   a list as a float, as a direct call does.
+* **Rule lists**: the [`swallowedRules`](api.md#rule-lists) check reads the
+  tables a script writes for its `ll` and `llcompat` calls when the script
+  loads, so it warns once per call, and `'throw'` fails the load. It follows a
+  table written in the call, or kept in a local that the script uses only as
+  an argument to `ll` functions. It does not follow a table the script changes,
+  fills in later, passes to another function, keeps in a global or a table
+  field, or gets back from a function. Within a table it stops at a rule, or a
+  `PRIM_TYPE` shape, that comes from a variable or a call, since only the
+  running script knows its value.
 * **`math.random`**: each copy of a script draws its own sequence, seeded
   from `randomSeed` (by default the prim's key and the script's name), and
   each reset or rez starts a new one. `math.randomseed` does nothing, as in

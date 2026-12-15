@@ -91,6 +91,15 @@ export class SluaRuntimeError extends RuntimeError {
   }
 }
 
+/** A list item of a table an SLua script wrote for an `ll` call: a global's name, a number or boolean, a string, or something else. */
+export type SluaTableItem = { readonly c: string; readonly line: number } | { readonly n: number } | { readonly s: 1 } | null
+
+/** An `ll` call an SLua script writes, with the list items of each argument that is a table it can follow (else null). */
+export interface SluaRuleListCall {
+  readonly fn: string
+  readonly args: ReadonlyArray<ReadonlyArray<SluaTableItem> | null>
+}
+
 /** One coverage plan entry from the instrumenter. */
 interface PlanEntryBase {
   readonly id: number
@@ -150,7 +159,7 @@ interface Exports {
   _initialize(): void
   rz_new(): number
   rz_add_ll(s: number, name: number, fn: number, mode: number): void
-  rz_load(s: number, name: number, source: number, len: number, coverage: number): number
+  rz_load(s: number, name: number, source: number, len: number, flags: number): number
   rz_event_thread(s: number, event: number): number
   rz_main_thread(s: number): number
   rz_instance_thread(s: number): number
@@ -164,6 +173,8 @@ interface Exports {
   rz_used_memory(s: number): number
   rz_plan(s: number): number
   rz_plan_len(s: number): number
+  rz_rule_lists(s: number): number
+  rz_rule_lists_len(s: number): number
   rz_hits(s: number, kind: number): number
   rz_request_break(s: number): void
   rz_set_memory_limit(s: number, limit: number): void
@@ -293,6 +304,8 @@ export class SluaEngine {
   private depth = 0
   private readonly handlerCounts = new Map<string, number>()
   readonly plan: ReadonlyArray<SluaPlanEntry>
+  /** The tables the script writes for its `ll` calls, when the engine was asked to find them. */
+  readonly ruleListCalls: ReadonlyArray<SluaRuleListCall>
   private readonly hitLengths: readonly [number, number, number]
 
   constructor(
@@ -301,6 +314,7 @@ export class SluaEngine {
     source: string,
     coverage: boolean,
     private memoryLimit = 0,
+    findRuleLists = false,
   ) {
     let x!: Exports
     const view = () => new DataView(x.memory.buffer)
@@ -382,10 +396,13 @@ export class SluaEngine {
     mem[sourcePtr + bytes.length] = 0
     mem.set(nameBytes, namePtr)
     mem[namePtr + nameBytes.length] = 0
-    if (x.rz_load(this.s, namePtr, sourcePtr, bytes.length, coverage ? 1 : 0) !== 0) {
+    if (x.rz_load(this.s, namePtr, sourcePtr, bytes.length, (coverage ? 1 : 0) | (findRuleLists ? 2 : 0)) !== 0) {
       // A script never sees its own compile error, so this one names the file.
       throw new SluaCompileError(this.scratch().replace(COMPILE_ERROR_CHUNK, () => name))
     }
+    this.ruleListCalls = findRuleLists
+      ? (JSON.parse(this.readUtf8(x.rz_rule_lists(this.s), x.rz_rule_lists_len(this.s))) as SluaRuleListCall[])
+      : []
     this.plan = coverage ? (JSON.parse(this.readUtf8(x.rz_plan(this.s), x.rz_plan_len(this.s))) as SluaPlanEntry[]) : []
     this.hitLengths = [
       this.plan.filter((p) => p.t === 's').length,

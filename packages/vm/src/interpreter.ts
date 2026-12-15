@@ -27,7 +27,9 @@ import type { Journal } from './dispatch.js'
 import type { EvalResult, LslType, LslValue, Vector, Rotation } from './values/types.js'
 import { defaultEvalFor, isVector, isRotation, rot, toFloat32, toFloat32Value, vec } from './values/types.js'
 import { coerce } from './values/coerce.js'
-import { scriptList } from './values/list-types.js'
+import { markWrittenConstants, scriptList, writtenConstantsOf } from './values/list-types.js'
+import { ruleListArg, swallowedRules } from './rule-lists.js'
+import type { WrittenConstant } from './rule-lists.js'
 import { applyBinary, applyUnary, reduceCompound, truthy } from './values/ops.js'
 import { boxedMap } from './values/nan.js'
 import { Env, stored } from './env.js'
@@ -587,7 +589,29 @@ function* evalListLiteral(ctx: InterpreterContext, env: Env, e: ListLiteral): Ex
     boxedMap(elements, (r) => r.value),
     elements.map((r) => r.type),
   )
+  if (ctx.script.checksRuleLists) {
+    const constants = writtenConstants(e)
+    if (constants) markWrittenConstants(list, constants)
+  }
   return { type: 'list', value: writtenList(list) }
+}
+
+const constantsByLiteral = new WeakMap<ListLiteral, ReadonlyArray<WrittenConstant | undefined> | null>()
+
+/** The elements of a list literal written as the name of a constant, or null if none are. */
+function writtenConstants(e: ListLiteral): ReadonlyArray<WrittenConstant | undefined> | null {
+  let constants = constantsByLiteral.get(e)
+  if (constants === undefined) {
+    const found = e.elements.map(writtenConstant)
+    constants = found.some((c) => c !== undefined) ? found : null
+    constantsByLiteral.set(e, constants)
+  }
+  return constants
+}
+
+/** The constant an expression names, if it is one written on its own. Scripts can't declare a variable with a constant's name. */
+function writtenConstant(e: Expression): WrittenConstant | undefined {
+  return e.kind === 'Identifier' && Object.hasOwn(CONSTANT_TABLE, e.name) ? { name: e.name, line: e.loc.line } : undefined
 }
 
 function* evalBinary(ctx: InterpreterContext, env: Env, e: BinaryExpression): Exec<EvalResult> {
@@ -603,7 +627,20 @@ function* evalBinary(ctx: InterpreterContext, env: Env, e: BinaryExpression): Ex
   // An integer constant that meets a float is converted at compile time, to float32.
   if (left.type === 'integer' && right.type === 'float' && isFoldedConstant(e.left, false)) left = toFloatConstant(left)
   if (right.type === 'integer' && left.type === 'float' && isFoldedConstant(e.right, false)) right = toFloatConstant(right)
-  return applyBinary(e.operator, left, right)
+  const result = applyBinary(e.operator, left, right)
+  if (ctx.script.checksRuleLists && result.type === 'list' && (left.type !== 'list' || right.type !== 'list')) {
+    markAddedConstant(result.value as ReadonlyArray<LslValue>, left.type === 'list' ? e.right : e.left, left.type !== 'list')
+  }
+  return result
+}
+
+/** Mark the element a constant added to a list became: the first when it was added on the left, else the last. */
+function markAddedConstant(list: ReadonlyArray<LslValue>, operand: Expression, first: boolean): void {
+  const constant = writtenConstant(operand)
+  if (!constant) return
+  const constants = [...(writtenConstantsOf(list) ?? list.map(() => undefined))]
+  constants[first ? 0 : list.length - 1] = constant
+  markWrittenConstants(list, constants)
 }
 
 /**
@@ -729,6 +766,15 @@ function* evalUpdate(ctx: InterpreterContext, env: Env, e: UpdateExpression): Ex
   return e.prefix ? assigned : current
 }
 
+/** Report each rule constant the rule list of a call reads as a value. */
+function checkRuleList(ctx: InterpreterContext, call: CallExpression, args: ReadonlyArray<LslValue>): void {
+  const arg = ruleListArg(call.callee)
+  if (arg === undefined) return
+  const list = args[arg] as ReadonlyArray<LslValue>
+  const constants = writtenConstantsOf(list)
+  if (constants) ctx.script.reportSwallowedRules(call.callee, swallowedRules(call.callee, list, constants), call)
+}
+
 function* evalCall(ctx: InterpreterContext, env: Env, call: CallExpression): Exec<EvalResult> {
   // Evaluate args eagerly (matches LSL semantics).
   const evalArgs: EvalResult[] = []
@@ -745,6 +791,7 @@ function* evalCall(ctx: InterpreterContext, env: Env, call: CallExpression): Exe
       ? toFloat32(r.value as number)
       : r.value,
   )
+  if (ctx.script.checksRuleLists) checkRuleList(ctx, call, rawArgs)
   const result = yield* callBuiltin({ state: ctx.state, mocks: ctx.mocks, script: ctx.script }, call.callee, rawArgs, ctx.journal)
   const returnType = (spec?.returnType ?? declared?.returns ?? 'void') as LslType
   if (returnType === 'void') return { type: 'void', value: 0 }
