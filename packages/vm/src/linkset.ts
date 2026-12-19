@@ -711,9 +711,10 @@ export class Linkset {
 
   /**
    * Detach into inventory, preserving script state and the remembered point. A wearer logging
-   * off takes it with no attach event.
+   * off takes it with no attach event. `region` is the wearer's region, given when the wearer has
+   * already left the world's avatars.
    */
-  detachFromAvatar(loggingOff = false): void {
+  detachFromAvatar(loggingOff = false, region = this.region): void {
     if (!this.attachment) return
     retainRlvAttachment(this)
     for (const avatar of this.world?.avatars ?? []) avatar.viewer.session.detached(this)
@@ -721,7 +722,6 @@ export class Linkset {
     for (const prim of this.prims) prim.scriptedCameras.clear()
     this.deleteAfterDetach = this.attachment.temporary
     if (this.allScripts().length) noteDetaching(this, this.attachment.avatar)
-    const region = this.region
     this.attachment = null
     this.leavePeers()
     this.removeOrphans(region)
@@ -1023,17 +1023,20 @@ export class Linkset {
     if (index >= 0) this.peers.splice(index, 1)
   }
 
-  /** @internal A worn object's wearer is leaving its region: what it rezzed there that dies on no rezzer goes. */
-  leftRegion() {
-    this.removeOrphans()
+  /**
+   * @internal A worn object's wearer is leaving its region: what it rezzed there that dies on no
+   * rezzer goes, except `carrier`, the seat taking the wearer along.
+   */
+  leftRegion(carrier?: Linkset) {
+    this.removeOrphans(this.region, carrier)
   }
 
   /**
    * Delete the objects this one rezzed with STATUS_DIE_ON_NO_REZZER set in the region it is leaving,
    * as it goes or crosses into another region. Those in other regions stay.
    */
-  private removeOrphans(region = this.region) {
-    const orphans = this.peers.filter(l => l.rez?.rezzer.linkset === this && l.region === region && (l.prims[0]!.statusFlags & STATUS_DIE_ON_NO_REZZER))
+  private removeOrphans(region = this.region, carrier?: Linkset) {
+    const orphans = this.peers.filter(l => l !== carrier && l.rez?.rezzer.linkset === this && l.region === region && (l.prims[0]!.statusFlags & STATUS_DIE_ON_NO_REZZER))
     for (const orphan of orphans) orphan.orphaned()
   }
 

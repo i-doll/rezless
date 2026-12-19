@@ -1017,7 +1017,7 @@ export class World {
     if (!departures) this.departures.set(avatar, departures = new Map())
     departures.set(avatar.region, { info, animation, until: this.clock.now + 200, position: { ...avatar.position }, rotation: { ...avatar.rotation } })
     this.leave(avatar, avatar.region, to)
-    for (const worn of this.linksets) if (!worn.dead && worn.attachment?.avatar.toLowerCase() === avatar.key.toLowerCase()) worn.leftRegion()
+    for (const worn of this.linksets) if (!worn.dead && worn.attachment?.avatar.toLowerCase() === avatar.key.toLowerCase()) worn.leftRegion(avatar.sittingOn?.linkset ?? undefined)
   }
 
   /**
@@ -1104,7 +1104,7 @@ export class World {
     if (arrival) avatar.info |= arrival.bits
     for (const state of [this.arrivals, this.landings, this.flyingSits, this.departures, this.lingering, this.avatarCameras]) state.delete(avatar)
     const worn = this.linksets.filter(l => !l.dead && l.attachment?.avatar.toLowerCase() === avatar.key.toLowerCase())
-    for (const linkset of worn) linkset.detachFromAvatar(true)
+    for (const linkset of worn) linkset.detachFromAvatar(true, avatar.region)
     const outfit = (this.outfits.get(avatar) ?? []).concat(worn.filter(l => !l.dead).map(linkset => ({ linkset, point: linkset.savedAttachmentPoint })))
     this.outfits.set(avatar, outfit)
     return true

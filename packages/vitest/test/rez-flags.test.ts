@@ -228,8 +228,19 @@ it.each([['the worn rezzer is detached', false], ['the wearer logs off', true]])
   f.rezzer.scripts['rezzer']!.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
   const child = f.world.linksets.find(l => l !== f.rezzer.linkset)!
   expect(child.region).toBe('north region')
-  f.rezzer.linkset.detachFromAvatar(loggingOff)
+  if (loggingOff) f.world.logOffAvatar(f.avatar)
+  else f.rezzer.linkset.detachFromAvatar()
   expect(child.dead).toBe(true)
+})
+
+// The rezzer goes with its wearer, so a seat it rezzed that carries the wearer into another region stays.
+it('keeps a die-on-no-rezzer seat that carries the wearer of its rezzer into another region', async () => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER, C.REZ_FLAG_DIE_ON_NO_REZZER], undefined, true)
+  const [seat, left] = f.children as [Linkset, Linkset]
+  f.world.sitAvatar(f.avatar, seat.prims[0]!)
+  seat.moveToRegion('north region', { x: 100, y: 2, z: 30 })
+  expect([seat.dead, left.dead]).toEqual([false, true])
+  expect([f.avatar.region, f.rezzer.linkset.region]).toEqual(['north region', 'north region'])
 })
 
 // In-world (Aditi, SLua Tideland and SLua Tombolo to its north, server 2026-12-10.48634407012,
