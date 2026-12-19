@@ -721,9 +721,10 @@ export class Linkset {
     for (const prim of this.prims) prim.scriptedCameras.clear()
     this.deleteAfterDetach = this.attachment.temporary
     if (this.allScripts().length) noteDetaching(this, this.attachment.avatar)
+    const region = this.region
     this.attachment = null
     this.leavePeers()
-    this.removeOrphans()
+    this.removeOrphans(region)
     // A detached object leaves region queries and recurring timers; attach runs from the shared queue.
     for (const script of this.allScripts()) {
       script.clockView.pauseForInventory()
@@ -900,6 +901,7 @@ export class Linkset {
     this.crossing?.()
     this.crossing = undefined
     for (const avatar of this.sitters()) this.world!.carryAvatar(avatar, name)
+    this.removeOrphans()
     this.rezRegion = name
     const root = this.prims[0]!, from = root.params.position
     root.keyframedMotion?.moveBy({ x: position.x - from.x, y: position.y - from.y, z: position.z - from.z })
@@ -1021,9 +1023,17 @@ export class Linkset {
     if (index >= 0) this.peers.splice(index, 1)
   }
 
-  /** Delete the objects this one rezzed with STATUS_DIE_ON_NO_REZZER set, after it has gone. */
-  private removeOrphans() {
-    const orphans = this.peers.filter(l => l.rez?.rezzer.linkset === this && (l.prims[0]!.statusFlags & STATUS_DIE_ON_NO_REZZER))
+  /** @internal A worn object's wearer is leaving its region: what it rezzed there that dies on no rezzer goes. */
+  leftRegion() {
+    this.removeOrphans()
+  }
+
+  /**
+   * Delete the objects this one rezzed with STATUS_DIE_ON_NO_REZZER set in the region it is leaving,
+   * as it goes or crosses into another region. Those in other regions stay.
+   */
+  private removeOrphans(region = this.region) {
+    const orphans = this.peers.filter(l => l.rez?.rezzer.linkset === this && l.region === region && (l.prims[0]!.statusFlags & STATUS_DIE_ON_NO_REZZER))
     for (const orphan of orphans) orphan.orphaned()
   }
 
