@@ -1017,7 +1017,8 @@ export class World {
     if (!departures) this.departures.set(avatar, departures = new Map())
     departures.set(avatar.region, { info, animation, until: this.clock.now + 200, position: { ...avatar.position }, rotation: { ...avatar.rotation } })
     this.leave(avatar, avatar.region, to)
-    for (const worn of this.linksets) if (!worn.dead && worn.attachment?.avatar.toLowerCase() === avatar.key.toLowerCase()) worn.leftRegion(avatar.sittingOn?.linkset ?? undefined)
+    const worn = this.linksets.filter(l => !l.dead && l.attachment?.avatar.toLowerCase() === avatar.key.toLowerCase())
+    for (const linkset of worn) linkset.leftRegion(avatar.sittingOn?.linkset ?? undefined)
   }
 
   /**

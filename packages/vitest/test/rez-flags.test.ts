@@ -233,6 +233,31 @@ it.each([['the worn rezzer is detached', false], ['the wearer logs off', true]])
   expect(child.dead).toBe(true)
 })
 
+it('deletes the die-on-no-rezzer children of every worn rezzer when their wearer teleports', async () => {
+  const onCommand = 'default { link_message(integer s, integer n, string m, key id) { REZ } }'
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER], onCommand, true)
+  const rez = (l: Linkset) => l.allScripts()[0]!.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
+  const first = f.rezzer.linkset
+  rez(first)
+  const early = f.world.linksets.at(-1)!
+  const second = (await loadLinkset({ owner: OWNER, world: f.world, region: 'rez region', position: { x: 100, y: 100, z: 30 }, prims: [{
+    name: 'second', inventory: [first.prims[0]!.inventory.find(i => i.name === 'payload')!],
+    scripts: [{ name: 'rezzer', source: { source: onCommand.replace('REZ', `llRezObjectWithParams("payload", [REZ_FLAGS, ${C.REZ_FLAG_DIE_ON_NO_REZZER}]);`) } }],
+  }] })).linkset
+  second.attachToAvatar(OWNER, C.ATTACH_LHAND)
+  early.moveToRegion('north region', { x: 100, y: 2, z: 30 })
+  for (const worn of [first, second]) {
+    worn.detachFromAvatar()
+    worn.attachToAvatar(OWNER, C.ATTACH_CHEST)
+  }
+  rez(second)
+  const late = f.world.linksets.at(-1)!
+  early.moveToRegion('rez region', { x: 100, y: 254, z: 30 })
+  expect(f.world.linksets.indexOf(early)).toBeLessThan(f.world.linksets.indexOf(first))
+  expect(f.world.teleportAvatar(f.avatar, { x: 100, y: 266, z: 30 })).toBe(true)
+  expect([early.dead, late.dead]).toEqual([true, true])
+})
+
 // The rezzer goes with its wearer, so a seat it rezzed that carries the wearer into another region stays.
 it('keeps a die-on-no-rezzer seat that carries the wearer of its rezzer into another region', async () => {
   const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER, C.REZ_FLAG_DIE_ON_NO_REZZER], undefined, true)
