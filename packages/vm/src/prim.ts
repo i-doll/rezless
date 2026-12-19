@@ -114,6 +114,7 @@ export class Prim {
   readonly inventory: InventoryItem[] = []
   readonly params: PrimParams = defaultPrimParams()
   /** The object's STATUS_* bits when this prim is its root. */
+  // oxlint-disable-next-line no-unused-private-class-members -- read through this.#root
   private objectStatus = STATUS_ROTATE_X | STATUS_ROTATE_Y | STATUS_ROTATE_Z
   /** llSetStatus / PRIM_PHYSICS / PRIM_PHANTOM bitfield, shared at the root. */
   get statusFlags(): number { return this.#root.objectStatus }
@@ -134,6 +135,7 @@ export class Prim {
   collisionFilter: CollisionFilter = { name: '', key: NULL_KEY, accept: true }
   collisionSound: CollisionSound | null = null
   /** The object's llVolumeDetect setting when this prim is its root. */
+  // oxlint-disable-next-line no-unused-private-class-members -- read through this.#root
   private objectVolumeDetect = false
   get volumeDetect(): boolean { return this.#root.objectVolumeDetect }
   set volumeDetect(value: boolean) { this.#root.objectVolumeDetect = value }
