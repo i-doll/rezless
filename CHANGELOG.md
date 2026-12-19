@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.18.0](https://github.com/i-doll/rezless/compare/v0.17.0...v0.18.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **vm:** An object rezzed with REZ_FLAG_DIE_ON_NO_REZZER, or marked with STATUS_DIE_ON_NO_REZZER, is now deleted when its rezzer, or the avatar wearing its rezzer, goes into another region, and only when the object is in the region its rezzer left. Before, rezless kept such an object when its rezzer or the rezzer's wearer changed region, and deleted it wherever it was when its rezzer died, was taken or was detached.
+
+### Bug Fixes
+
+* **vm:** delete die-on-no-rezzer objects only in the region their rezzer leaves ([#969](https://github.com/i-doll/rezless/issues/969)) ([8a32ae2](https://github.com/i-doll/rezless/commit/8a32ae2c5cb52dc62183b87110e63ae739970074))
+
 ## [0.17.0](https://github.com/i-doll/rezless/compare/v0.16.0...v0.17.0) (2026-12-15)
 
 
