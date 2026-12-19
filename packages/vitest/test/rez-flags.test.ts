@@ -32,6 +32,7 @@ const die = (f: Awaited<ReturnType<typeof fixture>>) =>
 async function fixture(rezzes: number[], rezzerSource = DIES, wear = false, noCopy = false) {
   const world = new World()
   world.addRegion('rez region', { x: 0, y: 0 })
+  world.addRegion('north region', { x: 0, y: 256 })
   const avatar = world.addAvatar({ key: OWNER, username: 'owner', region: 'rez region', position: { x: 100, y: 100, z: 30 } })
   const payload = (await loadLinkset({ prims: [{ name: 'payload', scripts: [{ name: 'child', source: { source: CHILD } }] }] })).linkset
   const item = makeInventoryItem({ name: 'payload', type: InventoryType.OBJECT })
@@ -173,9 +174,12 @@ it('clears and ignores the die-on-no-rezzer status in a worn object', async () =
   expect([alive(f.world, worn), alive(f.world, ground)]).toEqual([true, false])
 })
 
-// https://wiki.secondlife.com/wiki/STATUS_DIE_ON_NO_REZZER: a no-copy object goes back to its
-// owner's inventory instead of being deleted. Not measured in-world: the probe avatar can't make its
-// own objects no-copy, so this needs a second avatar to hand one over.
+// In-world (Aditi, SLua Tideland, server 2026-12-10.48634407012, 2026-12-19, two runs each with an
+// LSL and an SLua rezzer): an object holding a no-copy notecard from another avatar was taken into a
+// no-copy item and put in a rezzer, which rezzed it with REZ_FLAG_DIE_ON_NO_REZZER, leaving no
+// object in its contents. The child read the status 1. When the rezzer called llDie the child left
+// the region and came back as an item in its owner's Lost And Found folder, with the message that
+// the object had been returned there.
 it('returns a no-copy die-on-no-rezzer child to its owner when its rezzer dies', async () => {
   const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER], DIES, false, true)
   const child = f.children[0]!
@@ -196,13 +200,114 @@ it('clears the die-on-no-rezzer status in a duplicate', async () => {
   expect([f.children[0]!.dead, copy.dead]).toEqual([true, false])
 })
 
-// https://wiki.secondlife.com/wiki/STATUS_DIE_ON_NO_REZZER: the object is deleted when its rezzer
-// logs out. Not measured in-world: watching the children after a logout takes a second avatar, and
-// only one probe avatar may be used on the main grid.
+// In-world (Aditi, SLua Tideland, server 2026-12-10.48634407012, 2026-12-19, two runs each with an
+// LSL and an SLua rezzer): a rezzer worn on the chest rezzed a flagged and an unflagged child, and
+// its wearer logged out. An object of another avatar polling llGetObjectDetails saw the flagged
+// child go and the other stay. The rezzer was still worn at the next login.
 it('deletes die-on-no-rezzer children when the wearer of their rezzer logs off', async () => {
   const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER, 0], undefined, true)
   f.rezzer.linkset.detachFromAvatar(true)
   expect(f.scripts.map(s => alive(f.world, s))).toEqual([false, true])
+})
+
+// In-world (Aditi, SLua Tideland, server 2026-12-10.48634407012, 2026-12-19, two runs each with an
+// LSL and an SLua rezzer): a rezzer worn on the chest rezzed a flagged and an unflagged child, and
+// its wearer teleported to SLua Tombolo and back. An object in SLua Tideland polling
+// llGetObjectDetails saw the flagged child go while the wearer was away; the other stayed.
+it('deletes die-on-no-rezzer children when the wearer of their rezzer teleports to another region', async () => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER, 0], undefined, true)
+  expect(f.world.teleportAvatar(f.avatar, { x: 100, y: 266, z: 30 })).toBe(true)
+  expect(f.rezzer.linkset.region).toBe('north region')
+  expect(f.scripts.map(s => alive(f.world, s))).toEqual([false, true])
+})
+
+// The wearer's region is the one a worn rezzer leaves when it is detached or its wearer logs off.
+it.each([['the worn rezzer is detached', false], ['the wearer logs off', true]])('deletes die-on-no-rezzer children in the region the wearer moved to when %s', async (_, loggingOff) => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER], 'default { link_message(integer s, integer n, string m, key id) { REZ } }', true)
+  f.world.relocateAvatar(f.avatar, 'north region', { x: 100, y: 100, z: 30 })
+  f.rezzer.scripts['rezzer']!.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
+  const child = f.world.linksets.find(l => l !== f.rezzer.linkset)!
+  expect(child.region).toBe('north region')
+  if (loggingOff) f.world.logOffAvatar(f.avatar)
+  else f.rezzer.linkset.detachFromAvatar()
+  expect(child.dead).toBe(true)
+})
+
+it('deletes the die-on-no-rezzer children of every worn rezzer when their wearer teleports', async () => {
+  const onCommand = 'default { link_message(integer s, integer n, string m, key id) { REZ } }'
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER], onCommand, true)
+  const rez = (l: Linkset) => l.allScripts()[0]!.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
+  const first = f.rezzer.linkset
+  rez(first)
+  const early = f.world.linksets.at(-1)!
+  const second = (await loadLinkset({ owner: OWNER, world: f.world, region: 'rez region', position: { x: 100, y: 100, z: 30 }, prims: [{
+    name: 'second', inventory: [first.prims[0]!.inventory.find(i => i.name === 'payload')!],
+    scripts: [{ name: 'rezzer', source: { source: onCommand.replace('REZ', `llRezObjectWithParams("payload", [REZ_FLAGS, ${C.REZ_FLAG_DIE_ON_NO_REZZER}]);`) } }],
+  }] })).linkset
+  second.attachToAvatar(OWNER, C.ATTACH_LHAND)
+  early.moveToRegion('north region', { x: 100, y: 2, z: 30 })
+  for (const worn of [first, second]) {
+    worn.detachFromAvatar()
+    worn.attachToAvatar(OWNER, C.ATTACH_CHEST)
+  }
+  rez(second)
+  const late = f.world.linksets.at(-1)!
+  early.moveToRegion('rez region', { x: 100, y: 254, z: 30 })
+  expect(f.world.linksets.indexOf(early)).toBeLessThan(f.world.linksets.indexOf(first))
+  expect(f.world.teleportAvatar(f.avatar, { x: 100, y: 266, z: 30 })).toBe(true)
+  expect([early.dead, late.dead]).toEqual([true, true])
+})
+
+// The rezzer goes with its wearer, so a seat it rezzed that carries the wearer into another region stays.
+it('keeps a die-on-no-rezzer seat that carries the wearer of its rezzer into another region', async () => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER, C.REZ_FLAG_DIE_ON_NO_REZZER], undefined, true)
+  const [seat, left] = f.children as [Linkset, Linkset]
+  f.world.sitAvatar(f.avatar, seat.prims[0]!)
+  seat.moveToRegion('north region', { x: 100, y: 2, z: 30 })
+  expect([seat.dead, left.dead]).toEqual([false, true])
+  expect([f.avatar.region, f.rezzer.linkset.region]).toEqual(['north region', 'north region'])
+})
+
+// In-world (Aditi, SLua Tideland and SLua Tombolo to its north, server 2026-12-10.48634407012,
+// 2026-12-19, two runs each with an LSL and an SLua rezzer and child): a rezzer rezzed two flagged
+// children and an unflagged one, then moved itself into SLua Tombolo with llSetRegionPos. An object
+// in SLua Tideland polling llGetObjectDetails saw both flagged children go as the rezzer left; the
+// unflagged one stayed. The rezzer came back with llSetRegionPos.
+it('deletes die-on-no-rezzer children left behind when their rezzer crosses into another region', async () => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER, 0, C.REZ_FLAG_DIE_ON_NO_REZZER],
+    'default { state_entry() { REZ } link_message(integer s, integer n, string m, key id) { llSetRegionPos(<100, 258, 30>); } }')
+  f.rezzer.scripts['rezzer']!.fire('link_message', { sender_num: 1, num: 0, str: '', id: '' })
+  f.rezzer.linkset.advanceTime(1000)
+  expect(f.rezzer.linkset.region).toBe('north region')
+  expect(f.scripts.map(s => alive(f.world, s))).toEqual([false, true, false])
+})
+
+// In-world (same regions and runs): a flagged child moved itself into SLua Tombolo with
+// llSetRegionPos and back. It still read the status 1 there and back home, with the same
+// OBJECT_REZZER_KEY, and was gone when its rezzer then called llDie.
+it('keeps a die-on-no-rezzer child that crosses into another region and back', async () => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER])
+  const child = f.children[0]!
+  child.moveToRegion('north region', { x: 100, y: 2, z: 30 })
+  expect(alive(f.world, f.scripts[0]!)).toBe(true)
+  child.moveToRegion('rez region', { x: 100, y: 254, z: 30 })
+  expect(child.prims[0]!.statusFlags & C.STATUS_DIE_ON_NO_REZZER).toBe(C.STATUS_DIE_ON_NO_REZZER)
+  die(f)
+  expect(alive(f.world, f.scripts[0]!)).toBe(false)
+})
+
+// In-world (same regions and runs): a flagged child moved itself into SLua Tombolo, and its rezzer
+// called llDie in SLua Tideland while the child was away. The child came back, still read the status
+// 1 with the dead rezzer's OBJECT_REZZER_KEY, and stayed.
+it('keeps a die-on-no-rezzer child that is in another region when its rezzer dies', async () => {
+  const f = await fixture([C.REZ_FLAG_DIE_ON_NO_REZZER])
+  const child = f.children[0]!
+  child.moveToRegion('north region', { x: 100, y: 2, z: 30 })
+  die(f)
+  expect(alive(f.world, f.scripts[0]!)).toBe(true)
+  child.moveToRegion('rez region', { x: 100, y: 254, z: 30 })
+  expect(child.prims[0]!.statusFlags & C.STATUS_DIE_ON_NO_REZZER).toBe(C.STATUS_DIE_ON_NO_REZZER)
+  expect(alive(f.world, f.scripts[0]!)).toBe(true)
 })
 
 // In-world: a script in the child prim of a two-prim object rezzed a flagged child, whose

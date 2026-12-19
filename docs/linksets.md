@@ -276,13 +276,17 @@ other, and on a rezzer or an object it rezzed hides their collisions with each
 other. An object rezzed by a child prim stays family with the old root, with the
 root's objects, and with that prim after unlinking that prim. A hidden collision
 deletes nothing.
-When an object's rezzer dies, is taken or detached, or its wearer logs off,
-rezless deletes any copyable object rezzed with `REZ_FLAG_DIE_ON_NO_REZZER` or
-marked with `STATUS_DIE_ON_NO_REZZER`. rezless returns a no-copy object to its
-owner's inventory instead and adds it to `world.returnedLinksets`. A script
-reset keeps the status. Taking the object and rezzing it again, duplicating it,
-or wearing it clears the status, and a worn object cannot set it. `llGetStatus`
-reads this bit before every other flag in a mask.
+When an object's rezzer dies, is taken or detached, or goes into another
+region, or the rezzer's wearer logs off or goes into another region, rezless
+deletes any copyable object the rezzer rezzed with `REZ_FLAG_DIE_ON_NO_REZZER`,
+or marked with `STATUS_DIE_ON_NO_REZZER`, that is in the region the rezzer left.
+Such objects in other regions stay, also when they come back later. An object
+that crosses into another region and back keeps the status and its rezzer.
+rezless returns a no-copy object to its owner's inventory instead, as Second
+Life does to the Lost And Found folder, and adds it to `world.returnedLinksets`.
+A script reset keeps the status. Taking the object and rezzing it again,
+duplicating it, or wearing it clears the status, and a worn object cannot set
+it. `llGetStatus` reads this bit before every other flag in a mask.
 Temporary objects expire after exactly 60 seconds of virtual time, without
 simulator cleanup jitter. Clearing temporary status cancels expiry; re-enabling
 it starts a new countdown. Setting it true again keeps the current deadline.

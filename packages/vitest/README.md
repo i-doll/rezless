@@ -541,8 +541,11 @@ root's objects and with that prim after the prim is unlinked. A hidden collision
 deletes nothing.
 An object rezzed with `REZ_FLAG_DIE_ON_NO_REZZER`, or one that sets
 `STATUS_DIE_ON_NO_REZZER`, is deleted when the object that rezzed it dies, is
-taken or is detached, or its wearer logs off. A no-copy one goes back to its
-owner's inventory instead and is listed in `world.returnedLinksets`. A script
+taken or detached, or goes into another region, or that object's wearer logs
+off or goes into another region, as long as it is in the region its rezzer
+left. One in another region at that moment stays. A no-copy one goes back to
+its owner's inventory (the Lost And Found folder in Second Life) instead and is
+listed in `world.returnedLinksets`. A script
 reset keeps the status. Taking the object and rezzing it again, duplicating it
 or wearing it clears it, and a worn object can't set it.
 `llGetStatus` reads this bit before every other flag in a mask.
