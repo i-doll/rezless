@@ -337,7 +337,7 @@ Double-tapping a direction key runs only when a viewer setting allows it, and th
 - **`flyAvatar`** presses the Fly button if the avatar walks and waits until the take-off ends. It turns to face `to`, then holds forward and up or down together, letting go of each so the avatar coasts to a hover at `to`. A key only takes effect at the next frame, so the avatar stops within about 0.25 m of `to` across and 0.4 m up or down. It never aims below the ground or a solid object under `to`.
 - **`jumpAvatar`** waits until the avatar stands still, then taps up for 0.1 s, short of the hold that flies, and resolves once the avatar stands again.
 
-A helper throws at once if the avatar isn't in the world, sits, holds keys already or is on another helper's move. Its promise rejects if the avatar can't fly or jump, for example under an RLV `@fly` or `@jump` restriction or, for a jump, while it flies. It also rejects, letting go of its keys, if the avatar sits down, is teleported or logs off during the move. Before it starts, a helper waits until a turn made by hand has played out.
+A helper throws at once if the avatar isn't in the world, sits, holds keys already or is on another helper's move. Its promise rejects if the avatar can't fly or jump, for example under an RLV `@fly` or `@jump` restriction or, for a jump, while it flies. It also rejects if, during the move, the avatar sits down, is teleported or logs off, or takes off or stops flying against the move. It lets go of its keys first, and turns always-run off again if it turned it on. Before it starts, a helper waits until a turn made by hand has played out.
 
 ## Avatar animations
 

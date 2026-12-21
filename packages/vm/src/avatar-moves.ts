@@ -25,6 +25,8 @@ interface Move {
   after(ms: number, next: () => void): void
   /** Run `next` once `ready` holds, checking every frame. */
   when(ready: () => boolean, next: () => void): void
+  /** From now on, end the move with `reason` as soon as `holds` stops holding. */
+  require(holds: () => boolean, reason: string): void
   /** Run `cleanup` when the move ends, however it ends. */
   finally(cleanup: () => void): void
   readonly done: () => void
@@ -49,10 +51,12 @@ function play(world: World, avatar: WorldAvatar, name: string, start: (move: Mov
     let ended = false
     const own = new Set<MovementKey>()
     const cleanups: (() => void)[] = []
+    const requirements: { holds: () => boolean, reason: string }[] = []
     const target = { get dead() { return ended } }
     const run = (step: () => void) => {
-      if (!world.avatars.includes(avatar)) return move.fail(new Error(`${name}: the avatar left the world`))
       if (avatar.info & AGENT_SITTING) return move.fail(new Error(`${name}: the avatar sat down`))
+      const broken = requirements.find(r => !r.holds())
+      if (broken) return move.fail(new Error(`${name}: the avatar ${broken.reason}`))
       step()
     }
     const end = () => {
@@ -77,6 +81,7 @@ function play(world: World, avatar: WorldAvatar, name: string, start: (move: Mov
         const check = () => ready() ? next() : move.after(FRAME_MS, check)
         move.after(FRAME_MS, check)
       },
+      require(holds, reason) { requirements.push({ holds, reason }) },
       finally(cleanup) { cleanups.push(cleanup) },
       done() { end(); resolve() },
       fail(error) {
@@ -86,7 +91,7 @@ function play(world: World, avatar: WorldAvatar, name: string, start: (move: Mov
       },
     }
     moving.set(avatar, reason => move.fail(new Error(`${name}: the avatar ${reason}`)))
-    // Check every frame, so a logoff or a sit ends the move at once.
+    // Check every frame, so a sit or a broken requirement ends the move at once.
     const watch = () => move.after(FRAME_MS, watch)
     watch()
     run(() => start(move))
@@ -103,7 +108,9 @@ function standing(world: World, avatar: WorldAvatar): boolean {
 }
 
 function hovering(world: World, avatar: WorldAvatar): boolean {
-  return !!(avatar.info & AGENT_FLYING) && still(avatar) && !turning(avatar) && world.locomotion(avatar) === 'Hovering'
+  // An avatar that flies with no state recorded reads "Hovering".
+  const state = world.locomotion(avatar)
+  return !!(avatar.info & AGENT_FLYING) && still(avatar) && !turning(avatar) && (state === undefined || state === 'Hovering')
 }
 
 /** Where the avatar faces, flat. */
@@ -178,6 +185,7 @@ export function walkAvatar(world: World, avatar: WorldAvatar, to: Vector, opts: 
       turnToward(world, avatar, to, move, walk)
     }
     if (avatar.info & AGENT_FLYING) world.setFlying(avatar, false)
+    move.require(() => !(avatar.info & AGENT_FLYING), 'took off')
     if (standing(world, avatar)) go()
     else move.when(() => standing(world, avatar), go)
   })
@@ -230,6 +238,7 @@ export function flyAvatar(world: World, avatar: WorldAvatar, to: Vector): Promis
       const action = world.setFlying(avatar, true)
       if (!action.allowed) return move.fail(new Error(`flyAvatar: the avatar cannot fly (${action.reason})`))
     }
+    move.require(() => !!(avatar.info & AGENT_FLYING), 'stopped flying')
     move.when(() => hovering(world, avatar), go)
   })
 }
@@ -237,6 +246,7 @@ export function flyAvatar(world: World, avatar: WorldAvatar, to: Vector): Promis
 export function jumpAvatar(world: World, avatar: WorldAvatar): Promise<void> {
   return play(world, avatar, 'jumpAvatar', move => {
     if (avatar.info & AGENT_FLYING) return move.fail(new Error('jumpAvatar: the avatar is flying'))
+    move.require(() => !(avatar.info & AGENT_FLYING), 'took off')
     const jump = () => {
       move.hold(['up'])
       if (world.locomotion(avatar) !== 'PreJumping') return move.fail(new Error('jumpAvatar: the avatar cannot jump'))

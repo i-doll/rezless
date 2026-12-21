@@ -1204,6 +1204,7 @@ export class World {
   logOffAvatar(avatar: WorldAvatar): boolean {
     const index = this.avatars.indexOf(avatar)
     if (index < 0) return false
+    moveInterrupted(avatar, 'logged off')
     this.avatars.splice(index, 1)
     this.offline.push(avatar)
     this.logons.delete(avatar)

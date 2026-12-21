@@ -315,6 +315,19 @@ describe('world.flyAvatar', () => {
     expect(f.read()[0]).toBe('Hovering')
   })
 
+  it('flies an avatar that was added already flying', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: 22, water: 20 })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'flyer', position: v(100, 100, 40), info: AGENT_FLYING })
+    const { linkset } = await loadLinkset({ world, region: 'home', owner: OWNER, position: v(100, 101, GROUND), prims: [{}] })
+    const to = v(110, 100, 50)
+    const done = world.flyAvatar(avatar, to)
+    linkset.advanceTime(8000)
+    await done
+    expect(flat(avatar.position, to)).toBeLessThan(0.25)
+    expect(Math.abs(avatar.position.z - to.z)).toBeLessThan(0.4)
+  })
+
   it('presses nothing when it already hovers at the target', async () => {
     const f = await fixture()
     const up = f.world.flyAvatar(f.avatar, v(100, 100, 40))
@@ -426,12 +439,48 @@ describe('move helpers and the avatar', () => {
     expect(f.avatar.info & AGENT_ALWAYS_RUN).toBe(0)
   })
 
-  it('reject when the avatar logs off during the move', async () => {
+  it('reject and turn always-run off again when the avatar logs off during the move', async () => {
     const f = await fixture()
-    const done = f.world.walkAvatar(f.avatar, v(120, 100, 0))
+    const done = f.world.walkAvatar(f.avatar, v(120, 100, 0), { run: true })
     f.linkset.advanceTime(1000)
     expect(f.world.logOffAvatar(f.avatar)).toBe(true)
-    f.linkset.advanceTime(100)
-    await expect(done).rejects.toThrow(/left the world/)
+    await expect(done).rejects.toThrow(/logged off/)
+    expect(f.avatar.info & AGENT_ALWAYS_RUN).toBe(0)
+    expect(f.world.logOnAvatar(f.avatar)).toBeTruthy()
+    const walked = f.world.walkAvatar(f.avatar, v(f.avatar.position.x + 5, f.avatar.position.y, 0))
+    f.linkset.advanceTime(10)
+    expect(f.world.locomotion(f.avatar)).not.toBe('Running')
+    f.linkset.advanceTime(5000)
+    await walked
+  })
+
+  it('reject when flying stops during a flight', async () => {
+    const f = await fixture()
+    const done = f.world.flyAvatar(f.avatar, v(100, 140, 60))
+    f.linkset.advanceTime(2500)
+    f.world.setFlying(f.avatar, false)
+    f.linkset.advanceTime(50)
+    await expect(done).rejects.toThrow(/stopped flying/)
+    expect(f.world.heldKeys(f.avatar)).toEqual([])
+    f.linkset.advanceTime(10_000)
+    const walked = f.world.walkAvatar(f.avatar, v(100, 110, 0))
+    f.linkset.advanceTime(10_000)
+    await walked
+  })
+
+  it('reject when the avatar takes off during a walk or a jump', async () => {
+    const f = await fixture()
+    const walked = f.world.walkAvatar(f.avatar, v(120, 100, 0))
+    f.linkset.advanceTime(1000)
+    f.world.setFlying(f.avatar, true)
+    f.linkset.advanceTime(50)
+    await expect(walked).rejects.toThrow(/took off/)
+    f.world.setFlying(f.avatar, false)
+    f.linkset.advanceTime(10_000)
+    const jumped = f.world.jumpAvatar(f.avatar)
+    f.linkset.advanceTime(300)
+    f.world.setFlying(f.avatar, true)
+    f.linkset.advanceTime(50)
+    await expect(jumped).rejects.toThrow(/took off/)
   })
 })
