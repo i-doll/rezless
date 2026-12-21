@@ -13,6 +13,7 @@ import type { Script } from '../src/index.js'
 // SLua Tideland, Firestorm RLVa 2.4.2, 2026-12-21).
 
 const OWNER = '00000000-0000-4000-8000-000000000981'
+const OTHER = '00000000-0000-4000-8000-000000000982'
 const SLEEP = 'f2bed5f9-9d44-39af-b0cd-257b2a17fe40'
 const DANCE1 = 'b68a3d7c-de9e-fc87-eec8-543d787e5b0d'
 const STAND = '2408fe9e-df1d-1d7d-f4ff-1384fa7b350f'
@@ -28,6 +29,7 @@ default {
     else if (m == "rlv") llOwnerSay("@detachme=force");
     else if (m == "die") llDie();
     else if (m == "stop") llStopAnimation("sleep");
+    else if (llGetSubString(m, 0, 4) == "other") llRequestPermissions((key)llGetSubString(m, 6, -1), PERMISSION_TRIGGER_ANIMATION);
     else llStartAnimation(m);
   }
 }`
@@ -221,6 +223,21 @@ describe('animations a worn object started', () => {
     a.linkset.detachFromAvatar()
     f.wait(1000)
     expect(f.playing()).toContain(DANCE1)
+  })
+
+  // Not measured: it needs a second avatar to grant the permission. Modelled as a detach.
+  it('stop on another avatar when the wearer logs off', async () => {
+    const f = await fixture()
+    f.world.addAvatar({ region: 'home', key: OTHER, username: 'other', position: { x: 103, y: 100, z: 23 } })
+    const { script } = await f.object({ point: 6 })
+    f.send(script, `other ${OTHER}`)
+    script.grantPermissions()
+    f.send(script, 'sleep')
+    f.wait(100)
+    expect(f.logger.getPlayingAnimations(OTHER)).toContain(SLEEP)
+    expect(f.world.logOffAvatar(f.avatar)).toBe(true)
+    f.wait(1000)
+    expect(f.logger.getPlayingAnimations(OTHER)).not.toContain(SLEEP)
   })
 
   // In-world: after a logout and login the worn probes attached again with their permissions,

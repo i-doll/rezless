@@ -723,7 +723,7 @@ export class Linkset {
     for (const prim of this.prims) prim.scriptedCameras.clear()
     this.deleteAfterDetach = this.attachment.temporary
     if (this.allScripts().length) noteDetaching(this, this.attachment.avatar)
-    if (!loggingOff) stopAnimationsFrom(this)
+    stopAnimationsFrom(this)
     this.attachment = null
     this.leavePeers()
     this.removeOrphans(region)
