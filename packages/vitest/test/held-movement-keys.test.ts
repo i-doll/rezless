@@ -254,6 +254,182 @@ describe('walking by held keys', () => {
   })
 })
 
+describe('settling after a walk back or sideways', () => {
+  const TURNLEFT = '56e0ba0d-4a9f-7f27-6117-32f2ebbf6135'
+  const heading = (avatar: { rotation: { x: number, y: number, z: number, s: number } }) => {
+    const q = avatar.rotation
+    return Math.atan2(2 * (q.s * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)) * 180 / Math.PI
+  }
+
+  // In-world (2026-12-21, LSL and SLua loggers worn together, no AO, logging every frame): back
+  // held 2 s, eight runs -> on release "Walking" while it slowed and "Standing" 0.42-0.49 s after
+  // the release; then "Turning Left" or "Turning Right" with turnleft or turnright playing in place
+  // of the stand, from 0.60-0.62 s after the release for 0.75-0.80 s, then "Standing". The flags
+  // read no AGENT_WALKING through it and the avatar stayed put, its heading moving 1.9-3.7° in the
+  // first 0.1-0.2 s of the window. The direction varied between runs (five read Left, three Right;
+  // the issue's runs read Left); rezless shows "Turning Left" and a 1.9° turn to the left.
+  it('reads "Turning Left" for 0.8 s once a back-walk has stopped', async () => {
+    const f = await fixture()
+    f.hold('back')
+    f.at(2000)
+    f.release()
+    f.at(2500)
+    const { anim, pos } = f.read()
+    expect(anim).toBe('Standing')
+    expect(heading(f.avatar)).toBe(0)
+    f.at(2650)
+    let r = f.read()
+    expect(r.anim).toBe('Turning Left')
+    expect(r.info & AGENT_WALKING).toBe(0)
+    expect(r.vel).toEqual(v(0, 0, 0))
+    expect(f.script.getPlayingAnimations(OWNER)).toContain(TURNLEFT)
+    expect(heading(f.avatar)).toBeCloseTo(1.9, 5)
+    f.at(3350)
+    r = f.read()
+    expect(r.anim).toBe('Turning Left')
+    expect(r.pos).toEqual(pos)
+    f.at(3450)
+    expect(f.read().anim).toBe('Standing')
+    expect(f.script.getPlayingAnimations(OWNER)).not.toContain(TURNLEFT)
+    expect(heading(f.avatar)).toBeCloseTo(1.9, 5)
+  })
+
+  // In-world: left, right, back and left, back and right, back with always-run on, and down and
+  // back held 2 s -> the same turning window after each stop, one run each. Forward alone (three
+  // runs) and a flying back-move showed none.
+  it('settles the same way after a walk left, right, diagonally back, running or crouched', async () => {
+    for (const keys of [['left'], ['right'], ['back', 'left'], ['back', 'right'], ['down', 'back']] as MovementKey[][]) {
+      const f = await fixture()
+      f.hold(...keys)
+      f.at(2000)
+      f.release()
+      f.at(2800)
+      expect(f.read().anim, keys.join('+')).toBe('Turning Left')
+      f.at(3500)
+      expect(f.read().anim, keys.join('+')).toBe('Standing')
+    }
+    const f = await fixture()
+    expect(f.world.attemptAvatarMovement(f.avatar, 'alwaysrun').allowed).toBe(true)
+    f.hold('back')
+    f.at(2000)
+    f.release()
+    f.at(2800)
+    const r = f.read()
+    expect(r.anim).toBe('Turning Left')
+    expect(r.info & AGENT_ALWAYS_RUN).toBe(AGENT_ALWAYS_RUN)
+  })
+
+  it('does not settle after a forward walk or a flight', async () => {
+    const f = await fixture()
+    f.hold('forward')
+    f.at(2000)
+    f.release()
+    for (const ms of [2500, 2800, 3200]) {
+      f.at(ms)
+      expect(f.read().anim).toBe('Standing')
+    }
+    expect(heading(f.avatar)).toBe(0)
+    f.world.setFlying(f.avatar, true)
+    f.at(5000)
+    f.hold('back')
+    f.at(7000)
+    f.release()
+    f.at(12000)
+    expect(f.read().anim).toBe('Hovering')
+    expect(heading(f.avatar)).toBe(0)
+  })
+
+  // In-world: with every movement control taken (accept and pass_on TRUE), two runs -> the back
+  // press and release edges only; no control event during the window.
+  it('sends no control event during the window', async () => {
+    const f = await fixture()
+    f.hold('back')
+    f.at(1000)
+    f.release()
+    f.at(1100)
+    const before = controls(f.script).length
+    f.at(1800)
+    expect(f.read().anim).toBe('Turning Left')
+    f.at(3000)
+    expect(controls(f.script).length).toBe(before)
+  })
+
+  // In-world: back pressed again 0.2 s into the window -> "Walking" at once; the window that
+  // followed that walk ended as any other. Forward pressed before the window began -> no window
+  // before the forward walk.
+  it('ends the window when a key goes down', async () => {
+    const f = await fixture()
+    f.hold('back')
+    f.at(2000)
+    f.release()
+    f.at(2800)
+    expect(f.read().anim).toBe('Turning Left')
+    f.hold('back')
+    f.at(2850)
+    expect(f.read().anim).toBe('Walking')
+    f.release()
+    f.at(3500)
+    expect(f.read().anim).toBe('Turning Left')
+    f.at(4400)
+    expect(f.read().anim).toBe('Standing')
+    expect(heading(f.avatar)).toBeCloseTo(3.8, 5)
+    f.hold('back')
+    f.at(5000)
+    f.release()
+    f.at(5500)
+    f.hold('turnLeft')
+    f.at(5650)
+    expect(f.read().anim).toBe('Standing')
+    expect(heading(f.avatar)).toBeCloseTo(3.8, 5)
+  })
+
+  it('gives way to a flight, a held turning key and a teleport', async () => {
+    const f = await fixture()
+    f.hold('back')
+    f.at(2000)
+    f.release()
+    f.at(2800)
+    expect(f.read().anim).toBe('Turning Left')
+    f.world.setFlying(f.avatar, true)
+    f.after(100)
+    expect(f.read().anim).toBe('Hovering Up')
+    f.after(2000)
+    expect(f.read().anim).toBe('Hovering')
+
+    const g = await fixture()
+    g.hold('back', 'turnRight')
+    g.at(1000)
+    g.release('back')
+    g.at(1800)
+    expect(g.read().anim).toBe('Turning Right')
+    expect(heading(g.avatar)).toBeCloseTo(-109.26, 1)
+
+    const h = await fixture()
+    h.hold('back')
+    h.at(2000)
+    h.release()
+    h.at(2300)
+    h.world.relocateAvatar(h.avatar, 'home', v(120, 100, GROUND))
+    h.after(1500)
+    expect(h.read().anim).toBe('Standing')
+    expect(heading(h.avatar)).toBe(0)
+  })
+
+  it('lets the window play out before a move by goal starts', async () => {
+    const f = await fixture()
+    f.hold('back')
+    f.at(2000)
+    f.release()
+    f.at(2450)
+    expect(f.read().anim).toBe('Standing')
+    void f.world.jumpAvatar(f.avatar)
+    f.at(3000)
+    expect(f.read().anim).toBe('Turning Left')
+    f.at(3500)
+    expect(f.read().anim).toBe('PreJumping')
+  })
+})
+
 describe('crouching', () => {
   // In-world: down held 2 s on the ground -> "Crouching" with AGENT_CROUCHING at once, "Standing"
   // at once on release, the avatar never moving.
