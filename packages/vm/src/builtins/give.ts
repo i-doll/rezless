@@ -10,7 +10,7 @@ import { sayError } from './debug.js'
 import { isNonNullKey, isRuleInt, ownerCanModify, sameKey } from './helpers.js'
 import { isAgentInRegion } from './viewer.js'
 import { llRemoveInventory } from './inventory.js'
-import { captureRlvInventoryOffer } from '../rlv/offers.js'
+import { viewer } from '../viewer.js'
 
 /** An avatar offer or completed prim delivery. Items are snapshots of the transferred inventory. */
 export interface InventoryOffer {
@@ -59,7 +59,7 @@ function deliver(ctx: CallContext, kind: InventoryOffer['kind'], target: string,
     }
   }
   ctx.state.inventoryOffers.push({ kind, target, folder: prim ? null : folder, rootPath: [...rootPath], items: copies })
-  if (!prim && ctx.linkset.world) captureRlvInventoryOffer(ctx.linkset.world, ctx.state.inventoryOffers[ctx.state.inventoryOffers.length - 1]!)
+  if (!prim && ctx.linkset.world) viewer().inventoryOffered(ctx.linkset.world, ctx.state.inventoryOffers[ctx.state.inventoryOffers.length - 1]!)
   if (kind === 'inventory') for (const item of items) {
     if (!(item.permMask.owner & PERM_COPY)) llRemoveInventory(ctx, [item.name])
   }

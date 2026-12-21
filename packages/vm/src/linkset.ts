@@ -1,5 +1,4 @@
-import { deliverObjectReceivedChat } from './rlv/received.js'
-import { rekeyRlvAttachment, retainRlvAttachment } from './rlv/attachments.js'
+import { viewer } from './viewer.js'
 import { delaySensors, pauseSensors, resumeSensors } from './builtins/sensor.js'
 import { pauseTargets, resumeTargets } from './builtins/targets.js'
 import { flushDamageEvents } from './builtins/damage.js'
@@ -700,7 +699,7 @@ export class Linkset {
   private rekeyFromInventory(): void {
     const previous = this.prims.map(prim => prim.key)
     for (const prim of this.prims) prim.key = deterministicKey(`worn-again/${++wornAgain}`)
-    rekeyRlvAttachment(this, previous)
+    viewer().attachmentRekeyed(this, previous)
   }
 
   /**
@@ -718,7 +717,7 @@ export class Linkset {
    */
   detachFromAvatar(loggingOff = false, region = this.region): void {
     if (!this.attachment) return
-    retainRlvAttachment(this)
+    viewer().attachmentRetained(this)
     for (const avatar of this.world?.avatars ?? []) avatar.viewer.session.detached(this)
     // Detaching resets camera control even if the locking script already reset.
     for (const prim of this.prims) prim.scriptedCameras.clear()
@@ -1360,7 +1359,7 @@ export class Linkset {
    * A prim never hears its own chat.
    */
   routeChat(from: Prim, type: ChatType, channel: number, message: string, to?: string): void {
-    deliverObjectReceivedChat(this, from, type, channel, message, to)
+    viewer().objectChat(this, from, type, channel, message, to)
     const origin = this.globalPosition(from)
     const range = CHAT_RANGE[type] ?? 0
     const reaches = (linkset: Linkset, p: Prim): boolean => {

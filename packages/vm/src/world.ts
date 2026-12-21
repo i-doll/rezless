@@ -1,17 +1,16 @@
-import { attemptAvatarPay, attemptAvatarBuy, setObjectSale, type ObjectSale, type AvatarPayAction, type AvatarPayOptions, type AvatarBuyAction } from './rlv/pay.js'
-import { userChangeAvatarGroup, type AvatarGroup } from './rlv/group.js'
+import { viewer } from './viewer.js'
+import type { ObjectSale, AvatarPayAction, AvatarPayOptions, AvatarBuyAction } from './rlv/pay.js'
+import type { AvatarGroup } from './rlv/group.js'
 import { flyAvatar, jumpAvatar, moveInterrupted, walkAvatar, type WalkAvatarOptions } from './avatar-moves.js'
 import { flyingChanged, forgetMotion, heldKeys, holdKeys, releaseKeys, stopMotion, type MovementKey } from './avatar-motion.js'
-import { attemptAvatarMovement, type AvatarMovement, type AvatarMovementAction, type AvatarMovementState } from './rlv/movement.js'
-import { attemptAvatarDrop, attemptAvatarDuplicate, attemptAvatarEdit, attemptAvatarRez, attemptAvatarTake, type AvatarDropAction, type AvatarDuplicateAction, type AvatarEditAction, type AvatarRezAction, type AvatarTakeAction, type AvatarTakeOptions } from './rlv/edit.js'
-import { requestTeleport, respondTeleportRequest, type AvatarTeleportRequest, offerTeleport, respondTeleportOffer, type TeleportOffer, type TeleportOfferDecision } from './rlv/tpoffers.js'
-import { attemptUserTeleport, type UserTeleportAction } from './rlv/teleport.js'
-import { attemptAvatarTouch, type AvatarTouchAction, type AvatarTouchOptions } from './rlv/touch.js'
-import { playAvatarGesture, sendAvatarChat, type AvatarChatAction, type AvatarChatVolume, type AvatarGesture, type AvatarGestureAction } from './rlv/chat-actions.js'
-import { attemptAvatarIM, deliverAvatarReceivedIM, type AvatarIMAction } from './rlv/received.js'
-import { cancelPendingGroundSit, cancelPendingSit, cancelSeatRequests, groundSitAfterStand, returnStandtpAvatar, teleportPendingGroundSit, userSitAvatar, userSitAvatarOnGround, userStandAvatar } from './rlv/sit.js'
-import { canRlvEnterMouselook } from './rlv/camera.js'
-import { createViewerState, type ViewerConfig, type ViewerState } from './rlv/profiles.js'
+import type { AvatarMovement, AvatarMovementAction, AvatarMovementState } from './rlv/movement.js'
+import type { AvatarDropAction, AvatarDuplicateAction, AvatarEditAction, AvatarRezAction, AvatarTakeAction, AvatarTakeOptions } from './rlv/edit.js'
+import type { AvatarTeleportRequest, TeleportOffer, TeleportOfferDecision } from './rlv/tpoffers.js'
+import type { UserTeleportAction } from './rlv/teleport.js'
+import type { AvatarTouchAction, AvatarTouchOptions } from './rlv/touch.js'
+import type { AvatarChatAction, AvatarChatVolume, AvatarGesture, AvatarGestureAction } from './rlv/chat-actions.js'
+import type { AvatarIMAction } from './rlv/received.js'
+import type { ViewerConfig, ViewerState } from './rlv/profiles.js'
 import { conjugate, mulRotation, rotateVector } from './values/ops.js'
 import { deterministicKey } from './keys.js'
 import { defaultCamera, sitSpot, sitTargetSpot } from './sit-spot.js'
@@ -455,7 +454,7 @@ export class World {
 
   /** Play a prepared gesture, recording its outcome and any emitted chat. */
   playAvatarGesture(avatar: WorldAvatar, gesture: AvatarGesture): AvatarGestureAction {
-    return playAvatarGesture(this, avatar, gesture)
+    return viewer().gesture(this, avatar, gesture)
   }
 
   /**
@@ -464,62 +463,62 @@ export class World {
    * apply only through this action.
    */
   sendAvatarChat(avatar: WorldAvatar, channel: number, message: string, volume: AvatarChatVolume = 'say'): AvatarChatAction {
-    return sendAvatarChat(this, avatar, channel, message, volume)
+    return viewer().chat(this, avatar, channel, message, volume)
   }
 
   /** Deliver an online avatar IM; sender-side restrictions and automatic replies are separate. */
   sendAvatarIM(sender: WorldAvatar, recipient: string, message: string): void {
-    deliverAvatarReceivedIM(this, sender, recipient, message)
+    viewer().avatarIM(this, sender, recipient, message)
   }
 
   /** Inject a completed payment, subject to the payer's viewer restrictions. */
   attemptAvatarPay(avatar: WorldAvatar, target: Prim | WorldAvatar, amount: number, options?: AvatarPayOptions): AvatarPayAction {
-    return attemptAvatarPay(this, avatar, target, amount, options)
+    return viewer().pay(this, avatar, target, amount, options)
   }
 
   /** Capture a viewer purchase request against explicit object sale information. */
   attemptAvatarBuy(avatar: WorldAvatar, prim: Prim): AvatarBuyAction {
-    return attemptAvatarBuy(this, avatar, prim)
+    return viewer().buy(this, avatar, prim)
   }
 
   /** Supply or clear an object's simulator sale information. */
   setObjectSale(prim: Prim, sale: ObjectSale | null): void {
-    setObjectSale(this, prim, sale)
+    viewer().setSale(this, prim, sale)
   }
 
   /** Attempt an online avatar IM with sender restrictions and a frozen outcome. */
   attemptAvatarIM(sender: WorldAvatar, recipient: string, message: string): AvatarIMAction {
-    return attemptAvatarIM(this, sender, recipient, message)
+    return viewer().sendIM(this, sender, recipient, message)
   }
 
   /** Attempt a viewer-controlled touch of a specific prim. */
   attemptAvatarTouch(avatar: WorldAvatar, prim: Prim, options: AvatarTouchOptions = {}): AvatarTouchAction {
-    return attemptAvatarTouch(this, avatar, prim, options)
+    return viewer().touch(this, avatar, prim, options)
   }
 
   /** Open the editor for an existing object through viewer edit permissions. */
   attemptAvatarEdit(avatar: WorldAvatar, prim: Prim): AvatarEditAction {
-    return attemptAvatarEdit(this, avatar, prim)
+    return viewer().edit(this, avatar, prim)
   }
 
   /** Drop a saved inventory object into the current region. */
   attemptAvatarRez(avatar: WorldAvatar, itemId: string, position: Vector): AvatarRezAction {
-    return attemptAvatarRez(this, avatar, itemId, position)
+    return viewer().rez(this, avatar, itemId, position)
   }
 
   /** Take an object, or a copy of it, into the avatar's inventory as their viewer allows. */
   attemptAvatarTake(avatar: WorldAvatar, prim: Prim, options: AvatarTakeOptions = {}): AvatarTakeAction {
-    return attemptAvatarTake(this, avatar, prim, options)
+    return viewer().take(this, avatar, prim, options)
   }
 
   /** Drop a worn object to the ground as the avatar's viewer allows. */
   attemptAvatarDrop(avatar: WorldAvatar, linkset: Linkset, position?: Vector): AvatarDropAction {
-    return attemptAvatarDrop(this, avatar, linkset, position)
+    return viewer().drop(this, avatar, linkset, position)
   }
 
   /** Copy an object with the viewer's Duplicate as the avatar's viewer allows. */
   attemptAvatarDuplicate(avatar: WorldAvatar, prim: Prim, offset?: Vector, clicked?: Vector): AvatarDuplicateAction {
-    return attemptAvatarDuplicate(this, avatar, prim, offset, clicked)
+    return viewer().duplicate(this, avatar, prim, offset, clicked)
   }
 
   /**
@@ -575,13 +574,13 @@ export class World {
       info &= ~(AGENT_SITTING | AGENT_ON_OBJECT)
       if (avatar.standingRotation) rotation = avatar.standingRotation
       avatar.standingRotation = null
-      returnStandtpAvatar(world, avatar)
+      viewer().returnAfterStand(world, avatar)
     }
     const avatar: WorldAvatar = {
       ...entity,
       objectDetails: { ...opts.objectDetails },
       groups: (opts.groups ?? []).map(group => ({ ...group, ...(group.roles ? { roles: group.roles.map(role => ({ ...role })) } : {}) })),
-      viewer: createViewerState(opts.viewer),
+      viewer: viewer().createState(opts.viewer),
       username: opts.username.toLowerCase(),
       displayName: opts.displayName ?? opts.name ?? opts.username,
       size: { ...(opts.size ?? { x: 0.45, y: 0.6, z: 1.9 }) },
@@ -590,13 +589,13 @@ export class World {
         const flew = (value ^ info) & AGENT_FLYING
         const flyingSit = flew ? world.flyingSits.get(avatar) : undefined
         if (flyingSit) world.flyingSits.delete(avatar)
-        info = value & AGENT_MOUSELOOK && !canRlvEnterMouselook(avatar) ? value & ~AGENT_MOUSELOOK : value
+        info = value & AGENT_MOUSELOOK && !viewer().mayEnterMouselook(avatar) ? value & ~AGENT_MOUSELOOK : value
         if (flyingSit && !(value & AGENT_FLYING)) world.endFlyingSit(avatar, flyingSit)
         if (flew && !(value & AGENT_FLYING)) flyingChanged(world, avatar, false)
       },
       get position() { clearRemovedSeat(); return seat ? world.seatPosition(seat, seatOffset) : position },
       set position(value) {
-        cancelPendingSit(avatar)
+        viewer().cancelSit(avatar)
         const moved = !seat && (value.x !== position.x || value.y !== position.y || value.z !== position.z)
         position = value
         if (moved) wearerMoved(world, avatar)
@@ -608,7 +607,7 @@ export class World {
         if (turned) wearerMoved(world, avatar)
       },
       get region() { clearRemovedSeat(); return seat?.linkset?.region ?? region },
-      set region(value) { cancelPendingSit(avatar); region = value },
+      set region(value) { viewer().cancelSit(avatar); region = value },
       language: opts.language ?? '',
       visualParams: { ...opts.visualParams },
       friends: new Set(opts.friends?.map(key => key.toLowerCase())),
@@ -616,7 +615,7 @@ export class World {
       get sittingOrder() { return sittingOrder },
       get sittingOn() { clearRemovedSeat(); return seat },
       set sittingOn(value) {
-        cancelPendingSit(avatar)
+        viewer().cancelSit(avatar)
         const changingSeat = value !== seat && !!(info & AGENT_SITTING)
         const leaving = value !== seat
         if (leaving) world.sitTargetHolders.delete(avatar)
@@ -637,7 +636,7 @@ export class World {
         seat?.linkset?.recomputeLinkNumbers()
         if (seat && seat.linkset !== previous) seat.linkset?.recountScripts()
         sittingCamera = seat ? { eye: { ...seat.cameraEyeOffset }, at: { ...seat.cameraAtOffset } } : null
-        if (seat?.forceMouselook && canRlvEnterMouselook(avatar)) info |= AGENT_MOUSELOOK
+        if (seat?.forceMouselook && viewer().mayEnterMouselook(avatar)) info |= AGENT_MOUSELOOK
         const target = seat?.params.sitTarget
         // An avatar takes a sit target that nobody holds; on a taken one it sits where it would without one.
         const onTarget = !!seat && !!target?.enabled &&
@@ -658,7 +657,7 @@ export class World {
           showAt(rotation)
           queueTurn(seatOrientation)
         }
-        if (value && changingSeat && avatar.viewer.profile === 'rlv') returnStandtpAvatar(world, avatar)
+        if (value && changingSeat && avatar.viewer.profile === 'rlv') viewer().returnAfterStand(world, avatar)
       },
       get sitPlacement() {
         clearRemovedSeat()
@@ -707,22 +706,22 @@ export class World {
 
   /** Attempt a user active-group change, respecting viewer locks and membership. */
   userChangeAvatarGroup(avatar: WorldAvatar, key: string): boolean {
-    return userChangeAvatarGroup(avatar, key)
+    return viewer().changeGroup(avatar, key)
   }
 
   /** Attempt an explicit user sit with viewer restrictions and no issuer exemption. */
   userSitAvatar(avatar: WorldAvatar, prim: Prim, offset: Vector = ZERO_VECTOR): boolean {
-    return userSitAvatar(this, avatar, prim, offset)
+    return viewer().sit(this, avatar, prim, offset)
   }
 
   /** Attempt a ground sit from the viewer's own menu, as RLV restrictions allow. */
   userSitAvatarOnGround(avatar: WorldAvatar): boolean {
-    return userSitAvatarOnGround(this, avatar)
+    return viewer().sitOnGround(this, avatar)
   }
 
   /** Attempt a viewer movement input and record the deciding restrictions. */
   attemptAvatarMovement(avatar: WorldAvatar, action: AvatarMovement): AvatarMovementAction {
-    return attemptAvatarMovement(this, avatar, action)
+    return viewer().move(this, avatar, action)
   }
 
   /**
@@ -751,7 +750,7 @@ export class World {
    */
   setFlying(avatar: WorldAvatar, flying: boolean): AvatarMovementAction {
     const was = !!(avatar.info & AGENT_FLYING)
-    const action = attemptAvatarMovement(this, avatar, flying ? 'fly' : 'land')
+    const action = viewer().move(this, avatar, flying ? 'fly' : 'land')
     if (action.allowed && flying && !was) flyingChanged(this, avatar, true)
     return action
   }
@@ -818,14 +817,14 @@ export class World {
 
   /** Attempt an explicit user stand. Simulator seating uses standAvatar directly. */
   userStandAvatar(avatar: WorldAvatar): boolean {
-    return userStandAvatar(this, avatar)
+    return viewer().stand(this, avatar)
   }
 
   private readonly sitPlacements = new WeakMap<WorldAvatar, AvatarSitResponse>()
   private readonly sitResponses = new WeakMap<Prim, AvatarSitResponse | null>()
 
   /** Cancel a viewer sit autopilot, as a user Stop action would. */
-  cancelSitAutopilot(avatar: WorldAvatar): void { cancelPendingSit(avatar) }
+  cancelSitAutopilot(avatar: WorldAvatar): void { viewer().cancelSit(avatar) }
 
   /** Set simulator placement, refusal, or restore the default seating response. */
   setSitResponse(prim: Prim, response: AvatarSitResponse | null | undefined): void {
@@ -886,8 +885,8 @@ export class World {
   sitAvatar(avatar: WorldAvatar, prim: Prim, placement?: AvatarSitResponse): boolean {
     const linkset = prim.linkset
     if (!this.avatars.includes(avatar) || linkset?.world !== this || linkset.dead || linkset.attachment || avatar.region !== linkset.region) return false
-    cancelPendingSit(avatar)
-    cancelPendingGroundSit(avatar)
+    viewer().cancelSit(avatar)
+    viewer().cancelGroundSit(avatar)
     if (avatar.sittingOn === prim) return true
     const previous = avatar.sittingOn?.linkset
     if (placement) this.sitPlacements.set(avatar, placement)
@@ -951,9 +950,9 @@ export class World {
     if (previous) this.sitChanged(previous, late)
     if (sitting) {
       wearerMoved(this, avatar)
-      returnStandtpAvatar(this, avatar)
+      viewer().returnAfterStand(this, avatar)
     }
-    if (previous) groundSitAfterStand(this, avatar)
+    if (previous) viewer().stoodUp(this, avatar)
   }
 
   /**
@@ -1211,8 +1210,8 @@ export class World {
     this.onlineByKey.set(avatar.key.toLowerCase(), false)
     // Ending the session first keeps the stand below from queueing RLV returns to the seat or ground.
     avatar.viewer.session.reset()
-    cancelPendingSit(avatar)
-    cancelPendingGroundSit(avatar)
+    viewer().cancelSit(avatar)
+    viewer().cancelGroundSit(avatar)
     this.unseat(avatar, null)
     regionAnimations(this.clock, avatar.region).delete(avatar.key.toLowerCase())
     const arrival = this.arrivals.get(avatar)
@@ -1364,32 +1363,32 @@ export class World {
 
   /** Request an offer to teleport to another avatar. */
   requestTeleport(requester: WorldAvatar, recipient: WorldAvatar): AvatarTeleportRequest {
-    return requestTeleport(this, requester, recipient)
+    return viewer().requestTeleport(this, requester, recipient)
   }
 
   /** Accept a pending request by sending an offer, or decline it. */
   respondTeleportRequest(avatar: WorldAvatar, request: AvatarTeleportRequest, decision: TeleportOfferDecision): AvatarTeleportRequest {
-    return respondTeleportRequest(this, avatar, request, decision)
+    return viewer().respondTeleportRequest(this, avatar, request, decision)
   }
 
   /** Deliver a teleport offer with an explicit resolved global destination. */
   offerTeleport(sender: WorldAvatar, recipient: WorldAvatar, destination: Vector): TeleportOffer {
-    return offerTeleport(this, sender, recipient, destination)
+    return viewer().offerTeleport(this, sender, recipient, destination)
   }
 
   /** Accept or decline a pending offer for its original recipient. */
   respondTeleportOffer(avatar: WorldAvatar, offer: TeleportOffer, decision: TeleportOfferDecision): TeleportOffer {
-    return respondTeleportOffer(this, avatar, offer, decision)
+    return viewer().respondTeleportOffer(this, avatar, offer, decision)
   }
 
   /** Attempt travel to a landmark's resolved global coordinates. */
   userTeleportAvatarViaLandmark(avatar: WorldAvatar, globalPosition: Vector): UserTeleportAction {
-    return attemptUserTeleport(this, avatar, 'landmark', globalPosition)
+    return viewer().teleport(this, avatar, 'landmark', globalPosition)
   }
 
   /** Attempt travel to global coordinates selected on the map. */
   userTeleportAvatarViaMap(avatar: WorldAvatar, globalPosition: Vector): UserTeleportAction {
-    return attemptUserTeleport(this, avatar, 'map', globalPosition)
+    return viewer().teleport(this, avatar, 'map', globalPosition)
   }
 
   /** Move an avatar through explicitly registered regions; its attachments get teleport and region changes. */
@@ -1408,8 +1407,8 @@ export class World {
     const sameRegion = avatar.region === region.name
     wearerTeleported(this, avatar, !sameRegion, () => {
       this.relocateAvatar(avatar, region.name, position)
-      cancelSeatRequests(avatar, sameRegion)
-      teleportPendingGroundSit(avatar, sameRegion)
+      viewer().cancelSeatRequests(avatar, sameRegion)
+      viewer().teleportedDuringGroundSit(avatar, sameRegion)
       if (lookAt && (lookAt.x || lookAt.y)) {
         const half = Math.atan2(lookAt.y, lookAt.x) / 2
         avatar.rotation = { x: 0, y: 0, z: Math.sin(half), s: Math.cos(half) }

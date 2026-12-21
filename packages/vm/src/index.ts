@@ -1,3 +1,4 @@
+import './rlv/connect.js'
 export { Script } from './script.js'
 export { SluaCompileError, SluaRuntimeError } from './slua/engine.js'
 export { ScriptError } from './script-error.js'
