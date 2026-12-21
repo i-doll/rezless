@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/i-doll/rezless/compare/v0.19.0...v0.20.0) (2026-12-21)
+
+
+### Features
+
+* **vitest:** let loadLinkset hold the same script name in different prims ([#978](https://github.com/i-doll/rezless/issues/978)) ([6b2127c](https://github.com/i-doll/rezless/commit/6b2127c19f1bfe116302b818c47bf3f00b9c2978))
+
 ## [0.19.0](https://github.com/i-doll/rezless/compare/v0.18.0...v0.19.0) (2026-12-21)
 
 
