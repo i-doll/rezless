@@ -19,6 +19,9 @@ export default defineConfig({
   test: {
     include: ['packages/*/test/**/*.test.ts', 'examples/*/**/*.test.ts'],
     environment: 'node',
+    // Tests that import VM source modules directly skip the package entry,
+    // which is what connects the RLV viewer.
+    setupFiles: ['packages/vm/src/rlv/connect.ts'],
     // Test files in a worker share one module graph, so parser/vm source is
     // evaluated once per worker rather than once per file. Safe because no
     // test mocks modules, tests restore any process.env they change, and

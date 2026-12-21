@@ -39,7 +39,7 @@ import { agentPresence, type ViewerRequest } from './builtins/viewer.js'
 import type { InventoryOffer } from './builtins/give.js'
 import type { Camera } from './builtins/camera.js'
 import { defaultCamera } from './builtins/camera.js'
-import { changeRlvFov, setRlvCameraPosition } from './rlv/camera.js'
+import { viewer } from './viewer.js'
 import type { AnimationState } from './builtins/animation.js'
 import { animationAvatars, playingAnimations, setAnimationState } from './builtins/animation.js'
 import { HaltSignal, ResetScriptSignal } from './builtins/object.js'
@@ -934,9 +934,9 @@ export class Script {
   setCamera(camera: Partial<Camera>): void {
     const agent = this.state.permissions.agent.toLowerCase()
     const avatar = this.linkset.world?.avatars.find(a => a.key.toLowerCase() === agent)
-    if (avatar && avatar.viewer.profile !== 'disabled' && camera.fov !== undefined) changeRlvFov(avatar, camera.fov)
+    if (avatar && avatar.viewer.profile !== 'disabled' && camera.fov !== undefined) viewer().changeFieldOfView(avatar, camera.fov)
     const poseAvatar = avatar ?? this.linkset.world?.avatars.find(a => a.key.toLowerCase() === this.linkset.owner.toLowerCase())
-    if (poseAvatar && poseAvatar.viewer.profile !== 'disabled' && (camera.pos || camera.rot)) setRlvCameraPosition(poseAvatar, camera.pos)
+    if (poseAvatar && poseAvatar.viewer.profile !== 'disabled' && (camera.pos || camera.rot)) viewer().setCameraPosition(poseAvatar, camera.pos)
     const { pos, rot: r, fov, aspect } = { ...this.state.camera, ...camera }
     this.state.camera = {
       pos: vec(pos.x, pos.y, pos.z),
