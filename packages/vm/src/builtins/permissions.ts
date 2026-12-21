@@ -1,5 +1,5 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
-import { acceptsRlvPermissions } from '../rlv/permissions.js'
+import { viewer } from '../viewer.js'
 import {
   PERMISSION_ATTACH, PERMISSION_CHANGE_JOINTS, PERMISSION_CHANGE_LINKS, PERMISSION_CHANGE_PERMISSIONS, PERMISSION_CONTROL_CAMERA,
   PERMISSION_DEBIT, PERMISSION_GAME_CONTROL, PERMISSION_OVERRIDE_ANIMATIONS, PERMISSION_PRIVILEGED_LAND_ACCESS,
@@ -91,7 +91,7 @@ export const llRequestPermissions: BuiltinImpl = (ctx, args) => {
     return undefined
   }
   const avatar = ctx.linkset.world?.avatars.find(avatar => sameKey(avatar.key, agent))
-  const answered = automatic || (!!avatar && acceptsRlvPermissions(avatar, ctx.linkset, permissions))
+  const answered = automatic || (!!avatar && viewer().acceptsPermissions(avatar, ctx.linkset, permissions))
   const { requests } = ctx.state.permissions
   if (answered) {
     ctx.state.permissions.waiting = false
