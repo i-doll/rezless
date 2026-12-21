@@ -236,7 +236,15 @@ world.heldKeys(avatar)                          // the keys held, in a fixed ord
 world.setFlying(avatar, true)                   // the viewer's Fly (or, with false, Stop Flying) button; returns the action record
 ```
 
-The avatar walks, crouches, jumps, flies and falls on the virtual clock as the keys say, and scripts that took its controls get `control` events. [Moving by held keys](avatars.md#moving-by-held-keys) gives the states, flags, speeds and timings.
+```ts
+const walked = world.walkAvatar(avatar, { x: 120, y: 90, z: 0 }, { run: true }) // turn, walk (or run) there and stop
+linkset.advanceTime(10_000)                     // play the move out, then
+await walked                                    // it resolves once the avatar has stopped
+// world.flyAvatar(avatar, { x: 120, y: 90, z: 60 }) takes off if needed, flies there and hovers
+// world.jumpAvatar(avatar) taps up once
+```
+
+The avatar walks, crouches, jumps, flies and falls on the virtual clock as the keys say, and scripts that took its controls get `control` events. [Moving by held keys](avatars.md#moving-by-held-keys) gives the states, flags, speeds and timings. The move helpers press and release the same keys for you; [Moves by goal](avatars.md#moves-by-goal) says which keys and when.
 
 ## Custom matchers
 

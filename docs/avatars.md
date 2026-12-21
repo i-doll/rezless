@@ -329,6 +329,16 @@ Scripts holding `PERMISSION_TAKE_CONTROLS` from the avatar get `control` events 
 
 Double-tapping a direction key runs only when a viewer setting allows it, and then runs as always-run does, so a test turns on always-run instead.
 
+### Moves by goal
+
+`world.walkAvatar(avatar, to, { run? })`, `world.flyAvatar(avatar, to)` and `world.jumpAvatar(avatar)` play out a whole move by pressing and releasing the keys above at the right times, so scripts see the same states, flags, position, velocity and `control` events as when a test holds those keys itself. `to` is a position in the avatar's region. Each returns a promise that resolves once the move is over. Nothing moves until the clock does, so advance the clock past the move, then `await` it.
+
+- **`walkAvatar`** stops flying first if the avatar flies and waits until it stands. It holds a turning key until the avatar faces `to`, then holds forward and lets go so the avatar comes to rest on `to`, within a few millimetres. With `run` it turns always-run on for the walk and off again after it, unless it was already on; if always-run is refused, it walks. The avatar slows over 0.67 m walking and 1.08 m running once forward comes up, so it doesn't walk to a target closer than that. Only the horizontal position counts; the avatar follows the terrain.
+- **`flyAvatar`** presses the Fly button if the avatar walks and waits until the take-off ends. It turns to face `to`, then holds forward and up or down together, letting go of each so the avatar coasts to a hover at `to`. A key only takes effect at the next frame, so the avatar stops within about 0.25 m of `to` across and 0.4 m up or down. It never aims below the ground or a solid object under `to`.
+- **`jumpAvatar`** waits until the avatar stands still, then taps up for 0.1 s, short of the hold that flies, and resolves once the avatar stands again.
+
+A helper throws at once if the avatar isn't in the world, sits, holds keys already or is on another helper's move. Its promise rejects if the avatar can't fly or jump, for example under an RLV `@fly` or `@jump` restriction or, for a jump, while it flies. It also rejects if, during the move, the avatar sits down, is teleported or logs off, or takes off or stops flying against the move. It lets go of its keys first, and turns always-run off again if it turned it on. Before it starts, a helper waits until a turn made by hand has played out.
+
 ## Avatar animations
 
 Use `s.setAnimationState(avatar, "Standing")` to register an avatar and choose its locomotion state. `s.getPlayingAnimations(avatar)` returns the same UUIDs as `llGetAnimationList`. Scripts in the same region of a `World` share animation state, or scripts in the same linkset when the test supplies no world. Animation state survives script reset and removal. Permission-granted animation calls also register their target avatar, initially standing.

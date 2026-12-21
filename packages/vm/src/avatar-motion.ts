@@ -21,25 +21,25 @@ const CONTROL_BITS: Record<MovementKey, number> = {
 // Measured on the Aditi beta grid (SLua Tideland, 2026-12-21) with a worn LSL and SLua logger
 // while the viewer held the keys; the tests cite each run.
 /** One simulator frame. */
-const FRAME_MS = 22
+export const FRAME_MS = 22
 /** The viewer sends one agent update, and a held key one control event, about every 42 ms. */
 const AGENT_UPDATE_MS = 42
-const WALK_SPEED = 3.2
+export const WALK_SPEED = 3.2
 /** With always-run on the avatar sets off at 5.13 m/s, reading "Walking" for 0.25 s and then "Running". */
-const RUN_SPEED = 5.13
+export const RUN_SPEED = 5.13
 const RUNNING_AFTER_MS = 250
 /**
  * A turning key turns the avatar at 90°/s. Scripts see the turn start 0.6 s after the press and
  * end 0.5 s after the release, and read "Turning Left" or "Turning Right" from 0.75 s after the
  * press to 0.22 s after the release.
  */
-const TURN_RATE = Math.PI / 2
-const TURN_FROM_MS = 600
-const TURN_UNTIL_MS = 500
+export const TURN_RATE = Math.PI / 2
+export const TURN_FROM_MS = 600
+export const TURN_UNTIL_MS = 500
 const TURN_STATE_FROM_MS = 750
 const TURN_STATE_UNTIL_MS = 220
 /** After the last key comes up a walker slows to rest and reads "Standing" 0.42 s later. */
-const STOP_MS = 420
+export const STOP_MS = 420
 /** Crouched with a direction key, the avatar creeps "Crouching" for 0.71 s, then crouch-walks. */
 const CROUCH_CREEP = 0.8
 const CROUCH_WALK_AFTER_MS = 710
@@ -62,18 +62,18 @@ const STAND_UP_MS = 2800
 const TAKE_OFF_HEIGHT = 2.65
 const TAKE_OFF_TAU = 0.28
 const TAKE_OFF_HOVER_UP_MS = 360
-const FLY_SPEED = 16
-const FLY_TAU = 0.25
-const FLY_UP_SPEED = 16
-const FLY_UP_TAU = 0.22
-const FLY_DOWN_SPEED = 23
-const FLY_DOWN_TAU = 0.21
-const COAST_TAU = 0.34
+export const FLY_SPEED = 16
+export const FLY_TAU = 0.25
+export const FLY_UP_SPEED = 16
+export const FLY_UP_TAU = 0.22
+export const FLY_DOWN_SPEED = 23
+export const FLY_DOWN_TAU = 0.21
+export const COAST_TAU = 0.34
 /** Flying reads "FlyingSlow" until the avatar is this fast, and again once it slows below FLYING_SLOWS. */
 const FLYING_FAST = 9
 const FLYING_SLOWS = 4
 const HOVER_BELOW = 2
-const REST_SPEED = 1
+export const REST_SPEED = 1
 /** Down held at the ground while flying lands the avatar 0.3 s later, unless it flies faster than 4 m/s. */
 const AUTO_LAND_MS = 300
 const AUTO_LAND_BELOW = 4
@@ -133,6 +133,12 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
     motions.set(avatar, motion)
   }
   return motion
+}
+
+/** Whether a turn of `avatar` is still playing out, after its key came up or not. */
+export function turning(avatar: WorldAvatar): boolean {
+  const motion = motions.get(avatar)
+  return !!motion && (motion.turns.length > 0 || motion.rotating)
 }
 
 /** The movement keys `avatar` holds. */
@@ -621,8 +627,11 @@ export function flyingChanged(world: World, avatar: WorldAvatar, flying: boolean
     setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
     setState(world, avatar, grounded ? 'Hovering Up' : 'Hovering')
   } else {
-    // An avatar hovering after a sit, stand or teleport falls the way the world plays it out.
-    if (motion.phase !== 'fly' && motion.phase !== 'takeOff') return
+    // An avatar hovering after a sit, stand or teleport falls the way the world plays it out. One
+    // that flew without moving, as one added flying does, falls from where it hovers.
+    const hovering = motion.phase === 'idle' && !world.landing(avatar) &&
+      avatar.position.z > world.floorHeight(avatar.region, avatar.position) + 0.05
+    if (motion.phase !== 'fly' && motion.phase !== 'takeOff' && !hovering) return
     world.cancelLanding(avatar)
     enter(world, motion, 'fall')
     motion.floor = null

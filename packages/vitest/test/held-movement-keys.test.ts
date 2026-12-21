@@ -596,6 +596,28 @@ describe('flying', () => {
     }
   })
 
+  // In-world: the falls above, and flight stopped 9 m above a solid box, fell under gravity and
+  // landed by their speed. An avatar a test adds already flying has hovered without moving, and
+  // falls the same way when flight stops.
+  it('falls from where it hovers when it was added flying and flight stops', async () => {
+    for (const info of [AGENT_FLYING, AGENT_FLYING | AGENT_IN_AIR]) {
+      const world = new World()
+      world.addRegion('home', { x: 0, y: 0 }, { ground: 22, water: 20 })
+      const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'flyer', position: v(100, 100, GROUND + 10), info })
+      const { linkset } = await loadLinkset({ world, region: 'home', owner: OWNER, position: v(100, 101, GROUND), prims: [{}] })
+      world.setFlying(avatar, false)
+      linkset.advanceTime(50)
+      expect(world.locomotion(avatar)).toBe('Falling Down')
+      expect(avatar.info & AGENT_IN_AIR).toBe(AGENT_IN_AIR)
+      linkset.advanceTime(Math.sqrt(2 * 10 / 9.8) * 1000)
+      expect(world.locomotion(avatar)).toBe('Soft Landing')
+      expect(avatar.info & (AGENT_FLYING | AGENT_IN_AIR)).toBe(0)
+      expect(avatar.position.z).toBeCloseTo(GROUND, 5)
+      linkset.advanceTime(1400)
+      expect(world.locomotion(avatar)).toBe('Standing')
+    }
+  })
+
   it('walks again once it has landed', async () => {
     const f = await fixture()
     f.world.setFlying(f.avatar, true)
