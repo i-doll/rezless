@@ -186,23 +186,9 @@ export function holdKeys(world: World, avatar: WorldAvatar, keys: readonly Movem
   if (!world.avatars.includes(avatar)) return
   const motion = motionOf(avatar, world.clock.now)
   const before = controlLevel(motion)
-  const blocked = blockedKeys(world, avatar)
-  let ends = false
   for (const key of keys) {
-    if (!motion.keys.has(key)) {
-      motion.pressed.add(key)
-      if (!(CONTROL_BITS[key] & blocked)) ends = true
-    }
+    if (!motion.keys.has(key)) motion.pressed.add(key)
     motion.keys.add(key)
-  }
-  if (ends) {
-    const walk = effectiveKeys(world, avatar, motion.keys)
-    const forward = walk.has('forward') && !walk.has('back') && !walk.has('left') && !walk.has('right')
-    if (forward && motion.settling?.kind === 'back' && !motion.settleShown) {
-      motion.carried = motion.settling.sign
-      turnBy(avatar, motion.carried * SETTLE_TURN)
-    }
-    endSettle(world, avatar, motion)
   }
   keysChanged(world, avatar, motion, before)
 }
@@ -549,7 +535,14 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
   }
   if (moving) {
     takeOver(world, avatar)
-    if (motion.phase !== 'walk') enter(world, motion, 'walk')
+    if (motion.phase !== 'walk') {
+      const forward = !keys.has('back') && !keys.has('left') && !keys.has('right')
+      if (forward && motion.settling?.kind === 'back' && !motion.settleShown) {
+        motion.carried = motion.settling.sign
+        turnBy(avatar, motion.carried * SETTLE_TURN)
+      }
+      enter(world, motion, 'walk')
+    }
     const running = !!(avatar.info & AGENT_ALWAYS_RUN)
     motion.velocity = scaled(dir, groundSpeed(avatar))
     setFlags(avatar, AGENT_WALKING, AGENT_CROUCHING)

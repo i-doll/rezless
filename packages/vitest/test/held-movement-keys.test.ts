@@ -522,6 +522,30 @@ describe('settling after a walk back or sideways', () => {
     }
   })
 
+  it('keeps settling when up goes down under an RLV jump restriction', async () => {
+    const source = 'default { link_message(integer s, integer n, string m, key id) { llOwnerSay(m); } }'
+    const { rlva: fx } = await loadRlvPair({ source })
+    const { world, avatar, script } = fx
+    script.start()
+    script.fire('link_message', { sender_num: 1, num: 0, str: '@jump=n', id: NULL_KEY })
+    world.holdKeys(avatar, ['back'])
+    script.linkset.advanceTime(2000)
+    world.releaseKeys(avatar)
+    script.linkset.advanceTime(450)
+    world.holdKeys(avatar, ['up'])
+    script.linkset.advanceTime(100)
+    world.releaseKeys(avatar)
+    script.linkset.advanceTime(200)
+    expect(world.locomotion(avatar)).toBe('Turning Left')
+    expect(heading(avatar)).toBeCloseTo(1.9, 5)
+    world.holdKeys(avatar, ['up'])
+    script.linkset.advanceTime(100)
+    world.releaseKeys(avatar)
+    expect(world.locomotion(avatar)).toBe('Turning Left')
+    script.linkset.advanceTime(1000)
+    expect(world.locomotion(avatar)).toBe('Standing')
+  })
+
   it('lets the window play out before a move by goal starts', async () => {
     const f = await fixture()
     f.hold('back')
