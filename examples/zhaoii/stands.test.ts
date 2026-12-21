@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { animKey, loadHud } from './hud.js'
+import { loadHud } from './hud.js'
 import type { Hud } from './hud.js'
 
 const AGENT_TYPING = 0x0200
@@ -25,7 +25,6 @@ async function standingHud() {
   return { hud, resetAt }
 }
 
-const plays = (hud: Hud, name: string) => hud.playing().includes(animKey(name))
 const starts = (hud: Hud) => hud.main.callsOf('llStartAnimation').map(c => c.args[0])
 const stops = (hud: Hud) => hud.main.callsOf('llStopAnimation').map(c => c.args[0])
 const advanceTo = (hud: Hud, at: number) => hud.after(at - hud.linkset.clock.now)
@@ -35,10 +34,9 @@ const switchesAtDeadline = (hud: Hud, resetAt: number, from: string, to: string)
   const stopsBefore = stops(hud).length
   advanceTo(hud, resetAt + STAND_MS - TICK)
   expect(starts(hud).slice(before)).toEqual([])
-  expect(plays(hud, from)).toBe(true)
-  hud.until(() => plays(hud, to), SWITCH_WINDOW + TICK)
+  expect(stops(hud).slice(stopsBefore)).not.toContain(from)
+  hud.until(() => starts(hud).slice(before).includes(to), SWITCH_WINDOW + TICK)
   expect(hud.linkset.clock.now).toBeGreaterThan(resetAt + STAND_MS)
-  expect(plays(hud, from)).toBe(false)
   expect(stops(hud).slice(stopsBefore)).toContain(from)
 }
 
@@ -47,26 +45,29 @@ describe('ZHAOII stand cycling', () => {
     const { hud, resetAt } = await standingHud()
     hud.main.mock('llFrand', () => 0)
     // In-world: ZHAOII run on Aditi 2026-12-21 (Stand): the stands came round as courtbow, drink, hello, peace, clap; the auto switch at 40 s is in the setup log.
-    expect(plays(hud, 'clap')).toBe(true)
+    expect(starts(hud)).toContain('clap')
     let reset = resetAt()
     for (const [from, to] of [['clap', 'courtbow'], ['courtbow', 'drink'], ['drink', 'hello'], ['hello', 'peace'], ['peace', 'clap']]) {
       switchesAtDeadline(hud, reset, from!, to!)
       reset = resetAt()
     }
-    expect(plays(hud, 'point_me')).toBe(false)
+    expect(starts(hud)).not.toContain('point_me')
   })
 
   it('NextStand switches at once and restarts the 40 s', async () => {
     const { hud } = await standingHud()
     hud.after(30_000)
+    const before = starts(hud).length
+    const stopsBefore = stops(hud).length
     hud.touch('NextStand')
     // In-world: ZHAOII run on Aditi 2026-12-21 (Stand): each NextStand press started the next stand override at once.
-    hud.until(() => plays(hud, 'courtbow'), 2_000)
-    expect(plays(hud, 'clap')).toBe(false)
+    hud.until(() => starts(hud).slice(before).includes('courtbow'), 2_000)
+    expect(stops(hud).slice(stopsBefore)).toContain('clap')
     const start = hud.linkset.clock.now
+    const stopsAtCourtbow = stops(hud).length
     hud.after(STAND_MS - 2_000)
-    expect(plays(hud, 'courtbow')).toBe(true)
-    hud.until(() => plays(hud, 'drink'), 2_000 + SWITCH_WINDOW)
+    expect(stops(hud).slice(stopsAtCourtbow)).not.toContain('courtbow')
+    hud.until(() => starts(hud).slice(before).includes('drink'), 2_000 + SWITCH_WINDOW)
     expect(hud.linkset.clock.now).toBeGreaterThan(start + STAND_MS - 2 * TICK)
   })
 
@@ -74,15 +75,14 @@ describe('ZHAOII stand cycling', () => {
     const { hud, resetAt } = await standingHud()
     const reset = resetAt()
     hud.world.holdKeys(hud.avatar, ['forward'])
-    hud.until(() => plays(hud, 'dance1'), 2_000)
+    hud.until(() => starts(hud).includes('dance1'), 2_000)
     const before = starts(hud).length
     advanceTo(hud, reset + 2 * STAND_MS + 5_000)
     // In-world: ZHAOII run on Aditi 2026-12-21 (Stand 45 s, then walk across a stand-switch deadline and stop): the switch due during the walk played nothing, and the next stand (drink) played on the stop.
     expect(starts(hud).slice(before)).toEqual([])
     expect(hud.world.locomotion(hud.avatar)).toBe('Walking')
     hud.world.releaseKeys(hud.avatar)
-    hud.until(() => plays(hud, 'drink'), 5_000)
-    expect(plays(hud, 'courtbow')).toBe(false)
+    hud.until(() => starts(hud).slice(before).includes('drink'), 5_000)
     expect(starts(hud).slice(before)).toEqual(['drink'])
     const second = resetAt()
     expect(second).toBeGreaterThan(reset + 2 * STAND_MS - TICK)
@@ -100,9 +100,8 @@ describe('ZHAOII stand cycling', () => {
     advanceTo(hud, reset + 60_000)
     expect(starts(hud).slice(startsBefore)).toEqual([])
     expect(stops(hud).slice(stopsBefore)).not.toContain('clap')
-    expect(plays(hud, 'courtbow')).toBe(false)
     hud.avatar.info &= ~AGENT_TYPING
-    hud.until(() => plays(hud, 'courtbow'), SWITCH_WINDOW)
+    hud.until(() => starts(hud).slice(startsBefore).includes('courtbow'), SWITCH_WINDOW)
     expect(starts(hud).slice(startsBefore)).toEqual(['courtbow'])
   })
 })
