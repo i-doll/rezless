@@ -133,6 +133,7 @@ describe('loading a ZHAOII notecard', () => {
     hud.loadCard('Empty')
     hud.world.holdKeys(hud.avatar, ['forward'])
     hud.after(3_000)
+    expect(hud.main.callsOf('llStartAnimation')).toEqual([])
     const playing = hud.playing()
     expect(playing).toContain(animKey('walk'))
     for (const name of new Set(Object.values(FILLED).flatMap(v => v!.split(/[|,]/)))) {

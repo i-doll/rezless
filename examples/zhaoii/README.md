@@ -52,9 +52,11 @@ Tests named `original ZHAOII: ...` pin behaviour that is a bug in ZHAOII
 itself, as Second Life showed it, so a change in the VM that hides one fails
 loudly:
 
-- Re-wearing while standing, walking or hovering leaves no animation until the
-  state changes.
-- Turning On in the same stand plays no override until the state changes.
+- Re-wearing while walking or hovering leaves no animation until the state
+  changes. Re-wearing while standing leaves none until the state changes or
+  the next stand switch.
+- Turning On in the same stand plays no override until the state changes or
+  the next stand switch.
 - Striding and Walking share walk 1.
 - A card removed after the Load dialog opened is reported as missing.
 - A comma in a slot shifts the later slots when the card is reloaded from the
@@ -74,6 +76,11 @@ instead of fitting latencies measured in-world.
 
 Each comment starting `In-world:` names the case in a run of this HUD on the
 Aditi test grid and says what Second Life did.
+
+## Differences from Second Life
+
+When ZHAOII stops the built-in walk at the start of a walk, rezless always
+removes it. In Second Life that is a race, so the walk sometimes stays.
 
 ## Left out
 

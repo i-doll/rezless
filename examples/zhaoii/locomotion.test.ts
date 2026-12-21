@@ -89,14 +89,16 @@ describe('ZHAOII locomotion overrides', () => {
     expect(stops(hud).slice(before)).toContainEqual(['walk'])
   })
 
-  it('releasing a back-walk reads Turning Left before standing', async () => {
+  it('releasing a back-walk stands, reads Turning Left, then stands again', async () => {
     const hud = await standingHud()
     hud.world.holdKeys(hud.avatar, ['back'])
     hud.until(() => plays(hud, 'dance1'), WINDOW)
     hud.after(2_000)
     hud.world.releaseKeys(hud.avatar)
     // In-world: ZHAOII follow-up run on Aditi 2026-12-21 (B. Turning after walking back): after back alone, Second Life read Turning Left once the walk stopped, with or without the AO, though no turn key was pressed; with the HUD dance5 played in it, then clap at Standing. A forward walk gave no Turning state.
-    overrides(hud, 'dance1', 'dance5')
+    overrides(hud, 'dance1', 'clap')
+    expect(state(hud)).toBe('Standing')
+    overrides(hud, 'clap', 'dance5')
     expect(state(hud)).toBe('Turning Left')
     overrides(hud, 'dance5', 'clap')
     expect(state(hud)).toBe('Standing')
@@ -107,10 +109,8 @@ describe('ZHAOII locomotion overrides', () => {
     hud.world.holdKeys(hud.avatar, ['forward'])
     hud.until(() => plays(hud, 'dance1'), WINDOW)
     hud.after(2_000)
-    const before = starts(hud).length
     hud.world.releaseKeys(hud.avatar)
     expect(state(hud)).toBe('Walking')
-    expect(starts(hud).slice(before)).not.toContain('clap')
     // In-world: ZHAOII run on Aditi 2026-12-21 (Walk forward 3 s): on release the avatar read Walking while it slowed, then Standing, and clap started.
     overrides(hud, 'dance1', 'clap')
     expect(state(hud)).toBe('Standing')

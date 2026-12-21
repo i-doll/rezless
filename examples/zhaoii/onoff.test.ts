@@ -55,7 +55,7 @@ describe('ZHAOII On and Off', () => {
     hud.until(() => plays(hud, 'dance1'), WINDOW)
   })
 
-  it('original ZHAOII: On in the same stand plays no override until the state changes', async () => {
+  it('original ZHAOII: On in the same stand plays no override until the state changes or the next stand switch', async () => {
     const hud = await standingHud()
     off(hud)
     hud.touch('root')
