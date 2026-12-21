@@ -12,7 +12,14 @@
  * state (timer interval, llGetTime reference) lives on `ScriptClockView`,
  * a thin facade exposed to builtins as `ctx.state.clock`.
  */
+import { CHANGED_EVENTS, LAND_EVENTS, SENSOR_EVENTS, cameUp, changedName } from './event-kinds.js'
+import { EventQueue } from './event-queue.js'
+import { HELD_LAND_COLLISIONS, LandContacts, type LandTail } from './land-contacts.js'
+import { chooseNext, nextEvents, standsFor, type Task } from './scheduler-rules.js'
 import type { Script } from './script.js'
+
+export { DELAYED_EVENTS, cameUp } from './event-kinds.js'
+export type { LandTail } from './land-contacts.js'
 
 export interface QueuedEvent {
   /** Virtual ms timestamp at which this event becomes ready to fire. */
@@ -96,12 +103,6 @@ export interface TimerMarks {
   standsFor?: number
 }
 
-/** Whether `e` is `script`'s tick that stands for the later ticks its busy handler held back. */
-const standsFor = (e: QueuedEvent, script: Script) => e.target === script && e.event === 'timer' && e.timer?.standsFor !== undefined
-
-/** When `e` came up: before it falls due for a prim change a frame late. */
-export const cameUp = (e: QueuedEvent) => e.raisedAt ?? e.at
-
 /**
  * `plain`, the waiting events of a handler whose touch events were carried through `rezzes` takes
  * or detaches, split into those that run ahead of the carried events and those that run behind
@@ -173,9 +174,6 @@ export const HELD_CONTROL: ReadonlySet<string> = new Set(['__running', '__script
 /** How many of `events` count against MAX_PENDING_EVENTS. */
 const counted = (events: ReadonlyArray<QueuedEvent>) => events.filter((e) => !HELD_CONTROL.has(e.event)).length
 
-/** `changed` and the events a rez raises that run as `changed`. */
-const CHANGED_EVENTS: ReadonlySet<string> = new Set(['changed', '__unseated', '__ownerChanged'])
-const changedName = (event: string) => CHANGED_EVENTS.has(event) ? 'changed' : event
 
 type TouchKind = 'touch_start' | 'touch' | 'touch_end'
 const TOUCH_KINDS: ReadonlyArray<TouchKind> = ['touch_start', 'touch', 'touch_end']
@@ -390,7 +388,6 @@ function byTimeKeepingTouches(events: ReadonlyArray<QueuedEvent>): QueuedEvent[]
   }
   return sorted
 }
-const SENSOR_EVENTS: ReadonlySet<string> = new Set(['sensor', 'no_sensor'])
 
 const heldKind = (event: string) => event === 'no_sensor' ? 'sensor' : changedName(event)
 
@@ -418,9 +415,6 @@ const COLLISION_EVENTS: ReadonlySet<string> = new Set(COLLISION_ORDER)
 const detectedKeys = (payload: Record<string, unknown>) =>
   ((payload['detected'] as ReadonlyArray<{ key?: string }> | undefined) ?? []).flatMap((d) => d.key ? [d.key.toLowerCase()] : [])
 
-/** Land drops during a long sleep coalesce to one start, one end, and up to four land_collision events (reading live position on fire). */
-const LAND_EVENTS: ReadonlySet<string> = new Set(['land_collision_start', 'land_collision', 'land_collision_end'])
-
 /** The avatars the touch events in `events` list. */
 const clicksBy = (events: ReadonlyArray<QueuedEvent>) =>
   new Set(events.filter((e) => TOUCH_EVENTS.has(e.event)).flatMap((e) => (e.payload['detected'] as ReadonlyArray<DetectedTouch> | undefined ?? []).map((d) => d.key?.toLowerCase())))
@@ -437,32 +431,6 @@ function heldContact(held: ReadonlyArray<QueuedEvent>, objects: boolean): Queued
 
 /** Whether a contact event runs ahead of the touch_end of the click it is held inside. */
 const insideClick = (e: QueuedEvent) => e.event === 'land_collision_start' || e.event === 'collision_start' || e.event === 'collision'
-const HELD_LAND_COLLISIONS = 4
-
-/**
- * Held land events released together, carried in their `land.here`: the script's events taken
- * by then, and how many land_collision ran. A copy of the script keeps its own count.
- */
-export interface LandTail {
-  readonly script: Script; readonly since: number; limit?: number; ran: number; dropped: number
-  readonly copies: WeakMap<Script, LandTail>
-}
-
-function landTailOf(tail: LandTail, script: Script): LandTail {
-  if (tail.script === script) return tail
-  let copy = tail.copies.get(script)
-  if (!copy) tail.copies.set(script, copy = { script, since: 0, ran: 0, dropped: 0, copies: tail.copies })
-  return copy
-}
-
-/** Events that wait behind one llMinEventDelay holds back. */
-const WAITS_BEHIND: ReadonlySet<string> = new Set([...TOUCH_EVENTS, 'timer'])
-
-/**
- * Events llMinEventDelay spaces out; other events are not delayed (delayed events queue through
- * at delay boundaries while unrelated events run normally).
- */
-export const DELAYED_EVENTS: ReadonlySet<string> = new Set(['timer', 'touch_start', 'sensor', 'no_sensor'])
 
 /** Events a script can hold in its queue; more are dropped, as in Second Life. */
 export const MAX_PENDING_EVENTS = 64
@@ -499,24 +467,9 @@ export function waitFrames(now: number, from: number, ms: number) {
   return ms > 0 ? framesFor(into + Math.max(ms, 0.02), sleepSlack(ms)) - into : 0
 }
 
-/** When llMinEventDelay lets a queued event run, or 0 when it doesn't delay it. */
-function delayedUntil(e: QueuedEvent): number {
-  const v = e.target.clockView
-  if (DELAYED_EVENTS.has(e.event)) return v.delayHolds(cameUp(e)) ? v.delayedUntilMs : 0
-  return e.event === 'touch' ? v.touchDelayUntil() : 0
-}
-
-/**
- * Events exempt from handler pacing (only __reset; held running-state changes after a detach still wait behind on_rez and attach).
- */
-const PACING_EXEMPT: ReadonlySet<string> = new Set(['__reset'])
-
 /** Events whose second queued occurrence runs 2 simulator frames apart in LSL vs 1 in SLua. */
 const LSL_TWO_FRAMES: ReadonlySet<string> = new Set(['changed', 'timer'])
 
-
-/** The events llTarget and llRotTarget raise at each check. */
-const TARGET_EVENTS: ReadonlySet<string> = new Set(['at_target', 'not_at_target', 'at_rot_target', 'not_at_rot_target'])
 
 /** The kind a reset leaves as the script's last handler: no event follows it closer than a frame. */
 const RESTART = '__restart'
@@ -547,7 +500,7 @@ export class LinksetClock {
     return Math.floor(this.startUnixTime * 1e6 + this.now * 1000)
   }
 
-  private readonly tasks = new Set<{ target: Pick<Script, 'dead'>; at: number; run: () => void; afterEvents: boolean }>()
+  private readonly tasks = new Set<Task>()
 
   /**
    * Simulator work follows its target's lifetime, even while script handlers
@@ -578,7 +531,8 @@ export class LinksetClock {
     if (!script.dead) settle(at)
   }
 
-  private readonly queue: QueuedEvent[] = []
+  private readonly queue = new EventQueue()
+  private readonly land = new LandContacts(this.queue, () => this.now)
 
   /** How many script handlers are running now, one inside another when a handler drives another. */
   handlersRunning = 0
@@ -612,7 +566,7 @@ export class LinksetClock {
     if (!target.hasStarted && !event.startsWith('__')) return
     // A land contact ending at wake runs behind the held land_collision events paced out after it.
     if (LAND_EVENTS.has(event) && held === undefined) {
-      for (const e of this.queue) if (this.paced(target, e) && e.at > dueAt) dueAt = e.at
+      for (const e of this.queue.events) if (this.paced(target, e) && e.at > dueAt) dueAt = e.at
     }
     // Due now, in the middle of a sleep: held back even at the instant the handler began.
     const wakeAt = target.wakeAt
@@ -635,15 +589,15 @@ export class LinksetClock {
     // A game_control press overwrites an earlier waiting input from the same handler's sleep, while busy-held input keeps its slot.
     if (held && event === 'game_control') {
       const since = target.handlerStartedAt
-      const waiting = this.queue.findIndex((e) => e.target === target && e.event === event && !(e.busy && e.held === false) && e.payload['heldFor'] === since && e.at <= this.now)
+      const waiting = this.queue.events.findIndex((e) => e.target === target && e.event === event && !(e.busy && e.held === false) && e.payload['heldFor'] === since && e.at <= this.now)
       if (waiting >= 0) {
-        this.queue[waiting] = { ...this.queue[waiting]!, payload }
+        this.queue.replace(waiting, { ...this.queue.events[waiting]!, payload })
         return
       }
     }
     if (held && at <= this.now) {
       // A click or a change that merges into one already held back takes no room of its own.
-      if (this.mergeWaiting(target, this.queue.filter((e) => e.target === target && e.held && cameUp(e) <= this.now), queued)) return
+      if (this.mergeWaiting(target, this.queue.events.filter((e) => e.target === target && e.held && cameUp(e) <= this.now), queued)) return
     }
     if (event !== '__reset' && !HELD_CONTROL.has(event) && this.full(target)) return
     this.queue.push(queued)
@@ -660,7 +614,7 @@ export class LinksetClock {
 
   /** Per-object collision hold rule while busy: first contact runs in arrival order, overlapping later contacts merge/hold, duplicate starts drop. */
   private busyCollisionHeld(target: Script, event: string, payload: Record<string, unknown>): boolean | undefined {
-    const waiting = this.queue.filter((e) => e.target === target && e.at <= this.now && COLLISION_EVENTS.has(e.event))
+    const waiting = this.queue.events.filter((e) => e.target === target && e.at <= this.now && COLLISION_EVENTS.has(e.event))
     const keys = detectedKeys(payload)
     const same = (e: QueuedEvent) => !keys.length || detectedKeys(e.payload).some((k) => keys.includes(k))
     const waits = (kind: string, held?: boolean) => waiting.some((e) => e.event === kind && (held === undefined || !!e.held === held) && same(e))
@@ -673,7 +627,7 @@ export class LinksetClock {
   /** Whether an event of `event`'s kind waits for `target`; with `since`, one that came up while busy after it. */
   private waitsFor(target: Script, event: string, since?: number): boolean {
     const kinds = event === 'collision_end' ? ['collision', 'collision_end'] : [busyKind(event)]
-    return this.queue.some((e) => e.target === target && !e.held && cameUp(e) <= this.now && (since === undefined || cameUp(e) > since && e.busy === true)
+    return this.queue.events.some((e) => e.target === target && !e.held && cameUp(e) <= this.now && (since === undefined || cameUp(e) > since && e.busy === true)
       && kinds.includes(busyKind(e.event)))
   }
 
@@ -681,7 +635,7 @@ export class LinksetClock {
   scheduleTouch(target: Script, event: string, payload: Record<string, unknown>, held?: boolean, touch?: TouchMarks): void {
     // A sleeping script's events go through the sleep's own merge in schedule().
     if (target.clockView.minEventDelayMs > 0 && target.running && target.wakeAt === undefined) {
-      const before = this.queue.filter((e) => e.target === target && !e.held && TOUCH_EVENTS.has(e.event))
+      const before = this.queue.events.filter((e) => e.target === target && !e.held && TOUCH_EVENTS.has(e.event))
       if (this.mergeWaiting(target, before, { at: this.now, target, event, payload, ...(touch && { touch }) })) return
     }
     this.schedule(target, this.now, event, payload, held, this.now, touch && { touch })
@@ -692,8 +646,8 @@ export class LinksetClock {
     if (!before.length) return false
     const after = mergeHeld([...before, queued])
     if (after.length > before.length && this.pending(target) + after.length - before.length > MAX_PENDING_EVENTS) return true
-    const at = this.queue.indexOf(before[0]!)
-    for (const e of before) this.queue.splice(this.queue.indexOf(e), 1)
+    const at = this.queue.events.indexOf(before[0]!)
+    for (const e of before) this.queue.splice(this.queue.events.indexOf(e), 1)
     this.queue.splice(at, 0, ...after)
     return true
   }
@@ -704,31 +658,31 @@ export class LinksetClock {
    */
   putAhead(start: QueuedEvent): void {
     const waiting = (e: QueuedEvent) => e.target === start.target && e.event === 'touch' && e.held === false && e.at <= this.now
-    const from = this.queue.indexOf(start)
-    if (from < 0 || !this.queue.some(waiting)) return
+    const from = this.queue.events.indexOf(start)
+    if (from < 0 || !this.queue.events.some(waiting)) return
     this.queue.splice(from, 1)
-    const to = this.queue.findIndex(waiting)
-    const before = this.queue[to - 1]
+    const to = this.queue.events.findIndex(waiting)
+    const before = this.queue.events[to - 1]
     if (before?.target === start.target && before.event === 'touch_start' && before.held === false) {
       const detected = [...before.payload['detected'] as unknown[], ...start.payload['detected'] as unknown[]]
-      this.queue[to - 1] = { ...before, payload: { ...before.payload, num_detected: detected.length, detected } }
-    } else this.queue.splice(to, 0, { ...start, at: Math.min(start.at, this.queue[to]!.at), held: false })
+      this.queue.replace(to - 1, { ...before, payload: { ...before.payload, num_detected: detected.length, detected } })
+    } else this.queue.splice(to, 0, { ...start, at: Math.min(start.at, this.queue.events[to]!.at), held: false })
   }
 
   /** Move the touch `target` raised last to just ahead of the last touch_start that lists `by`. */
   putTouchAhead(target: Script, by: string): void {
-    const last = (match: (e: QueuedEvent) => boolean) => this.queue.reduce((found, e, i) => e.target === target && e.at <= this.now && match(e) ? i : found, -1)
+    const last = (match: (e: QueuedEvent) => boolean) => this.queue.events.reduce((found, e, i) => e.target === target && e.at <= this.now && match(e) ? i : found, -1)
     const from = last((e) => e.event === 'touch')
     const to = last((e) => e.event === 'touch_start' && detectedKeys(e.payload).includes(by))
     if (to < 0 || from < to) return
     const [moved] = this.queue.splice(from, 1)
     const { group: _, ...touch } = moved!.touch ?? {}
-    this.queue.splice(to, 0, { ...moved!, at: Math.min(moved!.at, this.queue[to]!.at), touch: { ...touch, ahead: true } })
+    this.queue.splice(to, 0, { ...moved!, at: Math.min(moved!.at, this.queue.events[to]!.at), touch: { ...touch, ahead: true } })
   }
 
   /** Remove the queued events that `match`, leaving the others as they are. */
   purgeWhere(match: (e: QueuedEvent) => boolean): void {
-    for (let i = this.queue.length - 1; i >= 0; i--) if (match(this.queue[i]!)) this.queue.splice(i, 1)
+    this.queue.removeWhere(match)
   }
 
   /**
@@ -741,7 +695,7 @@ export class LinksetClock {
 
   /** Whether `target` has a queued `event` that has not been delivered yet. */
   hasPending(target: Script, event: string): boolean {
-    return this.queue.some((e) => e.target === target && e.event === event)
+    return this.queue.events.some((e) => e.target === target && e.event === event)
   }
 
   /** Move the clock forward unconditionally; does not drain queues. */
@@ -758,296 +712,129 @@ export class LinksetClock {
         this.queue.unshift(next)
         next = { ...next, event: 'land_collision_start' }
       }
-      if (next !== 'task' && !(next && this.dropsLandCollision(next))) return next
+      if (next !== 'task' && !(next && this.land.dropsLandCollision(next))) return next
     }
   }
 
-  /** Events each script has run, other than land_collision_start, and the wakes of its handlers. */
-  private readonly ran = new WeakMap<Script, number>()
-  /** The released contact still going on, by script: its live land_collision events to drop. */
-  private readonly openContacts = new WeakMap<Script, LandTail>()
-  /** Scripts whose last land event taken was not a land_collision_end. */
-  private readonly onLand = new WeakSet<Script>()
-  /** Scripts reset during a land contact, owed a land_collision_start ahead of its next land_collision. */
-  private readonly restarted = new WeakSet<Script>()
-
-  /** Held-contact land_collision capacity (~0.2 s at 1/physics-step): starts at 4 and loses 1 per 2 preceding events (min 1); also suppresses ran+1 subsequent live ticks. */
-  private dropsLandCollision(e: QueuedEvent): boolean {
-    // A stopped script keeps the event for when it runs again; it is judged then.
-    if (!e.target.running) return false
-    const before = this.ran.get(e.target)
-    const ran = before ?? 0
-    // A copy taken asleep starts counting at the wake of the handler it was taken in. An event
-    // with no handler never runs.
-    const counts = e.event === '__wake' ? before !== undefined
-      : e.event !== 'land_collision_start' && e.target.handles(changedName(e.event))
-    this.ran.set(e.target, ran + (counts ? 1 : 0))
-    this.landEventCame(e.target, e.event)
-    const released = e.land?.here
-    const tail = typeof released === 'object' ? landTailOf(released, e.target) : undefined
-    if (!tail) return this.dropsLiveLandEvent(e.target, e.event)
-    if (e.event !== 'land_collision') {
-      this.restarted.delete(e.target)
-      return false
-    }
-    tail.limit ??= Math.max(1, HELD_LAND_COLLISIONS - Math.floor((ran - tail.since) / 2))
-    if (tail.ran >= tail.limit) return true
-    tail.ran++
-    return false
-  }
-
-  /**
-   * Whether a live land event of `script`, one that wasn't held, gives nothing: a land_collision
-   * of a contact whose held land_collision events ran at the wake, until one more has come than
-   * those. Another land_collision_start or a land_collision_end ends the contact.
-   */
+  /** Whether a live land event of `script`, one that wasn't held, gives nothing; see LandContacts. */
   dropsLiveLandEvent(script: Script, event: string): boolean {
-    if (event !== 'land_collision') {
-      if (LAND_EVENTS.has(event)) {
-        this.openContacts.delete(script)
-        this.restarted.delete(script)
-      }
-      return false
-    }
-    const open = this.openContacts.get(script)
-    if (!open?.ran || open.ran + 1 <= open.dropped) return false
-    open.dropped++
-    return true
+    return this.land.dropsLiveLandEvent(script, event)
   }
 
   /** A land event of `script` was taken from the queue or given to it at once. */
   landEventCame(script: Script, event: string): void {
-    if (event === 'land_collision_end') this.onLand.delete(script)
-    else if (LAND_EVENTS.has(event)) this.onLand.add(script)
+    this.land.landEventCame(script, event)
   }
 
-  /**
-   * Reset or state change ends live land_collision suppression for prior held contacts;
-   * a script reset mid-contact receives a fresh land_collision_start on the next physics step.
-   */
+  /** A reset or state change of `script` during a land contact; see LandContacts. */
   landContactRestarted(script: Script, reset: boolean): void {
-    this.openContacts.delete(script)
-    // A reset while sleeping through a contact start still gets the new start; count only due events.
-    const due = this.queue.filter((e) => e.target === script && e.at <= this.now && LAND_EVENTS.has(e.event))
-      .reduce<QueuedEvent | undefined>((last, e) => !last || e.at >= last.at ? e : last, undefined)
-    // A held end that a later contact reopened isn't the end of the contact going on.
-    if (due) this.landEventCame(script, due.land?.reopened ? 'land_collision' : due.event)
-    if (reset && this.onLand.has(script)) this.restarted.add(script)
+    this.land.landContactRestarted(script, reset)
   }
 
   /** Whether `event`, about to run, is the first land_collision of `script` since a reset during the contact. */
   owesLandStart(script: Script, event: string): boolean {
-    if (event !== 'land_collision' || !this.restarted.has(script)) return false
-    this.restarted.delete(script)
-    return true
+    return this.land.owesLandStart(script, event)
   }
 
+  /** Choose what runs next and apply it: an event to run, 'task' when simulator work or a held tick ran, or null. */
   private takeNextEventOrTask(scripts: ReadonlyArray<Script>, horizon: number): QueuedEvent | 'task' | null {
     for (const script of this.unseenMoving.keys()) {
       // A script is told once its state_entry has run.
-      if (!script.handling && script.wakeAt === undefined && !this.queue.some((e) => e.target === script && e.event === 'state_entry')) {
+      if (!script.handling && script.wakeAt === undefined && !this.queue.events.some((e) => e.target === script && e.event === 'state_entry')) {
         this.settleMoving(script, this.now)
       }
     }
-    let bestIdx = -1
-    let bestAt = Infinity
-    // When the event would have run had its script not run another a frame before: a timer's lag
-    // does not count that frame.
-    let bestWaited = Infinity
-    const queued = this.nextEvents()
-    for (const { index, due, waited } of queued.values()) {
-      if (due <= horizon && (due < bestAt || due === bestAt && index < bestIdx)) {
-        bestAt = due
-        bestIdx = index
-        bestWaited = waited
-      }
+    for (const task of this.tasks) if (task.target.dead) this.tasks.delete(task)
+    const choice = chooseNext({ queue: this.queue.events, scripts, tasks: this.tasks, now: this.now, horizon, full: (s) => this.full(s) })
+    switch (choice?.kind) {
+      case undefined:
+        return null
+      case 'busy-tick':
+        this.queueBusyTick(choice.script, choice.at)
+        return 'task'
+      case 'task':
+        this.tasks.delete(choice.task)
+        this.now = Math.max(this.now, choice.task.at)
+        choice.task.run()
+        return 'task'
+      case 'sensor-frame':
+        this.queue.replace(choice.index, { ...this.queue.events[choice.index]!, notBefore: choice.notBefore })
+        return this.takeNextEventOrTask(scripts, horizon)
+      case 'event':
+        return this.takeQueued(choice.index, choice.at, choice.waited)
+      case 'timer':
+        return this.takeTick(choice.script, choice.at, choice.waited)
+      case 'wake':
+        this.settleMoving(choice.script, choice.at)
+        return { at: choice.at, target: choice.script, event: '__wake', payload: {} }
     }
-    let bestTimerScript: Script | null = null
-    let bestTimerAt = Infinity
-    let bestTimerWaited = Infinity
-    let waking: Script | null = null
-    let wakeAt = Infinity
-    // First tick due while busy stays at arrival slot; later ticks coalesce into one event at the final held position.
-    let ticking: Script | null = null
-    let tickAt = Infinity
-    for (const s of scripts) {
-      // Per LSL: dead and stopped scripts don't generate timer events. Skip
-      // their timer state so we don't waste catch-up iterations or accumulate
-      // back-logged events that flood the script on resume.
-      if (s.dead || !s.running || s.handling || s.rezHeld) continue
-      const w = s.wakeAt === undefined ? undefined : Math.max(s.wakeAt, this.now)
-      if (w !== undefined) {
-        if (w <= horizon && w < wakeAt) {
-          wakeAt = w
-          waking = s
-        }
-        const tick = Math.max(s.clockView.timerFrameMs, this.now)
-        if (s.busy && s.clockView.timerIntervalMs > 0 && tick <= w && tick <= horizon && tick < tickAt && (!this.full(s) || this.queue.some((e) => e.target === s && e.event === 'timer' && e.held))) {
-          tickAt = tick
-          ticking = s
-        }
-        continue
-      }
-      const v = s.clockView
-      // A tick that falls due while one standing for the later ticks of a busy handler waits goes into it.
-      if (v.timerIntervalMs > 0 && v.timerNextFireMs <= horizon && !this.queue.some((e) => standsFor(e, s))) {
-        const waited = Math.max(v.timerNextFireMs, v.busyUntilMs, v.delayHolds(v.timerNextFireMs) ? v.delayedUntilMs : 0)
-        // Overdue timer ticks on a revived crashed script wait behind state_entry and on_rez.
-        const ahead = queued.get(s)
-        const first = ahead && this.queue[ahead.index]!
-        const starting = first?.notBefore !== undefined && (first.event === 'state_entry' || first.event === 'on_rez') && first.at <= v.timerNextFireMs
-        const due = Math.max(v.timerFrameMs, waited, v.nextEventAt('timer'), starting ? ahead!.due : 0)
-        if (due <= horizon && due < bestTimerAt) {
-          bestTimerAt = due
-          bestTimerWaited = waited
-          bestTimerScript = s
-        }
-      }
-    }
+  }
 
-    const nextEvent = Math.min(bestAt, bestTimerAt, wakeAt)
-    let task: { target: Pick<Script, 'dead'>; at: number; run: () => void; afterEvents: boolean } | undefined
-    for (const candidate of this.tasks) {
-      if (candidate.target.dead) { this.tasks.delete(candidate); continue }
-      if (candidate.afterEvents && nextEvent <= Math.max(candidate.at, this.now)) continue
-      if (candidate.at <= horizon && (!task || candidate.at < task.at)) task = candidate
-    }
-    if (ticking && tickAt <= nextEvent && (!task || tickAt < task.at)) {
-      this.now = tickAt
-      // The ticks after the first that waits give one event, which keeps when the first of them was due.
-      const later = this.queue.find((e) => standsFor(e, ticking!))
-      const waits = this.queue.some((e) => e.target === ticking && e.event === 'timer')
-      this.purgeWhere((e) => e === later)
-      this.schedule(ticking, tickAt, 'timer', {}, undefined, tickAt, waits ? { timer: { standsFor: later?.timer?.standsFor ?? ticking.clockView.timerNextFireMs } } : {})
-      ticking.clockView.timerFired(tickAt)
-      return 'task'
-    }
-    if (task && task.at <= nextEvent) {
-      this.tasks.delete(task)
-      this.now = Math.max(this.now, task.at)
-      task.run()
-      return 'task'
-    }
+  /** A tick of `script`'s busy handler falls due `at` while it sleeps: it is queued, held back. */
+  private queueBusyTick(script: Script, at: number) {
+    this.now = at
+    // The ticks after the first that waits give one event, which keeps when the first of them was due.
+    const later = this.queue.events.find((e) => standsFor(e, script))
+    const waits = this.queue.events.some((e) => e.target === script && e.event === 'timer')
+    this.purgeWhere((e) => e === later)
+    this.schedule(script, at, 'timer', {}, undefined, at, waits ? { timer: { standsFor: later?.timer?.standsFor ?? script.clockView.timerNextFireMs } } : {})
+    script.clockView.timerFired(at)
+  }
 
-    // When a sensor result and timer tick are due together (including under llMinEventDelay), the timer runs first.
-    const waiting = bestIdx === -1 ? undefined : this.queue[bestIdx]!
-    const own = waiting && SENSOR_EVENTS.has(waiting.event) ? waiting.target : undefined
-    const ownTimer = own?.clockView
-    // A sensor result due with the tick waits for the frame the tick runs in, and runs behind it.
-    if (own?.running && ownTimer && ownTimer.timerIntervalMs > 0 && waiting!.at === ownTimer.timerNextFireMs &&
-        ownTimer.timerFrameMs - bestAt > 1e-6 && (waiting!.notBefore ?? 0) < ownTimer.timerFrameMs) {
-      this.queue[bestIdx] = { ...waiting!, notBefore: ownTimer.timerFrameMs }
-      return this.takeNextEventOrTask(scripts, horizon)
-    }
-    const sensorWaits = !!own?.running && !!ownTimer && ownTimer.timerIntervalMs > 0 && bestAt <= bestTimerAt &&
-      (bestAt === ownTimer.delayedUntilMs || waiting!.at === ownTimer.timerNextFireMs) &&
-      Math.abs(bestAt - Math.max(ownTimer.timerFrameMs, ownTimer.timerNextFireMs, ownTimer.busyUntilMs, ownTimer.delayedUntilMs, ownTimer.nextEventAt('timer'))) < 1e-6
-    if (sensorWaits) {
-      bestTimerScript = own
-      bestTimerAt = bestAt
-      bestTimerWaited = Math.max(ownTimer.timerNextFireMs, ownTimer.busyUntilMs, ownTimer.delayedUntilMs)
-    }
-    // A tick that could have run before an event came up runs ahead of it (also ahead of target checks and delayed events).
-    const tickFirst = !!waiting && waiting.target === bestTimerScript && bestTimerAt - bestAt < 1e-6 &&
-      (bestTimerWaited < waiting.at || bestTimerWaited === waiting.at && TARGET_EVENTS.has(waiting.event) ||
-        (waiting.event === 'touch' || DELAYED_EVENTS.has(waiting.event)) && delayedUntil(waiting) > 0)
-    if (bestIdx !== -1 && bestAt <= bestTimerAt && !sensorWaits && !tickFirst && bestAt <= wakeAt) {
-      const ev = this.queue[bestIdx]!
-      this.queue.splice(bestIdx, 1)
-      const at = Math.max(bestAt, this.now)
-      const due = ev.timer?.due
-      const tv = ev.target.clockView
-      if (ev.event === 'timer' && due !== undefined) {
-        const passed = ev.timer!.passedAt
-        const interval = ev.timer!.interval
-        // A held tick pushed past more than one full interval by a call resets its lag to 0.
-        const once = interval === undefined || due + interval > at
-        tv.timerLate(once ? (passed ?? Math.min(at, bestWaited)) - due : 0)
-      } else {
-        // Coalesced busy ticks overdue by >= 1 interval restart the schedule from when the placeholder runs; within an interval keep schedule.
-        const first = ev.event === 'timer' ? ev.timer?.standsFor : undefined
-        if (first !== undefined && first + tv.timerIntervalMs <= at + 1e-6) tv.timerRestarted(at)
-        // A tick that waited behind another handler keeps its lag from when that handler started.
-        const started = Math.min(at, bestWaited)
-        if (tv.timerIntervalMs > 0 && tv.timerNextFireMs <= bestAt) tv.timerPassedAt ??= Math.max(started, tv.timerNextFireMs)
-        for (const e of this.queue) {
-          const tick = e.timer
-          if (e.target === ev.target && e.event === 'timer' && tick?.due !== undefined && e.at <= bestAt) tick.passedAt ??= Math.max(started, tick.due)
-        }
+  /**
+   * Take the queued event at `index`, which runs `due`; `waited` is when it would have run had its
+   * script not run another a frame before. A timer's lag does not count that frame.
+   */
+  private takeQueued(index: number, due: number, waited: number) {
+    const ev = this.queue.events[index]!
+    this.queue.splice(index, 1)
+    const at = Math.max(due, this.now)
+    const tickDue = ev.timer?.due
+    const tv = ev.target.clockView
+    if (ev.event === 'timer' && tickDue !== undefined) {
+      const passed = ev.timer!.passedAt
+      const interval = ev.timer!.interval
+      // A held tick pushed past more than one full interval by a call resets its lag to 0.
+      const once = interval === undefined || tickDue + interval > at
+      tv.timerLate(once ? (passed ?? Math.min(at, waited)) - tickDue : 0)
+    } else {
+      // Coalesced busy ticks overdue by >= 1 interval restart the schedule from when the placeholder runs; within an interval keep schedule.
+      const first = ev.event === 'timer' ? ev.timer?.standsFor : undefined
+      if (first !== undefined && first + tv.timerIntervalMs <= at + 1e-6) tv.timerRestarted(at)
+      // A tick that waited behind another handler keeps its lag from when that handler started.
+      const started = Math.min(at, waited)
+      if (tv.timerIntervalMs > 0 && tv.timerNextFireMs <= due) tv.timerPassedAt ??= Math.max(started, tv.timerNextFireMs)
+      for (const e of this.queue.events) {
+        const tick = e.timer
+        if (e.target === ev.target && e.event === 'timer' && tick?.due !== undefined && e.at <= due) tick.passedAt ??= Math.max(started, tick.due)
       }
-      return bestAt > ev.at ? { ...ev, at: bestAt } : ev
     }
-    if (bestTimerScript && bestTimerAt <= wakeAt) {
-      const at = bestTimerAt
-      const v = bestTimerScript.clockView
-      // Held timer ticks restart +2 frames after an LSL timer sleep wake (+1 in SLua); other handlers restart on wake.
-      let restartAt = at
-      if (v.sleptUntilMs === v.busyUntilMs && v.busyUntilMs > v.timerNextFireMs && bestTimerWaited <= v.busyUntilMs) {
-        const wake = Math.max(v.timerFrameMs, v.timerFrameAt(v.busyUntilMs))
-        if (v.sleptIn === 'timer') restartAt = wake + (bestTimerScript.language === 'lsl' ? 2 : 1) * SIM_FRAME_MS
-        else if (v.lastEndedEvent !== 'timer') restartAt = wake
-      }
-      v.timerFired(at, at - Math.max(v.timerFrameMs, bestTimerWaited) > 1e-6 ? at : bestTimerWaited, Math.min(at, restartAt))
-      return { at, target: bestTimerScript, event: 'timer', payload: {} }
+    return due > ev.at ? { ...ev, at: due } : ev
+  }
+
+  /** Take `script`'s tick, which runs `at`; `waited` is when it could first have run. */
+  private takeTick(script: Script, at: number, waited: number) {
+    const v = script.clockView
+    // Held timer ticks restart +2 frames after an LSL timer sleep wake (+1 in SLua); other handlers restart on wake.
+    let restartAt = at
+    if (v.sleptUntilMs === v.busyUntilMs && v.busyUntilMs > v.timerNextFireMs && waited <= v.busyUntilMs) {
+      const wake = Math.max(v.timerFrameMs, v.timerFrameAt(v.busyUntilMs))
+      if (v.sleptIn === 'timer') restartAt = wake + (script.language === 'lsl' ? 2 : 1) * SIM_FRAME_MS
+      else if (v.lastEndedEvent !== 'timer') restartAt = wake
     }
-    if (waking) this.settleMoving(waking, wakeAt)
-    return waking && { at: wakeAt, target: waking, event: '__wake', payload: {} }
+    v.timerFired(at, at - Math.max(v.timerFrameMs, waited) > 1e-6 ? at : waited, Math.min(at, restartAt))
+    return { at, target: script, event: 'timer', payload: {} }
   }
 
   /** Each script's next queued event and when it is due, respecting frame pacing and target yielding. */
-  private nextEvents(): Map<Script, { index: number; due: number; waited: number; delayed: number; undelayed: number }> {
-    type NextEntry = { index: number; due: number; waited: number; delayed: number; undelayed: number }
-    const heldFrom = new Map<Script, { index: number; until: number }>()
-    for (let i = 0; i < this.queue.length; i++) {
-      const e = this.queue[i]!
-      const until = delayedUntil(e)
-      if (until > e.at && WAITS_BEHIND.has(e.event) && !heldFrom.has(e.target)) heldFrom.set(e.target, { index: i, until })
-    }
-    const next = new Map<Script, NextEntry>()
-    const resets = new Map<Script, NextEntry>()
-    for (let i = 0; i < this.queue.length; i++) {
-      const e = this.queue[i]!
-      const v = e.target.clockView
-      if (e.target.handling || e.target.rezHeld || !(e.event === '__reset' || (e.event === '__running' && !e.target.running) ||
-          (e.target.wakeAt === undefined && !e.target.detachedInHandler))) continue
-      let due = Math.max(e.at, v.busyUntilMs)
-      if (PACING_EXEMPT.has(e.event)) {
-        // PACING_EXEMPT holds only '__reset', which never carries a delay (delayed: 0).
-        const reset = resets.get(e.target)
-        if (!reset || due < reset.due) resets.set(e.target, { index: i, due, waited: due, delayed: 0, undelayed: due })
-        continue
-      }
-      const held = heldFrom.get(e.target)
-      const delayed = Math.max(delayedUntil(e), held && i >= held.index && WAITS_BEHIND.has(e.event) ? held.until : 0)
-      // Picked by the one-frame pace; the second frame an LSL changed or tick may wait is added below.
-      const undelayed = Math.max(due, v.nextEventAt(''))
-      const waited = Math.max(due, delayed)
-      due = Math.max(waited, v.nextEventAt(''))
-      const mine = next.get(e.target)
-      const first = mine && this.queue[mine.index]!
-      // Target checks due together yield to non-target events raised since the script's last handler (reset runs ahead when due simultaneously).
-      if (!mine || due < mine.due || due === mine.due && (first!.raisedAt !== undefined && e.at < first!.at ||
-          TARGET_EVENTS.has(first!.event) && !TARGET_EVENTS.has(e.event) && e.at >= v.lastEndedAt)) {
-        next.set(e.target, { index: i, due, waited, delayed, undelayed })
-      }
-    }
-    // Selected events wait at least one frame after the handler that raised them.
-    for (const [script, e] of next) {
-      const { event, notBefore = 0 } = this.queue[e.index]!
-      e.due = Math.max(e.due, notBefore, script.clockView.nextEventAt(event))
-      e.undelayed = Math.max(e.undelayed, notBefore, script.clockView.nextEventAt(event))
-    }
-    for (const [script, reset] of resets) {
-      const mine = next.get(script)
-      if (!mine || reset.due <= mine.due) next.set(script, reset)
-    }
-    return next
+  private nextEvents() {
+    return nextEvents(this.queue.events)
   }
 
   /** Each script's next queued event, when it runs, and whether llMinEventDelay holds it past now. */
   nextQueued(): Map<Script, { event: QueuedEvent; due: number; delayed: boolean }> {
     return new Map([...this.nextEvents()].map(([script, { index, due, delayed, undelayed }]) =>
-      [script, { event: this.queue[index]!, due, delayed: delayed > Math.max(undelayed, this.now) + 1e-6 }]))
+      [script, { event: this.queue.events[index]!, due, delayed: delayed > Math.max(undelayed, this.now) + 1e-6 }]))
   }
 
   /** When `script`'s next queued event runs, or undefined when it has none it can run. */
@@ -1057,7 +844,7 @@ export class LinksetClock {
 
   /** Snapshot of the pending one-shot queue. Read-only; for inspection/tests. */
   pendingEvents(): readonly QueuedEvent[] {
-    return this.queue.slice()
+    return this.queue.events.slice()
   }
 
   /**
@@ -1070,7 +857,7 @@ export class LinksetClock {
    * is when the handler's last busy part ended, if it had one.
    */
   requeue(script: Script, since: number, queued?: ReadonlySet<QueuedEvent>, spunUntil?: number): void {
-    const all = this.queue.filter((e) => e.target === script && cameUp(e) <= this.now)
+    const all = this.queue.events.filter((e) => e.target === script && cameUp(e) <= this.now)
     this.purgeWhere((e) => all.includes(e))
     // SLua loses the new click's touch if the handler wakes after an odd number of carries.
     const loses = script.losesNewClickTouch(since)
@@ -1098,7 +885,7 @@ export class LinksetClock {
     if (land.length && ![...clicksBy(behind)].some((k) => clicksBy(ahead).has(k))) {
       const inside = land.filter(insideClick)
       released = released.filter((e) => !land.includes(e))
-      this.queue.splice(this.queue.indexOf(end!), 1, ...inside, end!, ...land.filter((e) => !inside.includes(e)))
+      this.queue.splice(this.queue.events.indexOf(end!), 1, ...inside, end!, ...land.filter((e) => !inside.includes(e)))
     }
     this.fit(rest, MAX_PENDING_EVENTS - this.pending(script) - counted(released), (e) => this.heldBack(e, since))
     // Post-wake land_collision steps pace out one per physics step behind post-wake messages/changes.
@@ -1135,7 +922,7 @@ export class LinksetClock {
    */
   releaseAtWake(script: Script, since: number, queued?: ReadonlySet<QueuedEvent>): void {
     const kind = (e: QueuedEvent) => heldKind(e.event)
-    const waited = this.queue.filter((e) => e.target === script && cameUp(e) <= this.now)
+    const waited = this.queue.events.filter((e) => e.target === script && cameUp(e) <= this.now)
     const waiting = new Set(waited.filter((e) => HELD_ORDER.has(e.event) && !this.heldBack(e, since)).map(kind))
     // Contacts held whole while busy remain whole through the subsequent sleep.
     const contact = (e: QueuedEvent) => e.busy === true && COLLISION_EVENTS.has(e.event) && this.heldBack(e, since)
@@ -1144,7 +931,7 @@ export class LinksetClock {
     // A click made in a touch_start that runs for an ended click stays held to the handler's end.
     const held = waited.filter((e) => this.heldBack(e, since) && !waiting.has(kind(e)) && !(contactStays && contact(e)) && !e.carried?.behind && !e.touch?.again)
     const isRaised = (e: QueuedEvent) => queued !== undefined && e.target === script && !queued.has(e)
-    const raised = this.queue.filter(isRaised)
+    const raised = this.queue.events.filter(isRaised)
     if (!held.length && !raised.length) return
     const early = held.filter((e) => !queued || queued.has(e))
     // A detach and wear in the busy part carried touch events that the end of the busy part releases.
@@ -1153,8 +940,8 @@ export class LinksetClock {
     // With no click left held back behind the carried ones, the end of the handler does not see
     // them again, so what runs ahead of them takes its order now.
     if (!waited.some((e) => e.carried?.behind)) {
-      const slots = pool.filter((e) => ahead.includes(e)).map((e) => this.queue.indexOf(e)).sort((x, y) => x - y)
-      slots.forEach((slot, i) => { this.queue[slot] = ahead[i]! })
+      const slots = pool.filter((e) => ahead.includes(e)).map((e) => this.queue.events.indexOf(e)).sort((x, y) => x - y)
+      slots.forEach((slot, i) => { this.queue.replace(slot, ahead[i]!) })
     }
     this.purgeWhere((e) => held.includes(e) || attach.includes(e))
     const late = held.filter((e) => !early.includes(e))
@@ -1162,8 +949,8 @@ export class LinksetClock {
     const queuedRaised = counted(raised.filter((e) => !late.includes(e)))
     const dropped = this.fit(raised, MAX_PENDING_EVENTS - this.pending(script) + queuedRaised - counted(released), (e) => late.includes(e))
     this.purgeWhere((e) => dropped.includes(e))
-    const first = this.queue.findIndex(isRaised)
-    this.queue.splice(first < 0 ? this.queue.length : first, 0, ...released)
+    const first = this.queue.events.findIndex(isRaised)
+    this.queue.splice(first < 0 ? this.queue.events.length : first, 0, ...released)
     this.queue.push(...this.release(script, late.filter((e) => !dropped.includes(e)), waiting.has('timer')))
   }
 
@@ -1188,13 +975,13 @@ export class LinksetClock {
 
   /** Whether held land events of `script` are still being paced out after its wake. */
   pacesLand(script: Script): boolean {
-    return this.queue.some((e) => this.paced(script, e))
+    return this.queue.events.some((e) => this.paced(script, e))
   }
 
   /** The events `script` holds, counted against MAX_PENDING_EVENTS. */
   private pending(script: Script): number {
     let pending = script.parkedEvents.filter((e) => !HELD_CONTROL.has(e.event)).length
-    for (const e of this.queue) if (e.target === script && !HELD_CONTROL.has(e.event)) pending++
+    for (const e of this.queue.events) if (e.target === script && !HELD_CONTROL.has(e.event)) pending++
     return pending
   }
 
@@ -1230,16 +1017,11 @@ export class LinksetClock {
       for (const e of contact) carriedAs.set(e, { late, takesIn: false, behind: false })
     }
     const lands = held.filter((e) => e.event === 'land_collision')
-    if (lands.length) {
-      const tail: LandTail = { script, since: this.ran.get(script) ?? 0, ran: 0, dropped: 0, copies: new WeakMap() }
-      for (const e of held) if (LAND_EVENTS.has(e.event)) e.land!.here = tail
-      if (open) this.openContacts.set(script, tail)
-      else this.openContacts.delete(script)
-    }
+    if (lands.length) this.land.released(script, held, open)
     const v = script.clockView
     // An overdue timer tick releases with held events (leaving room ahead of post-wake events); with nothing held, takeNextDue handles it.
     let pending = script.parkedEvents.length + events.length + attach.length
-    for (const e of this.queue) if (e.target === script && !raised?.includes(e)) pending++
+    for (const e of this.queue.events) if (e.target === script && !raised?.includes(e)) pending++
     const busyTick = events.some((e) => e.busy && e.event === 'timer')
     if ((held.length || raised) && pending < MAX_PENDING_EVENTS && script.running && v.timerIntervalMs > 0 && v.timerNextFireMs <= this.now &&
         !timerWaits && (busyTick || !held.some((e) => e.event === 'timer'))) {
@@ -1285,13 +1067,13 @@ export class LinksetClock {
 
   /** Remove queued events for `script` due by `upTo`, except names in `keep`. */
   purgeTarget(script: Script, upTo = Infinity, keep: readonly string[] = []): void {
-    if (upTo === Infinity) this.openContacts.delete(script)
+    if (upTo === Infinity) this.land.cleared(script)
     this.purgeWhere((e) => e.target === script && e.at <= upTo && !keep.includes(e.event))
   }
 
   /** Remove and return the queued `event`s due by now whose target is `script` and that `match`, in queue order. */
   takeDue(script: Script, event: string, match: (e: QueuedEvent) => boolean): QueuedEvent[] {
-    const taken = this.queue.filter((e) => e.target === script && e.event === event && e.at <= this.now && match(e))
+    const taken = this.queue.events.filter((e) => e.target === script && e.event === event && e.at <= this.now && match(e))
     this.purgeWhere((e) => taken.includes(e))
     return taken
   }
