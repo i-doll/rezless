@@ -29,6 +29,7 @@ export const SLOT_LINES: readonly number[] = [
 ]
 
 const ANIMATIONS: Record<string, string> = {
+  aim_r_handgun: '3147d815-6338-b932-f011-16b56d9ac18b',
   backflip: 'c4ca6188-9127-4f31-0158-23c4e2f93304',
   bow: '82e99230-c906-1403-4d9c-3889dd98daba',
   clap: '9b0c1c4e-8ac7-7969-1494-28c874c4f668',
