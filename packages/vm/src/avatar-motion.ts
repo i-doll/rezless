@@ -337,6 +337,8 @@ function step(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
     motion.turns = []
     motion.turnShown = false
     motion.rotating = false
+    // Up held through the sit gets ready to jump once the avatar stands.
+    if (motion.keys.has('up')) motion.pressed.add('up')
     settle(world, avatar, motion)
     return
   }

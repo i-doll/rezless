@@ -927,6 +927,17 @@ describe('held keys and other inputs', () => {
     expect(marks.map(m => m.split(' ')[0])).toEqual(['ms', 'me'])
   })
 
+  it('flies when up stays held through a sit', async () => {
+    const f = await fixture()
+    f.hold('up')
+    f.at(300)
+    f.world.sitAvatarOnGround(f.avatar)
+    f.at(1300)
+    f.world.standAvatar(f.avatar)
+    f.at(4000)
+    expect(f.avatar.info & AGENT_FLYING).toBe(AGENT_FLYING)
+  })
+
   it('flies when up stays held through a teleport', async () => {
     const f = await fixture()
     f.hold('up')
