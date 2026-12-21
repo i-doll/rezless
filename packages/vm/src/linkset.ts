@@ -14,6 +14,7 @@ import { mergeLinksetData, type LinksetDataEntry } from './builtins/linksetdata.
 import type { LinkedMessageEntry } from './builtins/linked.js'
 import { touchThroughInventory, type DetectedEntry } from './builtins/detected.js'
 import { rememberNotecardAsset } from './builtins/notecard-search.js'
+import { stopAnimationsFrom } from './builtins/animation.js'
 import { forgetDetaching, noteDetaching, urlsFitWearer } from './builtins/http.js'
 import type { ChatType } from './runtime.js'
 import type { World, WorldAvatar } from './world.js'
@@ -722,6 +723,7 @@ export class Linkset {
     for (const prim of this.prims) prim.scriptedCameras.clear()
     this.deleteAfterDetach = this.attachment.temporary
     if (this.allScripts().length) noteDetaching(this, this.attachment.avatar)
+    stopAnimationsFrom(this)
     this.attachment = null
     this.leavePeers()
     this.removeOrphans(region)
@@ -1007,6 +1009,7 @@ export class Linkset {
       if (avatar.sittingOn?.linkset === this) this.world!.dropFromRemovedSeat(avatar)
     }
     this.dead = true
+    stopAnimationsFrom(this)
     for (const script of this.allScripts()) {
       script.markDead()
       this.clock.purgeTarget(script)

@@ -1,5 +1,6 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
 import type { Linkset } from '../linkset.js'
+import type { Prim } from '../prim.js'
 import { SIM_FRAME_MS } from '../clock.js'
 import { AGENT_FLYING, AGENT_ON_OBJECT, AGENT_SITTING, INVENTORY_ANIMATION, PERMISSION_TRIGGER_ANIMATION, PERMISSION_OVERRIDE_ANIMATIONS } from '../generated/constants.js'
 import { uniformList } from '../values/list-types.js'
@@ -279,6 +280,61 @@ function permissionAvatar(ctx: CallContext): AvatarAnimations {
   return avatarFor(ctx.state.animations, ctx.state.permissions.agent)
 }
 
+// In-world: animations a worn or rezzed object's scripts started left llGetAnimationList 0.2-0.3 s
+// after it detached, died or was taken, whichever object started them last (Aditi, 2026-12-21).
+const SOURCE_GONE_MS = 250
+
+/** The prims whose scripts started each animation an avatar plays. They move with a link or unlink. */
+const sourcesOf = new WeakMap<AvatarAnimations, Map<string, Set<Prim>>>()
+/** How many detach or removal stops each object has waiting. */
+const stopsPending = new WeakMap<Linkset, number>()
+
+function noteSource(ctx: CallContext, key: string, started: boolean): void {
+  const avatar = permissionAvatar(ctx)
+  const sources = getOrInit(sourcesOf, avatar, () => new Map<string, Set<Prim>>())
+  if (!started) {
+    sources.delete(key)
+    return
+  }
+  // A start of an animation that no longer plays forgets who started it before. Every start makes
+  // a new record, so a stop a detach left pending before it doesn't apply.
+  expire(ctx.state.animations, avatar)
+  // In-world: a detached object's attach(NULL_KEY) starting what it already played didn't keep it.
+  if (avatar.playing.has(key) && !ctx.linkset.attachment && stopsPending.get(ctx.linkset)) return
+  const before = avatar.playing.has(key) ? sources.get(key) ?? [] : []
+  sources.set(key, new Set([...before, ctx.prim]))
+}
+
+/**
+ * @internal `linkset` has detached or gone: the animations its scripts started stop shortly after,
+ * unless a script starts or stops one of them in the meantime.
+ */
+export function stopAnimationsFrom(linkset: Linkset): void {
+  const prims = [...linkset.prims]
+  const started: Array<[AvatarAnimations, string, Set<Prim>]> = []
+  for (const avatars of avatarsByClock.get(linkset.clock)?.values() ?? []) {
+    for (const avatar of avatars.values()) {
+      for (const [key, from] of sourcesOf.get(avatar) ?? []) {
+        if (prims.filter(prim => from.delete(prim)).length) started.push([avatar, key, from])
+      }
+    }
+  }
+  if (!started.length) return
+  stopsPending.set(linkset, (stopsPending.get(linkset) ?? 0) + 1)
+  linkset.clock.scheduleTask({ dead: false }, linkset.clock.now + SOURCE_GONE_MS, () => {
+    stopsPending.set(linkset, stopsPending.get(linkset)! - 1)
+    for (const [avatar, key, from] of started) {
+      const sources = sourcesOf.get(avatar)!
+      // A stop or a start since leaves the playback to its new sources.
+      if (sources.get(key) !== from) continue
+      sources.delete(key)
+      if (key === defaultAnimation(avatar)) continue
+      avatar.playing.delete(key)
+      avatar.ends.delete(key)
+    }
+  })
+}
+
 function resolveAnimation(ctx: CallContext, name: string): string | undefined {
   const item = ctx.prim.inventory.find(item => item.name === name && item.type === INVENTORY_ANIMATION)
   return item?.key.toLowerCase() ?? BUILT_IN_ANIMATIONS.get(name.toLowerCase())
@@ -295,7 +351,10 @@ export const llStartAnimation: BuiltinImpl = (ctx, args) => {
   const name = args[0] as string
   const key = resolveAnimation(ctx, name)
   if (key === undefined) sayError(ctx, `Could not find animation '${name}'`)
-  else startAnimation(ctx.state.animations, permissionAvatar(ctx), key)
+  else {
+    noteSource(ctx, key, true)
+    startAnimation(ctx.state.animations, permissionAvatar(ctx), key)
+  }
   return undefined
 }
 
@@ -306,6 +365,7 @@ export const llStopAnimation: BuiltinImpl = (ctx, args) => {
   const key = resolveAnimation(ctx, name) ?? (isKey(name) ? name.toLowerCase() : undefined)
   if (key === undefined) sayError(ctx, `Could not find animation '${name}'.`)
   else {
+    noteSource(ctx, key, false)
     const avatar = permissionAvatar(ctx)
     avatar.playing.delete(key)
     avatar.ends.delete(key)
