@@ -12,8 +12,13 @@
  * state (timer interval, llGetTime reference) lives on `ScriptClockView`,
  * a thin facade exposed to builtins as `ctx.state.clock`.
  */
+import { CHANGED_EVENTS, DELAYED_EVENTS, LAND_EVENTS, PACING_EXEMPT, SENSOR_EVENTS, TARGET_EVENTS, WAITS_BEHIND, cameUp, changedName, delayedUntil } from './event-kinds.js'
 import { EventQueue } from './event-queue.js'
+import { HELD_LAND_COLLISIONS, LandContacts, type LandTail } from './land-contacts.js'
 import type { Script } from './script.js'
+
+export { DELAYED_EVENTS, cameUp } from './event-kinds.js'
+export type { LandTail } from './land-contacts.js'
 
 export interface QueuedEvent {
   /** Virtual ms timestamp at which this event becomes ready to fire. */
@@ -100,9 +105,6 @@ export interface TimerMarks {
 /** Whether `e` is `script`'s tick that stands for the later ticks its busy handler held back. */
 const standsFor = (e: QueuedEvent, script: Script) => e.target === script && e.event === 'timer' && e.timer?.standsFor !== undefined
 
-/** When `e` came up: before it falls due for a prim change a frame late. */
-export const cameUp = (e: QueuedEvent) => e.raisedAt ?? e.at
-
 /**
  * `plain`, the waiting events of a handler whose touch events were carried through `rezzes` takes
  * or detaches, split into those that run ahead of the carried events and those that run behind
@@ -174,9 +176,6 @@ export const HELD_CONTROL: ReadonlySet<string> = new Set(['__running', '__script
 /** How many of `events` count against MAX_PENDING_EVENTS. */
 const counted = (events: ReadonlyArray<QueuedEvent>) => events.filter((e) => !HELD_CONTROL.has(e.event)).length
 
-/** `changed` and the events a rez raises that run as `changed`. */
-const CHANGED_EVENTS: ReadonlySet<string> = new Set(['changed', '__unseated', '__ownerChanged'])
-const changedName = (event: string) => CHANGED_EVENTS.has(event) ? 'changed' : event
 
 type TouchKind = 'touch_start' | 'touch' | 'touch_end'
 const TOUCH_KINDS: ReadonlyArray<TouchKind> = ['touch_start', 'touch', 'touch_end']
@@ -391,7 +390,6 @@ function byTimeKeepingTouches(events: ReadonlyArray<QueuedEvent>): QueuedEvent[]
   }
   return sorted
 }
-const SENSOR_EVENTS: ReadonlySet<string> = new Set(['sensor', 'no_sensor'])
 
 const heldKind = (event: string) => event === 'no_sensor' ? 'sensor' : changedName(event)
 
@@ -419,9 +417,6 @@ const COLLISION_EVENTS: ReadonlySet<string> = new Set(COLLISION_ORDER)
 const detectedKeys = (payload: Record<string, unknown>) =>
   ((payload['detected'] as ReadonlyArray<{ key?: string }> | undefined) ?? []).flatMap((d) => d.key ? [d.key.toLowerCase()] : [])
 
-/** Land drops during a long sleep coalesce to one start, one end, and up to four land_collision events (reading live position on fire). */
-const LAND_EVENTS: ReadonlySet<string> = new Set(['land_collision_start', 'land_collision', 'land_collision_end'])
-
 /** The avatars the touch events in `events` list. */
 const clicksBy = (events: ReadonlyArray<QueuedEvent>) =>
   new Set(events.filter((e) => TOUCH_EVENTS.has(e.event)).flatMap((e) => (e.payload['detected'] as ReadonlyArray<DetectedTouch> | undefined ?? []).map((d) => d.key?.toLowerCase())))
@@ -438,32 +433,6 @@ function heldContact(held: ReadonlyArray<QueuedEvent>, objects: boolean): Queued
 
 /** Whether a contact event runs ahead of the touch_end of the click it is held inside. */
 const insideClick = (e: QueuedEvent) => e.event === 'land_collision_start' || e.event === 'collision_start' || e.event === 'collision'
-const HELD_LAND_COLLISIONS = 4
-
-/**
- * Held land events released together, carried in their `land.here`: the script's events taken
- * by then, and how many land_collision ran. A copy of the script keeps its own count.
- */
-export interface LandTail {
-  readonly script: Script; readonly since: number; limit?: number; ran: number; dropped: number
-  readonly copies: WeakMap<Script, LandTail>
-}
-
-function landTailOf(tail: LandTail, script: Script): LandTail {
-  if (tail.script === script) return tail
-  let copy = tail.copies.get(script)
-  if (!copy) tail.copies.set(script, copy = { script, since: 0, ran: 0, dropped: 0, copies: tail.copies })
-  return copy
-}
-
-/** Events that wait behind one llMinEventDelay holds back. */
-const WAITS_BEHIND: ReadonlySet<string> = new Set([...TOUCH_EVENTS, 'timer'])
-
-/**
- * Events llMinEventDelay spaces out; other events are not delayed (delayed events queue through
- * at delay boundaries while unrelated events run normally).
- */
-export const DELAYED_EVENTS: ReadonlySet<string> = new Set(['timer', 'touch_start', 'sensor', 'no_sensor'])
 
 /** Events a script can hold in its queue; more are dropped, as in Second Life. */
 export const MAX_PENDING_EVENTS = 64
@@ -500,24 +469,9 @@ export function waitFrames(now: number, from: number, ms: number) {
   return ms > 0 ? framesFor(into + Math.max(ms, 0.02), sleepSlack(ms)) - into : 0
 }
 
-/** When llMinEventDelay lets a queued event run, or 0 when it doesn't delay it. */
-function delayedUntil(e: QueuedEvent): number {
-  const v = e.target.clockView
-  if (DELAYED_EVENTS.has(e.event)) return v.delayHolds(cameUp(e)) ? v.delayedUntilMs : 0
-  return e.event === 'touch' ? v.touchDelayUntil() : 0
-}
-
-/**
- * Events exempt from handler pacing (only __reset; held running-state changes after a detach still wait behind on_rez and attach).
- */
-const PACING_EXEMPT: ReadonlySet<string> = new Set(['__reset'])
-
 /** Events whose second queued occurrence runs 2 simulator frames apart in LSL vs 1 in SLua. */
 const LSL_TWO_FRAMES: ReadonlySet<string> = new Set(['changed', 'timer'])
 
-
-/** The events llTarget and llRotTarget raise at each check. */
-const TARGET_EVENTS: ReadonlySet<string> = new Set(['at_target', 'not_at_target', 'at_rot_target', 'not_at_rot_target'])
 
 /** The kind a reset leaves as the script's last handler: no event follows it closer than a frame. */
 const RESTART = '__restart'
@@ -580,6 +534,7 @@ export class LinksetClock {
   }
 
   private readonly queue = new EventQueue()
+  private readonly land = new LandContacts(this.queue, () => this.now)
 
   /** How many script handlers are running now, one inside another when a handler drives another. */
   handlersRunning = 0
@@ -763,84 +718,29 @@ export class LinksetClock {
     }
   }
 
-  /** Events each script has run, other than land_collision_start, and the wakes of its handlers. */
-  private readonly ran = new WeakMap<Script, number>()
-  /** The released contact still going on, by script: its live land_collision events to drop. */
-  private readonly openContacts = new WeakMap<Script, LandTail>()
-  /** Scripts whose last land event taken was not a land_collision_end. */
-  private readonly onLand = new WeakSet<Script>()
-  /** Scripts reset during a land contact, owed a land_collision_start ahead of its next land_collision. */
-  private readonly restarted = new WeakSet<Script>()
-
-  /** Held-contact land_collision capacity (~0.2 s at 1/physics-step): starts at 4 and loses 1 per 2 preceding events (min 1); also suppresses ran+1 subsequent live ticks. */
+  /** Held-contact land_collision capacity; see LandContacts. */
   private dropsLandCollision(e: QueuedEvent): boolean {
-    // A stopped script keeps the event for when it runs again; it is judged then.
-    if (!e.target.running) return false
-    const before = this.ran.get(e.target)
-    const ran = before ?? 0
-    // A copy taken asleep starts counting at the wake of the handler it was taken in. An event
-    // with no handler never runs.
-    const counts = e.event === '__wake' ? before !== undefined
-      : e.event !== 'land_collision_start' && e.target.handles(changedName(e.event))
-    this.ran.set(e.target, ran + (counts ? 1 : 0))
-    this.landEventCame(e.target, e.event)
-    const released = e.land?.here
-    const tail = typeof released === 'object' ? landTailOf(released, e.target) : undefined
-    if (!tail) return this.dropsLiveLandEvent(e.target, e.event)
-    if (e.event !== 'land_collision') {
-      this.restarted.delete(e.target)
-      return false
-    }
-    tail.limit ??= Math.max(1, HELD_LAND_COLLISIONS - Math.floor((ran - tail.since) / 2))
-    if (tail.ran >= tail.limit) return true
-    tail.ran++
-    return false
+    return this.land.dropsLandCollision(e)
   }
 
-  /**
-   * Whether a live land event of `script`, one that wasn't held, gives nothing: a land_collision
-   * of a contact whose held land_collision events ran at the wake, until one more has come than
-   * those. Another land_collision_start or a land_collision_end ends the contact.
-   */
+  /** Whether a live land event of `script`, one that wasn't held, gives nothing; see LandContacts. */
   dropsLiveLandEvent(script: Script, event: string): boolean {
-    if (event !== 'land_collision') {
-      if (LAND_EVENTS.has(event)) {
-        this.openContacts.delete(script)
-        this.restarted.delete(script)
-      }
-      return false
-    }
-    const open = this.openContacts.get(script)
-    if (!open?.ran || open.ran + 1 <= open.dropped) return false
-    open.dropped++
-    return true
+    return this.land.dropsLiveLandEvent(script, event)
   }
 
   /** A land event of `script` was taken from the queue or given to it at once. */
   landEventCame(script: Script, event: string): void {
-    if (event === 'land_collision_end') this.onLand.delete(script)
-    else if (LAND_EVENTS.has(event)) this.onLand.add(script)
+    this.land.landEventCame(script, event)
   }
 
-  /**
-   * Reset or state change ends live land_collision suppression for prior held contacts;
-   * a script reset mid-contact receives a fresh land_collision_start on the next physics step.
-   */
+  /** A reset or state change of `script` during a land contact; see LandContacts. */
   landContactRestarted(script: Script, reset: boolean): void {
-    this.openContacts.delete(script)
-    // A reset while sleeping through a contact start still gets the new start; count only due events.
-    const due = this.queue.events.filter((e) => e.target === script && e.at <= this.now && LAND_EVENTS.has(e.event))
-      .reduce<QueuedEvent | undefined>((last, e) => !last || e.at >= last.at ? e : last, undefined)
-    // A held end that a later contact reopened isn't the end of the contact going on.
-    if (due) this.landEventCame(script, due.land?.reopened ? 'land_collision' : due.event)
-    if (reset && this.onLand.has(script)) this.restarted.add(script)
+    this.land.landContactRestarted(script, reset)
   }
 
   /** Whether `event`, about to run, is the first land_collision of `script` since a reset during the contact. */
   owesLandStart(script: Script, event: string): boolean {
-    if (event !== 'land_collision' || !this.restarted.has(script)) return false
-    this.restarted.delete(script)
-    return true
+    return this.land.owesLandStart(script, event)
   }
 
   private takeNextEventOrTask(scripts: ReadonlyArray<Script>, horizon: number): QueuedEvent | 'task' | null {
@@ -1231,12 +1131,7 @@ export class LinksetClock {
       for (const e of contact) carriedAs.set(e, { late, takesIn: false, behind: false })
     }
     const lands = held.filter((e) => e.event === 'land_collision')
-    if (lands.length) {
-      const tail: LandTail = { script, since: this.ran.get(script) ?? 0, ran: 0, dropped: 0, copies: new WeakMap() }
-      for (const e of held) if (LAND_EVENTS.has(e.event)) e.land!.here = tail
-      if (open) this.openContacts.set(script, tail)
-      else this.openContacts.delete(script)
-    }
+    if (lands.length) this.land.released(script, held, open)
     const v = script.clockView
     // An overdue timer tick releases with held events (leaving room ahead of post-wake events); with nothing held, takeNextDue handles it.
     let pending = script.parkedEvents.length + events.length + attach.length
@@ -1286,7 +1181,7 @@ export class LinksetClock {
 
   /** Remove queued events for `script` due by `upTo`, except names in `keep`. */
   purgeTarget(script: Script, upTo = Infinity, keep: readonly string[] = []): void {
-    if (upTo === Infinity) this.openContacts.delete(script)
+    if (upTo === Infinity) this.land.cleared(script)
     this.purgeWhere((e) => e.target === script && e.at <= upTo && !keep.includes(e.event))
   }
 
