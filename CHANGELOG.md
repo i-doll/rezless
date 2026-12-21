@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.19.0](https://github.com/i-doll/rezless/compare/v0.18.0...v0.19.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **vm:** llGetVel in a worn object now reads its wearer's velocity, as in Second Life, instead of the velocity the object was rezzed or placed with.
+
+### Features
+
+* **vm:** move avatars by held movement keys ([#974](https://github.com/i-doll/rezless/issues/974)) ([3221d3f](https://github.com/i-doll/rezless/commit/3221d3f9f0bce56904385195455ceaa263e29a5f))
+* **vm:** walk, fly and jump avatars to a goal by their held keys ([#975](https://github.com/i-doll/rezless/issues/975)) ([c2c76c4](https://github.com/i-doll/rezless/commit/c2c76c46cb5587b1de373ae34b0dd9829a7c9409))
+
 ## [0.18.0](https://github.com/i-doll/rezless/compare/v0.17.0...v0.18.0) (2026-12-19)
 
 
