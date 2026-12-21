@@ -415,6 +415,59 @@ describe('settling after a walk back or sideways', () => {
     expect(heading(h.avatar)).toBe(0)
   })
 
+  it('settles by the keys of the walk that just ended, a jump\'s landing included', async () => {
+    const f = await fixture()
+    f.hold('back')
+    f.at(1000)
+    f.release()
+    f.at(4000)
+    f.hold('forward', 'up')
+    f.at(4100)
+    f.release('up')
+    while (f.read().anim !== 'Walking' || f.world.clock.now < 5000) f.after(1)
+    f.release()
+    f.after(700)
+    for (const ms of [700, 1000, 1300]) {
+      expect(f.read().anim, String(ms)).toBe('Standing')
+      f.after(300)
+    }
+  })
+
+  it('keeps settling when a key a script took without passing it on goes down', async () => {
+    const f = await fixture()
+    const { linkset, scripts } = await loadLinkset({
+      world: f.world, region: 'home', owner: OWNER, position: v(100, 101, GROUND),
+      prims: [{ scripts: [{ name: 'taker', source: { source: `default {
+        state_entry() { llRequestPermissions(llGetOwner(), PERMISSION_TAKE_CONTROLS); }
+        run_time_permissions(integer p) { llTakeControls(CONTROL_FWD, TRUE, FALSE); }
+      }` } }] }],
+    })
+    linkset.attachToAvatar(OWNER, 2)
+    scripts.taker!.start()
+    f.hold('back')
+    f.at(2000)
+    f.release()
+    f.at(2800)
+    expect(f.read().anim).toBe('Turning Left')
+    f.hold('forward')
+    f.at(2900)
+    expect(f.read().anim).toBe('Turning Left')
+  })
+
+  it('lets the window play out before flyAvatar takes off', async () => {
+    const f = await fixture()
+    f.hold('back')
+    f.at(2000)
+    f.release()
+    f.at(2450)
+    void f.world.flyAvatar(f.avatar, v(100, 100, 40))
+    f.at(3000)
+    expect(f.read().anim).toBe('Turning Left')
+    f.at(3500)
+    expect(f.read().info & AGENT_FLYING).toBe(AGENT_FLYING)
+    expect(heading(f.avatar)).toBeCloseTo(1.9, 5)
+  })
+
   it('lets the window play out before a move by goal starts', async () => {
     const f = await fixture()
     f.hold('back')

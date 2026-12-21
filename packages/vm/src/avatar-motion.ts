@@ -169,7 +169,10 @@ export function holdKeys(world: World, avatar: WorldAvatar, keys: readonly Movem
   const motion = motionOf(avatar, world.clock.now)
   const before = controlLevel(motion)
   for (const key of keys) {
-    if (!motion.keys.has(key)) { motion.pressed.add(key); endSettle(world, avatar, motion) }
+    if (!motion.keys.has(key)) {
+      motion.pressed.add(key)
+      if (!(CONTROL_BITS[key] & blockedKeys(world, avatar))) endSettle(world, avatar, motion)
+    }
     motion.keys.add(key)
   }
   keysChanged(world, avatar, motion, before)
@@ -433,6 +436,7 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
   if (phase === 'fly' || phase === 'takeOff') enter(world, motion, 'idle')
   const dir = direction(avatar, keys)
   const moving = !!(dir.x || dir.y)
+  if (moving) motion.backOrSide = !keys.has('forward')
   if (phase === 'jump' || phase === 'fall') return airborne(world, avatar, motion, dir, dt)
   if (phase === 'preJump') {
     // Getting ready to jump, the avatar walks on with a direction key held, and keeps its speed without one.
@@ -482,7 +486,6 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
       return
     }
     motion.crouchMoving ??= world.clock.now
-    motion.backOrSide = !keys.has('forward')
     const crept = world.clock.now - motion.crouchMoving
     if (crept < CROUCH_WALK_AFTER_MS) {
       motion.velocity = scaled(dir, CROUCH_CREEP * crept / 1000)
@@ -499,7 +502,6 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
   if (moving) {
     takeOver(world, avatar)
     if (motion.phase !== 'walk') enter(world, motion, 'walk')
-    motion.backOrSide = !keys.has('forward')
     const running = !!(avatar.info & AGENT_ALWAYS_RUN)
     motion.velocity = scaled(dir, groundSpeed(avatar))
     setFlags(avatar, AGENT_WALKING, AGENT_CROUCHING)
