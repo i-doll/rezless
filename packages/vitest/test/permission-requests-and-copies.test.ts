@@ -522,7 +522,7 @@ describe('what an SLua script keeps through inventory', () => {
     let completed = 0
     const detected = [{ key: BOB, name: 'Bob' }]
     const delivery = { script: original, active: false, complete: () => { completed++ } }
-    f.world.clock.schedule(original, f.world.clock.now, 'touch_start', { num_detected: 1, detected, __damageDelivery: delivery })
+    f.world.clock.schedule(original, f.world.clock.now, 'touch_start', { num_detected: 1, detected }, undefined, undefined, { damage: delivery })
     made.linkset.advanceTime(6_000)
     const copied = made.linkset.copy().copy({ world: f.world, region: 'home' })
     const copy = copied.allScripts()[0]!

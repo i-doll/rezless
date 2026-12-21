@@ -3,7 +3,7 @@ import type { Script } from '../script.js'
 import type { Linkset } from '../linkset.js'
 import type { WorldAvatar } from '../world.js'
 import { ACTIVE, PASSIVE, SCRIPTED, DAMAGEABLE, STATUS_PHYSICS, REGION_FLAG_ALLOW_DAMAGE } from '../generated/constants.js'
-import type { LinksetClock } from '../clock.js'
+import type { DamageDelivery, LinksetClock } from '../clock.js'
 import type { DetectedEntry } from './detected.js'
 import { findObjectPrim } from './object-reads.js'
 import { sayError } from './debug.js'
@@ -112,12 +112,10 @@ function combatant(ctx: CallContext, id: string): Combatant | undefined {
 const live = (s: Script) => s.running && !s.dead
 
 /** One script's on_damage for a damage in progress. */
-interface Delivery {
+interface Delivery extends DamageDelivery {
   readonly script: Script
   readonly payload: Record<string, unknown>
   readonly damage: Damage
-  active: boolean
-  readonly complete: () => void
 }
 const deliveries = new WeakMap<LinksetClock, Set<Delivery>>()
 
@@ -149,12 +147,10 @@ interface Damage {
 const inFlight = new WeakMap<LinksetClock, Map<unknown, Damage>>()
 
 /** Called when a damage handler starts and finishes, including suspension/abandonment. */
-export function enterDamageEvent(payload: Record<string, unknown>): void {
-  const delivery = payload['__damageDelivery'] as Delivery | undefined
+export function enterDamageEvent(delivery: DamageDelivery | undefined): void {
   if (delivery) delivery.active = true
 }
-export function leaveDamageEvent(payload: Record<string, unknown>): void {
-  const delivery = payload['__damageDelivery'] as Delivery | undefined
+export function leaveDamageEvent(delivery: DamageDelivery | undefined): void {
   if (!delivery) return
   delivery.active = false
   delivery.complete()
@@ -210,9 +206,8 @@ function askToAdjust(damage: Damage, groups: readonly (readonly [readonly Script
         if (--remaining === 0) advance(damage)
       },
     }
-    payload['__damageDelivery'] = delivery
     pending.add(delivery)
-    damage.clock.schedule(script, damage.clock.now, 'on_damage', payload)
+    damage.clock.schedule(script, damage.clock.now, 'on_damage', payload, undefined, damage.clock.now, { damage: delivery })
     return delivery
   })
   return damage.pending.length > 0

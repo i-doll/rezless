@@ -33,17 +33,71 @@ export interface QueuedEvent {
   readonly raisedAt?: number
   /** The earliest it may run, if after `at`: it comes up at `at` but runs a frame later. */
   readonly notBefore?: number
+  /** On a timer tick: what the scheduler keeps of when it was due. */
+  readonly timer?: TimerMarks
+  /** On a touch event: how it merged and where it waits. */
+  readonly touch?: TouchMarks
+  /** On a land event: how it was held in a sleep and released. */
+  readonly land?: LandMarks
+  /** On on_damage: the delivery of a damage in progress that its handler starts and ends. */
+  readonly damage?: DamageDelivery
 }
 
-/**
- * On a tick that stands for the later ticks a busy handler held back: when the first of them was
- * due, or Infinity once a trip through inventory means it no longer starts the schedule again.
- * Later ticks still merge into it, also after an llSetTimerEvent call in the busy handler.
- */
-const STANDS_FOR = '__standsFor'
+/** What the scheduler keeps of a queued event apart from its payload, the event's own data. */
+export type EventMarks = Pick<QueuedEvent, 'timer' | 'touch' | 'land' | 'damage'>
+
+/** The marks `e` carries, without the ones it has none of. */
+export const marksOf = (e: EventMarks): EventMarks =>
+  ({ ...(e.timer && { timer: e.timer }), ...(e.touch && { touch: e.touch }), ...(e.land && { land: e.land }), ...(e.damage && { damage: e.damage }) })
+
+/** One script's part in a damage in progress, active while its handler runs. */
+export interface DamageDelivery {
+  active: boolean
+  readonly complete: () => void
+}
+
+/** How a land event was held in a sleep and released. */
+export interface LandMarks {
+  /**
+   * Released at a wake, with the release's LandTail once it holds land_collision events. It reads
+   * the prim's position when it runs.
+   */
+  here?: LandTail | true
+  /** On a held land_collision_end: its object touched the land again after it. */
+  readonly reopened?: true
+}
+
+/** How a touch event merged with others and where it waits among them. */
+export interface TouchMarks {
+  /** A touch_start waiting behind another avatar's touch_end; see lateIn for `'merged'`. */
+  readonly late?: true | 'merged'
+  /** One of the touch events of a click pressed while a touch_start runs for a click that ended before it began. */
+  readonly again?: true
+  /** A touch moved ahead of an earlier touch_start: it keeps that place. */
+  readonly ahead?: true
+  /** The touch events one merge made, which keep their order when released. */
+  readonly group?: object
+  /** On a merged event: when each detected click came up, in the order they are listed. */
+  readonly at?: ReadonlyArray<number>
+}
+
+/** A timer tick's lag and schedule. A tick waiting in the queue has them changed in place. */
+export interface TimerMarks {
+  /** When a tick that an llSetTimerEvent call queued was due, and the interval it was due on. */
+  due?: number
+  interval?: number
+  /** When it could first have run behind another handler: its lag counts from then. */
+  passedAt?: number
+  /**
+   * On a tick that stands for the later ticks a busy handler held back: when the first of them was
+   * due, or Infinity once a trip through inventory means it no longer starts the schedule again.
+   * Later ticks still merge into it, also after an llSetTimerEvent call in the busy handler.
+   */
+  standsFor?: number
+}
 
 /** Whether `e` is `script`'s tick that stands for the later ticks its busy handler held back. */
-const standsFor = (e: QueuedEvent, script: Script) => e.target === script && e.event === 'timer' && e.payload[STANDS_FOR] !== undefined
+const standsFor = (e: QueuedEvent, script: Script) => e.target === script && e.event === 'timer' && e.timer?.standsFor !== undefined
 
 /** When `e` came up: before it falls due for a prim change a frame late. */
 export const cameUp = (e: QueuedEvent) => e.raisedAt ?? e.at
@@ -110,6 +164,9 @@ export interface Carried {
   readonly lost?: boolean
 }
 
+/** How `schedule` queues an event besides its payload. */
+export type ScheduleFlags = { carried?: Carried | undefined; busy?: boolean; rezzes?: number | undefined } & EventMarks
+
 /** Changes to running state held from the rest of a handler that was busy at a detach; they take no event slot. */
 export const HELD_CONTROL: ReadonlySet<string> = new Set(['__running', '__scriptState'])
 
@@ -165,7 +222,7 @@ function mergeHeld(events: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
       // The end kept is the last contact's; a contact that starts after it marks it as reopened.
       if (landEnd !== undefined && e.event !== 'land_collision') {
         const end = merged[landEnd]!
-        merged[landEnd] = e.event === 'land_collision_end' ? e : { ...end, payload: { ...end.payload, [REOPENED]: true } }
+        merged[landEnd] = e.event === 'land_collision_end' ? e : { ...end, land: { ...end.land, reopened: true } }
       }
       const kept = land.get(e.event) ?? 0
       if (kept < (e.event === 'land_collision' ? HELD_LAND_COLLISIONS : 1)) {
@@ -193,14 +250,14 @@ function mergeHeld(events: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
       merged[at] = { ...first, payload: { ...first.payload, num_detected: entries.length, detected: entries } }
       continue
     }
-    if (!TOUCH_EVENTS.has(e.event) || !keyed || e.payload[LATE_TOUCH_START] || e.payload[TOUCH_AHEAD] || e.carried) {
+    if (!TOUCH_EVENTS.has(e.event) || !keyed || e.touch?.late || e.touch?.ahead || e.carried) {
       merged.push(e)
       continue
     }
     // When each click came up; an event merged before carries its clicks' own times.
-    const arrived = e.payload['__at'] as ReadonlyArray<number> | undefined
+    const arrived = e.touch?.at
     touches.slot ??= merged.push(e) - 1
-    const again = !!e.payload[TOUCH_AGAIN]
+    const again = !!e.touch?.again
     detected.forEach((entry, i) => touches.parts.push({ kind: e.event as TouchKind, entry, at: arrived?.[i] ?? e.at, seq: touches.parts.length, again }))
   }
   if (touches.slot !== undefined) merged.splice(touches.slot, 1, ...touchGroup(touches.parts, merged[touches.slot]!))
@@ -216,7 +273,7 @@ function mergeIntoCarried(held: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
   const last = new Map<string, number>()
   for (const e of held) {
     const detected = e.payload['detected'] as ReadonlyArray<DetectedTouch> | undefined
-    if (!TOUCH_EVENTS.has(e.event) || !detected?.length || detected.some((d) => d.key === undefined) || e.payload[LATE_TOUCH_START]) {
+    if (!TOUCH_EVENTS.has(e.event) || !detected?.length || detected.some((d) => d.key === undefined) || e.touch?.late) {
       out.push(e)
       continue
     }
@@ -232,8 +289,8 @@ function mergeIntoCarried(held: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
     }
     const into = out[at]!
     const entries = [...into.payload['detected'] as DetectedTouch[]]
-    const times = [...(into.payload['__at'] as number[] | undefined) ?? entries.map(() => into.at)]
-    const arrived = e.payload['__at'] as ReadonlyArray<number> | undefined
+    const times = [...into.touch?.at ?? entries.map(() => into.at)]
+    const arrived = e.touch?.at
     // As in touchGroup: an avatar's later click keeps its first touch_start and its last touch and touch_end.
     detected.forEach((entry, i) => {
       const same = entries.findIndex((x) => x.key!.toLowerCase() === entry.key!.toLowerCase())
@@ -246,7 +303,7 @@ function mergeIntoCarried(held: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
       }
     })
     const order = entries.map((_, i) => i).sort((a, b) => times[a]! - times[b]!)
-    out[at] = { ...into, payload: { ...into.payload, num_detected: entries.length, detected: order.map((i) => entries[i]!), __at: order.map((i) => times[i]!) } }
+    out[at] = { ...into, payload: { ...into.payload, num_detected: entries.length, detected: order.map((i) => entries[i]!) }, touch: { ...into.touch, at: order.map((i) => times[i]!) } }
   }
   return out
 }
@@ -281,12 +338,14 @@ type TouchPart = { kind: TouchKind; entry: DetectedTouch; at: number; seq: numbe
  */
 function lateIn(events: ReadonlyArray<QueuedEvent>): (e: QueuedEvent) => boolean {
   const listed = (e: QueuedEvent) => (e.payload['detected'] as ReadonlyArray<DetectedTouch> | undefined) ?? []
-  return (e) => e.payload[LATE_TOUCH_START] === true || e.payload[LATE_TOUCH_START] === 'merged' &&
+  return (e) => e.touch?.late === true || e.touch?.late === 'merged' &&
     events.some((t) => t.event === 'touch_end' && listed(t).length > 1 && listed(t).some((d) => d.key?.toLowerCase() === listed(e)[0]?.key?.toLowerCase()))
 }
 
 /** The touch events `parts` merge into, made from `first`. */
-function touchGroup(parts: ReadonlyArray<TouchPart>, first: QueuedEvent): QueuedEvent[] {
+function touchGroup(parts: ReadonlyArray<TouchPart>, merged: QueuedEvent): QueuedEvent[] {
+  // Each merged event gets only touch marks: the first event's other marks went with its payload.
+  const { timer: _, land: __, damage: ___, ...first } = merged
   type Clicks = Map<string, Partial<Record<TouchKind, TouchPart>>>
   const clicks: Clicks = new Map()
   // Clicks pressed while a touch_start runs for a click that ended before it began wait as one
@@ -302,35 +361,27 @@ function touchGroup(parts: ReadonlyArray<TouchPart>, first: QueuedEvent): Queued
       if (!click.touch_start && !click.touch && !click.touch_end) click.touch_start = part
     } else if (part.kind === 'touch_end' || click.touch || !click.touch_end) click[part.kind] = part
   }
-  const group = (clicks: Clicks, marks: Record<string, unknown>) => {
+  const group = (clicks: Clicks, marks: TouchMarks) => {
     const tag = {}
     return TOUCH_KINDS.flatMap((kind): QueuedEvent[] => {
       // Merged touch_end lists avatars in release order in both LSL and SLua.
       const kept = [...clicks.values()].flatMap((click) => click[kind] ?? []).sort((x, y) => x.at - y.at || x.seq - y.seq)
       if (!kept.length) return []
-      const payload = { num_detected: kept.length, detected: kept.map((p) => p.entry), __at: kept.map((p) => p.at), [TOUCH_GROUP]: tag, ...marks }
-      return [{ ...first, at: Math.min(...kept.map((p) => p.at)), event: kind, payload }]
+      const payload = { num_detected: kept.length, detected: kept.map((p) => p.entry) }
+      return [{ ...first, at: Math.min(...kept.map((p) => p.at)), event: kind, payload, touch: { at: kept.map((p) => p.at), group: tag, ...marks } }]
     })
   }
-  return [...group(clicks, {}), ...group(again, { [TOUCH_AGAIN]: true })]
+  return [...group(clicks, {}), ...group(again, { again: true })]
 }
 
 const TOUCH_EVENTS: ReadonlySet<string> = new Set(TOUCH_KINDS)
-/** Marks a touch_start waiting behind another avatar's touch_end. */
-export const LATE_TOUCH_START = '__late'
-/** Marks the touch events of a click pressed while a touch_start runs for a click that ended before it began. */
-export const TOUCH_AGAIN = '__again'
-/** Marks a touch moved ahead of an earlier touch_start: it keeps that place. */
-const TOUCH_AHEAD = '__ahead'
-/** Marks the touch events one merge made, which keep their order when released. */
-const TOUCH_GROUP = '__touches'
 
 /** Sort by time while keeping merged touch groups together in canonical touch_start/touch/touch_end order so releases cannot overtake starts. */
 function byTimeKeepingTouches(events: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
   const sorted = [...events].sort((a, b) => a.at - b.at)
   const groups = new Map<unknown, number[]>()
   sorted.forEach((e, i) => {
-    const group = e.payload[TOUCH_GROUP]
+    const group = e.touch?.group
     if (group) groups.set(group, [...groups.get(group) ?? [], i])
   })
   for (const slots of groups.values()) {
@@ -387,14 +438,12 @@ function heldContact(held: ReadonlyArray<QueuedEvent>, objects: boolean): Queued
 /** Whether a contact event runs ahead of the touch_end of the click it is held inside. */
 const insideClick = (e: QueuedEvent) => e.event === 'land_collision_start' || e.event === 'collision_start' || e.event === 'collision'
 const HELD_LAND_COLLISIONS = 4
-/** Marks a held land_collision_end whose object touched the land again after it. */
-const REOPENED = '__reopened'
 
 /**
- * Held land events released together, carried in their payload's `__here`: the script's events
- * taken by then, and how many land_collision ran. A copy of the script keeps its own count.
+ * Held land events released together, carried in their `land.here`: the script's events taken
+ * by then, and how many land_collision ran. A copy of the script keeps its own count.
  */
-interface LandTail {
+export interface LandTail {
   readonly script: Script; readonly since: number; limit?: number; ran: number; dropped: number
   readonly copies: WeakMap<Script, LandTail>
 }
@@ -536,10 +585,10 @@ export class LinksetClock {
   private requeueing = false
 
   /** Queue again events that were waiting for a stopped script: they came up before, not now. */
-  scheduleWaiting(target: Script, events: ReadonlyArray<{ event: string; payload: Record<string, unknown> }>): void {
+  scheduleWaiting(target: Script, events: ReadonlyArray<{ event: string; payload: Record<string, unknown> } & EventMarks>): void {
     this.requeueing = true
     try {
-      for (const e of events) this.schedule(target, this.now, e.event, e.payload)
+      for (const e of events) this.schedule(target, this.now, e.event, e.payload, undefined, this.now, marksOf(e))
     } finally {
       this.requeueing = false
     }
@@ -554,7 +603,7 @@ export class LinksetClock {
    * that was waiting, with what `heldBack` said of it. An event judged at `at` that falls due
    * later, at `dueAt`, keeps what it was judged then.
    */
-  schedule(target: Script, at: number, event: string, payload: Record<string, unknown> = {}, held?: boolean, dueAt = at, { carried, busy: keptBusy = false, rezzes }: { carried?: Carried | undefined; busy?: boolean; rezzes?: number | undefined } = {}): void {
+  schedule(target: Script, at: number, event: string, payload: Record<string, unknown> = {}, held?: boolean, dueAt = at, { carried, busy: keptBusy = false, rezzes, ...marks }: ScheduleFlags = {}): void {
     // Events raised inside a handler run at least one frame later; control events aren't script events except changed aliases.
     const raised = !event.startsWith('__') || CHANGED_EVENTS.has(event)
     const notBefore = held === undefined && !this.requeueing && this.handlersRunning > 0 && raised ? this.now + SIM_FRAME_MS : 0
@@ -582,7 +631,7 @@ export class LinksetClock {
     }
     held &&= HELD_ORDER.has(event)
     if (dueAt > at) held ??= false
-    const queued: QueuedEvent = { at: dueAt, ...(dueAt > at && { raisedAt: at }), ...(notBefore > dueAt && { notBefore }), target, event, payload, ...(held !== undefined && { held }), ...((target.busy && at <= Math.max(wakeAt ?? 0, this.now) || held && busy || !!carried || keptBusy) && { busy: true }), ...(carried && { carried }), ...(rezzes && { rezzes }) }
+    const queued: QueuedEvent = { at: dueAt, ...(dueAt > at && { raisedAt: at }), ...(notBefore > dueAt && { notBefore }), target, event, payload, ...(held !== undefined && { held }), ...((target.busy && at <= Math.max(wakeAt ?? 0, this.now) || held && busy || !!carried || keptBusy) && { busy: true }), ...(carried && { carried }), ...(rezzes && { rezzes }), ...marksOf(marks) }
     // A game_control press overwrites an earlier waiting input from the same handler's sleep, while busy-held input keeps its slot.
     if (held && event === 'game_control') {
       const since = target.handlerStartedAt
@@ -629,13 +678,13 @@ export class LinksetClock {
   }
 
   /** Queue a touch event, merging waiting clicks under `llMinEventDelay` (touch_start keeps first face, touch/touch_end take last). */
-  scheduleTouch(target: Script, event: string, payload: Record<string, unknown>, held?: boolean): void {
+  scheduleTouch(target: Script, event: string, payload: Record<string, unknown>, held?: boolean, touch?: TouchMarks): void {
     // A sleeping script's events go through the sleep's own merge in schedule().
     if (target.clockView.minEventDelayMs > 0 && target.running && target.wakeAt === undefined) {
       const before = this.queue.filter((e) => e.target === target && !e.held && TOUCH_EVENTS.has(e.event))
-      if (this.mergeWaiting(target, before, { at: this.now, target, event, payload })) return
+      if (this.mergeWaiting(target, before, { at: this.now, target, event, payload, ...(touch && { touch }) })) return
     }
-    this.schedule(target, this.now, event, payload, held)
+    this.schedule(target, this.now, event, payload, held, this.now, touch && { touch })
   }
 
   /** Merge `queued` into `before` in place, or drop if the target queue has no room. */
@@ -672,9 +721,9 @@ export class LinksetClock {
     const from = last((e) => e.event === 'touch')
     const to = last((e) => e.event === 'touch_start' && detectedKeys(e.payload).includes(by))
     if (to < 0 || from < to) return
-    const [touch] = this.queue.splice(from, 1)
-    const { [TOUCH_GROUP]: _, ...payload } = touch!.payload
-    this.queue.splice(to, 0, { ...touch!, at: Math.min(touch!.at, this.queue[to]!.at), payload: { ...payload, [TOUCH_AHEAD]: true } })
+    const [moved] = this.queue.splice(from, 1)
+    const { group: _, ...touch } = moved!.touch ?? {}
+    this.queue.splice(to, 0, { ...moved!, at: Math.min(moved!.at, this.queue[to]!.at), touch: { ...touch, ahead: true } })
   }
 
   /** Remove the queued events that `match`, leaving the others as they are. */
@@ -734,7 +783,7 @@ export class LinksetClock {
       : e.event !== 'land_collision_start' && e.target.handles(changedName(e.event))
     this.ran.set(e.target, ran + (counts ? 1 : 0))
     this.landEventCame(e.target, e.event)
-    const released = e.payload['__here'] as LandTail | true | undefined
+    const released = e.land?.here
     const tail = typeof released === 'object' ? landTailOf(released, e.target) : undefined
     if (!tail) return this.dropsLiveLandEvent(e.target, e.event)
     if (e.event !== 'land_collision') {
@@ -782,7 +831,7 @@ export class LinksetClock {
     const due = this.queue.filter((e) => e.target === script && e.at <= this.now && LAND_EVENTS.has(e.event))
       .reduce<QueuedEvent | undefined>((last, e) => !last || e.at >= last.at ? e : last, undefined)
     // A held end that a later contact reopened isn't the end of the contact going on.
-    if (due) this.landEventCame(script, due.payload[REOPENED] ? 'land_collision' : due.event)
+    if (due) this.landEventCame(script, due.land?.reopened ? 'land_collision' : due.event)
     if (reset && this.onLand.has(script)) this.restarted.add(script)
   }
 
@@ -869,7 +918,7 @@ export class LinksetClock {
       const later = this.queue.find((e) => standsFor(e, ticking!))
       const waits = this.queue.some((e) => e.target === ticking && e.event === 'timer')
       this.purgeWhere((e) => e === later)
-      this.schedule(ticking, tickAt, 'timer', waits ? { [STANDS_FOR]: later?.payload[STANDS_FOR] ?? ticking.clockView.timerNextFireMs } : {})
+      this.schedule(ticking, tickAt, 'timer', {}, undefined, tickAt, waits ? { timer: { standsFor: later?.timer?.standsFor ?? ticking.clockView.timerNextFireMs } } : {})
       ticking.clockView.timerFired(tickAt)
       return 'task'
     }
@@ -906,24 +955,24 @@ export class LinksetClock {
       const ev = this.queue[bestIdx]!
       this.queue.splice(bestIdx, 1)
       const at = Math.max(bestAt, this.now)
-      const due = ev.payload['__due']
+      const due = ev.timer?.due
       const tv = ev.target.clockView
-      if (ev.event === 'timer' && typeof due === 'number') {
-        const passed = ev.payload['__passedAt']
-        const interval = ev.payload['__interval']
+      if (ev.event === 'timer' && due !== undefined) {
+        const passed = ev.timer!.passedAt
+        const interval = ev.timer!.interval
         // A held tick pushed past more than one full interval by a call resets its lag to 0.
-        const once = typeof interval !== 'number' || due + interval > at
-        tv.timerLate(once ? (typeof passed === 'number' ? passed : Math.min(at, bestWaited)) - due : 0)
+        const once = interval === undefined || due + interval > at
+        tv.timerLate(once ? (passed ?? Math.min(at, bestWaited)) - due : 0)
       } else {
         // Coalesced busy ticks overdue by >= 1 interval restart the schedule from when the placeholder runs; within an interval keep schedule.
-        const first = ev.event === 'timer' ? ev.payload[STANDS_FOR] : undefined
-        if (typeof first === 'number' && first + tv.timerIntervalMs <= at + 1e-6) tv.timerRestarted(at)
+        const first = ev.event === 'timer' ? ev.timer?.standsFor : undefined
+        if (first !== undefined && first + tv.timerIntervalMs <= at + 1e-6) tv.timerRestarted(at)
         // A tick that waited behind another handler keeps its lag from when that handler started.
         const started = Math.min(at, bestWaited)
         if (tv.timerIntervalMs > 0 && tv.timerNextFireMs <= bestAt) tv.timerPassedAt ??= Math.max(started, tv.timerNextFireMs)
         for (const e of this.queue) {
-          const tickDue = e.payload['__due']
-          if (e.target === ev.target && e.event === 'timer' && typeof tickDue === 'number' && e.at <= bestAt) e.payload['__passedAt'] ??= Math.max(started, tickDue)
+          const tick = e.timer
+          if (e.target === ev.target && e.event === 'timer' && tick?.due !== undefined && e.at <= bestAt) tick.passedAt ??= Math.max(started, tick.due)
         }
       }
       return bestAt > ev.at ? { ...ev, at: bestAt } : ev
@@ -1025,10 +1074,10 @@ export class LinksetClock {
     this.purgeWhere((e) => all.includes(e))
     // SLua loses the new click's touch if the handler wakes after an odd number of carries.
     const loses = script.losesNewClickTouch(since)
-    const waited = loses ? all.filter((e) => !(e.event === 'touch' && e.payload[TOUCH_AGAIN])) : all
+    const waited = loses ? all.filter((e) => !(e.event === 'touch' && e.touch?.again)) : all
     // One that falls due later keeps its place in time and is not held back by a later handler.
-    const plain = ({ at, target, event, payload }: QueuedEvent): QueuedEvent =>
-      ({ at, target, event, payload, ...(at > this.now && { held: false, raisedAt: this.now }) })
+    const plain = (e: QueuedEvent): QueuedEvent =>
+      ({ at: e.at, target: e.target, event: e.event, payload: e.payload, ...marksOf(e), ...(e.at > this.now && { held: false, raisedAt: this.now }) })
     const raised = waited.filter((e) => queued && !queued.has(e))
     const early = waited.filter((e) => !raised.includes(e))
     const carried = carriedRezzes(early.filter((e) => this.heldBack(e, since)))
@@ -1093,7 +1142,7 @@ export class LinksetClock {
     const contactStays = waited.some((e) => contact(e) && waiting.has(kind(e)))
     // Clicks held back behind a carried click stay behind later wake events.
     // A click made in a touch_start that runs for an ended click stays held to the handler's end.
-    const held = waited.filter((e) => this.heldBack(e, since) && !waiting.has(kind(e)) && !(contactStays && contact(e)) && !e.carried?.behind && !e.payload[TOUCH_AGAIN])
+    const held = waited.filter((e) => this.heldBack(e, since) && !waiting.has(kind(e)) && !(contactStays && contact(e)) && !e.carried?.behind && !e.touch?.again)
     const isRaised = (e: QueuedEvent) => queued !== undefined && e.target === script && !queued.has(e)
     const raised = this.queue.filter(isRaised)
     if (!held.length && !raised.length) return
@@ -1134,7 +1183,7 @@ export class LinksetClock {
 
   /** Whether `e` is a held land event of `script` still being paced out after its wake. */
   private paced(script: Script, e: QueuedEvent): boolean {
-    return e.target === script && LAND_EVENTS.has(e.event) && !!e.payload['__here'] && e.at > this.now
+    return e.target === script && LAND_EVENTS.has(e.event) && !!e.land?.here && e.at > this.now
   }
 
   /** Whether held land events of `script` are still being paced out after its wake. */
@@ -1162,10 +1211,10 @@ export class LinksetClock {
     const inOrder = events.every((e) => e.busy)
     const merged = mergeHeld(byTimeKeepingTouches(events))
     // The contact goes on past the wake when no end of it was held.
-    const open = !merged.some((e) => e.event === 'land_collision_end' && !e.payload[REOPENED])
-    const kept = merged.filter((e) => !e.payload[REOPENED])
-    const held = kept.map(({ at, target, event, payload }): QueuedEvent => ({ at, target, event, held: false, ...(at > this.now && { raisedAt: this.now }),
-      payload: LAND_EVENTS.has(event) ? { ...payload, __here: true } : payload }))
+    const open = !merged.some((e) => e.event === 'land_collision_end' && !e.land?.reopened)
+    const kept = merged.filter((e) => !e.land?.reopened)
+    const held = kept.map((e): QueuedEvent => ({ at: e.at, target: e.target, event: e.event, held: false, ...(e.at > this.now && { raisedAt: this.now }),
+      payload: e.payload, ...marksOf(e), ...(LAND_EVENTS.has(e.event) && { land: { ...e.land, here: true } }) }))
     const carriedAs = new Map(held.flatMap((e, i) => kept[i]!.carried ? [[e, kept[i]!.carried!] as const] : []))
     // Carried touch events (excluding held-back clicks) run right after on_rez in arrival order.
     const first = held.filter((e) => carriedAs.has(e) && !carriedAs.get(e)!.behind)
@@ -1183,7 +1232,7 @@ export class LinksetClock {
     const lands = held.filter((e) => e.event === 'land_collision')
     if (lands.length) {
       const tail: LandTail = { script, since: this.ran.get(script) ?? 0, ran: 0, dropped: 0, copies: new WeakMap() }
-      for (const e of held) if (LAND_EVENTS.has(e.event)) e.payload['__here'] = tail
+      for (const e of held) if (LAND_EVENTS.has(e.event)) e.land!.here = tail
       if (open) this.openContacts.set(script, tail)
       else this.openContacts.delete(script)
     }
@@ -1200,13 +1249,13 @@ export class LinksetClock {
     // Held land collisions slot its first hit after `changed` and second after `game_control`.
     const isLate = lateIn(held)
     // A late touch_start whose touch_end went ahead with a carried click runs ahead of its own click's touches.
-    const lateBy = new Set(held.some((e) => e.event === 'touch_end' && !e.payload[TOUCH_AGAIN] && !first.includes(e)) ? [] : held.filter(isLate).flatMap((e) => detectedKeys(e.payload)))
+    const lateBy = new Set(held.some((e) => e.event === 'touch_end' && !e.touch?.again && !first.includes(e)) ? [] : held.filter(isLate).flatMap((e) => detectedKeys(e.payload)))
     const followsLate = (e: QueuedEvent) => (e.event === 'touch' || e.event === 'touch_end') && detectedKeys(e.payload).length > 0 && detectedKeys(e.payload).every((k) => lateBy.has(k))
     const rank = (e: QueuedEvent) => e === lands[0] ? HELD_ORDER.get('changed')! + 0.5
       : e === lands[1] ? HELD_ORDER.get('game_control')! + 0.5
-      : e.payload[TOUCH_AGAIN] || followsLate(e) ? HELD_ORDER.get('touch_end')! + 0.5 + HELD_ORDER.get(e.event)! / 100
+      : e.touch?.again || followsLate(e) ? HELD_ORDER.get('touch_end')! + 0.5 + HELD_ORDER.get(e.event)! / 100
       : isLate(e) ? HELD_ORDER.get('touch_end')! + 0.5
-      : e.payload[TOUCH_AHEAD] ? HELD_ORDER.get('touch_start')! - 0.5
+      : e.touch?.ahead ? HELD_ORDER.get('touch_start')! - 0.5
       : carriedAs.get(e)?.behind ? HELD_ORDER.get('changed')! + 0.5 + HELD_ORDER.get(e.event)! / 100 : HELD_ORDER.get(e.event)!
     if (!inOrder) held.sort((a, b) => rank(a) - rank(b))
     else {
@@ -1219,9 +1268,9 @@ export class LinksetClock {
     if (first.length || attach.length) held.splice(0, held.length, ...first, ...attach, ...held.filter((e) => !first.includes(e)))
     if (carriedAs.size && script.language === 'slua' && !forward) held.splice(0, held.length, ...sluaCarriedOrder(held, carriedAs))
     for (const [i, e] of held.entries()) {
-      if (!e.payload[LATE_TOUCH_START] && !e.payload[TOUCH_AHEAD] && !e.payload[TOUCH_AGAIN]) continue
-      const { [LATE_TOUCH_START]: _, [TOUCH_AHEAD]: __, [TOUCH_AGAIN]: ___, ...payload } = e.payload
-      held[i] = { ...e, payload }
+      if (!e.touch?.late && !e.touch?.ahead && !e.touch?.again) continue
+      const { late: _, ahead: __, again: ___, ...touch } = e.touch
+      held[i] = { ...e, touch }
     }
     // Busy-held collisions reorder into collision_start, collision, collision_end.
     const collisions = events.filter((e) => COLLISION_EVENTS.has(e.event))
@@ -1401,7 +1450,7 @@ export class ScriptClockView {
   }
 
   /** Schedule a one-shot event on this script. */
-  schedule(at: number, event: string, payload: Record<string, unknown> = {}, held?: boolean, flags: { carried?: Carried | undefined; busy?: boolean; rezzes?: number | undefined } = {}): void {
+  schedule(at: number, event: string, payload: Record<string, unknown> = {}, held?: boolean, flags: ScheduleFlags = {}): void {
     this.linksetClock.schedule(this.self(), at, event, payload, held, at, flags)
   }
 
@@ -1545,8 +1594,8 @@ export class ScriptClockView {
     // Pending unfollowed tick still fires and sets lag; ticks following a caught-up tick skip once restarted.
     if (this.timerIntervalMs > 0 && this.timerNextFireMs <= this.now && this.timerLateDueMs === undefined && !this.followsOwed) {
       // Its due time is bookkeeping: a copy in inventory drops it, and with it the lag.
-      const passed = this.timerPassedAt === undefined ? {} : { __passedAt: this.timerPassedAt }
-      this.schedule(this.timerNextFireMs, 'timer', { __due: this.timerNextFireMs, __interval: this.timerIntervalMs, ...passed })
+      const passed = this.timerPassedAt === undefined ? {} : { passedAt: this.timerPassedAt }
+      this.schedule(this.timerNextFireMs, 'timer', {}, undefined, { timer: { due: this.timerNextFireMs, interval: this.timerIntervalMs, ...passed } })
     }
     this.followsOwed = false
     this.timerIntervalMs = intervalMs
@@ -1635,11 +1684,12 @@ export class ScriptClockView {
     this.owedWhileStopped = false
     this.owedSetDueMs = undefined
     for (const e of this.linksetClock.pendingEvents()) {
-      if (e.target === this.self() && e.event === 'timer') {
-        delete e.payload['__due']
-        delete e.payload['__passedAt']
-        delete e.payload['__interval']
-        if (e.payload[STANDS_FOR] !== undefined) e.payload[STANDS_FOR] = Infinity
+      const tick = e.timer
+      if (e.target === this.self() && e.event === 'timer' && tick) {
+        delete tick.due
+        delete tick.passedAt
+        delete tick.interval
+        if (tick.standsFor !== undefined) tick.standsFor = Infinity
       }
     }
   }
@@ -1648,10 +1698,11 @@ export class ScriptClockView {
   pauseFor(ms: number): void {
     this.timeReferenceMs += ms
     for (const e of this.linksetClock.pendingEvents()) {
-      if (e.target !== this.self() || e.event !== 'timer') continue
-      for (const stamp of ['__due', '__passedAt', STANDS_FOR]) {
-        const at = e.payload[stamp]
-        if (typeof at === 'number' && Number.isFinite(at)) e.payload[stamp] = at + ms
+      const tick = e.timer
+      if (e.target !== this.self() || e.event !== 'timer' || !tick) continue
+      for (const stamp of ['due', 'passedAt', 'standsFor'] as const) {
+        const at = tick[stamp]
+        if (at !== undefined && Number.isFinite(at)) tick[stamp] = at + ms
       }
     }
     if (this.timerIntervalMs <= 0) return

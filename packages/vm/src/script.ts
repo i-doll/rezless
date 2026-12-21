@@ -54,7 +54,7 @@ import type { CoverageAs, CoverageReport } from './coverage.js'
 import type { EvalResult, LslType, LslValue } from './values/types.js'
 import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
-import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, TOUCH_AGAIN, cameUp, toMicroseconds } from './clock.js'
+import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, cameUp, marksOf, toMicroseconds, type DamageDelivery, type EventMarks } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
 import { Linkset, forgetHeldTouches, losesNewClickTouch, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, carrySpin, type HeldTouch } from './linkset.js'
 import { Prim } from './prim.js'
@@ -257,7 +257,7 @@ export class Script {
   /** Input that waited through a state change into a state with no game_control handler. */
   private waitingGameControl: Record<string, unknown> | undefined
   /** Events that were already queued when the script stopped; delivered when it runs again. */
-  readonly parkedEvents: Array<{ at: number; event: string; payload: Record<string, unknown> }> = []
+  readonly parkedEvents: Array<{ at: number; event: string; payload: Record<string, unknown> } & EventMarks> = []
   /** llGetStartParameter: the linkset's start parameter until the script resets, then 0. */
   startParameter: number
   /** The script's own memoryLimit, or its world's when it has none; unset outside a world. */
@@ -1279,7 +1279,7 @@ export class Script {
       const carryOn = copy.slua!.adopt(this.slua)
       // Sleeping SLua handlers resume ahead of on_rez with inventory time excluded.
       if (this.task?.slua && (this.slua.running || this.sluaAsleep)) {
-        // The copy gets the event's data, not the host's bookkeeping for the original's delivery.
+        // The copy gets the event's data as it reads after inventory, and no part in the original's delivery.
         const slua = { event: this.task.slua.event, payload: eventData(this.task.slua.event, this.task.slua.payload) }
         copy.sluaAsleep = true
         copy.task = {
@@ -1361,7 +1361,9 @@ export class Script {
         if (!data['changes']) continue
       }
       const carried = ownTouch(e, ownClick) ? { late: false, takesIn: false, behind: false } : carriedTouch(e, task, false, lostInSlua(this, e, task))
-      copy.clockView.schedule(copy.now, stand ? 'changed' : e.event, data, !!carried || this.linkset.clock.heldBack(e, task?.startedAt), { carried, busy: keepsBusy(e, task), rezzes: e.rezzes })
+      // A land collision released from a sleep reads the prim's position wherever it runs.
+      const land = e.land?.here && { land: { here: e.land.here } }
+      copy.clockView.schedule(copy.now, stand ? 'changed' : e.event, data, !!carried || this.linkset.clock.heldBack(e, task?.startedAt), { carried, busy: keepsBusy(e, task), rezzes: e.rezzes, ...land })
     }
     if (reset) copy.resetIntoInventory()
     return copy
@@ -1452,11 +1454,11 @@ export class Script {
       const payload = detached && isTouch(e.event) && Array.isArray(detected)
         ? { ...e.payload, detected: throughInventory(e.event, detected) } : e.payload
       const at = Math.max(e.at, this.now)
-      const ended = endedClick !== undefined && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && cameUp(e) <= endedClick || ownTouch(e, ownClick)
+      const ended = endedClick !== undefined && isTouch(e.event) && !e.touch?.again && cameUp(e) <= endedClick || ownTouch(e, ownClick)
       const carried = e.at > this.now ? undefined
         : ended ? { late: false, takesIn: false, behind: false, detached }
         : carriedTouch(e, before, detached, lostInSlua(this, e, before))
-      clock.schedule(this, at, e.event, payload, e.at <= this.now ? !!carried || clock.heldBack(e, this.task?.startedAt) : undefined, at, { carried, busy: keepsBusy(e, before), rezzes: before && e.at <= this.now ? (e.rezzes ?? 0) + 1 : undefined })
+      clock.schedule(this, at, e.event, payload, e.at <= this.now ? !!carried || clock.heldBack(e, this.task?.startedAt) : undefined, at, { carried, busy: keepsBusy(e, before), rezzes: before && e.at <= this.now ? (e.rezzes ?? 0) + 1 : undefined, ...marksOf(e) })
     }
     if (room > 0 && rezzed) this.clockView.schedule(this.now, 'on_rez', { start_param: this.startParameter })
     // Seated copies raise CHANGED_LINK after on_rez (coalescing repeated takes and combining with CHANGED_OWNER).
@@ -1662,7 +1664,7 @@ export class Script {
    * The synthetic `__reset` event triggers a sibling-initiated reset
    * (scheduled by `llResetOtherScript`).
    */
-  deliver(event: string, payload: Record<string, unknown>): void {
+  deliver(event: string, payload: Record<string, unknown>, { land, damage }: EventMarks = {}): void {
     if (this.state.lifecycle.dead) return
     if (event === '__reset') {
       this.restart()
@@ -1692,7 +1694,7 @@ export class Script {
       event = 'changed'
     }
     // Land collisions released from a sleep read where the prim is when they run.
-    if (payload['__here']) payload = { ...payload, pos: this.host.regionPosition() }
+    if (land?.here) payload = { ...payload, pos: this.host.regionPosition() }
     const engine = this.slua
     if (engine) {
       if (event === 'state_entry') {
@@ -1708,8 +1710,8 @@ export class Script {
     this.clockView.touchDelivered(event)
     const args = bindPayload(event, payload)
     if (engine) {
-      this.step({ run: this.runHandler(event, () => this.sluaRun(engine.dispatch(event, args)), payload), startedAt: this.now, wakeAt: 0, slua: { event, payload } })
-    } else this.begin(handler!, args, payload)
+      this.step({ run: this.runHandler(event, () => this.sluaRun(engine.dispatch(event, args)), payload, damage), startedAt: this.now, wakeAt: 0, slua: { event, payload } })
+    } else this.begin(handler!, args, payload, damage)
   }
 
   /** Whether the script handles `event` now: a handler in the current LSL state, or an SLua LLEvents handler. */
@@ -1812,7 +1814,7 @@ export class Script {
     return this.ast.globals.map(g => this.globals.get(g.name))
   }
 
-  private begin(handler: EventHandler, args: ReadonlyArray<EvalResult>, payload: Record<string, unknown>): void {
+  private begin(handler: EventHandler, args: ReadonlyArray<EvalResult>, payload: Record<string, unknown>, damage?: DamageDelivery): void {
     const lsl: LslRun = {
       handler, args, payload,
       state: this.state.currentState,
@@ -1820,7 +1822,7 @@ export class Script {
       sets: [],
       journal: { names: [], results: [], replayed: 0 },
     }
-    this.step({ run: this.runHandler(handler.name, () => this.runHandlerChain(handler, args, lsl.journal), payload), startedAt: this.now, wakeAt: 0, lsl })
+    this.step({ run: this.runHandler(handler.name, () => this.runHandlerChain(handler, args, lsl.journal), payload, damage), startedAt: this.now, wakeAt: 0, lsl })
   }
 
   /**
@@ -1831,7 +1833,7 @@ export class Script {
    */
   private carrySleepingHandler(copy: Script, task: Task & { lsl: LslRun }): void {
     const { handler, args, state, globals, sets, journal } = task.lsl
-    // The copy gets the event's data, not the host's bookkeeping for the original's delivery.
+    // The copy gets the event's data as it reads after inventory, and no part in the original's delivery.
     const payload = eventData(handler.name, task.lsl.payload)
     copy.globals.restore(globals)
     copy.state.currentState = state
@@ -1917,6 +1919,7 @@ export class Script {
     event: string,
     body: () => Generator<Suspension, boolean, unknown>,
     payload: Record<string, unknown>,
+    damage?: DamageDelivery,
   ): Generator<Suspension, boolean, unknown> {
     // Outside game_control (including after state changes or reset), accessors return the last event's snapshot.
     const values = payload['gameControlSnapshot'] as GameControlSnapshot | undefined
@@ -1926,7 +1929,7 @@ export class Script {
       this.inGameControl = true
       this.gameControlSince = this.now
     }
-    enterDamageEvent(payload)
+    enterDamageEvent(damage)
     const detected = payload['detected']
     const pushed = Array.isArray(detected) && detected.length > 0
     if (pushed) this.state.detectedStack.push({
@@ -1945,7 +1948,7 @@ export class Script {
     } finally {
       if (pushed) this.state.detectedStack.pop()
       if (gameControl) this.inGameControl = false
-      leaveDamageEvent(payload)
+      leaveDamageEvent(damage)
     }
   }
 
@@ -2329,7 +2332,7 @@ function carriedTouch(e: QueuedEvent, task: Task | null | undefined, detached: b
 /** Whether `e` belongs to the click held as a carried handler began, by the avatars and release times in `own`. */
 const ownTouch = (e: QueuedEvent, own: ReadonlyMap<string, number> | undefined) => {
   const detected = e.payload['detected']
-  return !!own && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && Array.isArray(detected) &&
+  return !!own && isTouch(e.event) && !e.touch?.again && Array.isArray(detected) &&
     detected.some((d: DetectedEntry) => cameUp(e) <= (own.get(d.key.toLowerCase()) ?? -Infinity) + 1e-6)
 }
 
@@ -2340,14 +2343,10 @@ const lostInSlua = (s: Script, e: QueuedEvent, task: Task | null | undefined) =>
 /** Busy-held or pre-existing touch events do not absorb clicks from other avatars after carry. */
 const keepsBusy = (e: QueuedEvent, task: Task | null | undefined) => isTouch(e.event) && (!!e.busy || !!task && cameUp(e) <= task.startedAt)
 
-/** A copy of an event's payload without the keys the host keeps for itself (`__...`), as it reads after inventory. */
+/** A copy of an event's payload as it reads after inventory. */
 function eventData(event: string, payload: Record<string, unknown>): Record<string, unknown> {
-  const data: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(payload)) {
-    // A land collision released from a sleep reads the prim's position wherever it runs.
-    if (!key.startsWith('__') || key === '__here') data[key] = key === 'detected' && Array.isArray(value) ? throughInventory(event, value) : value
-  }
-  return data
+  const detected = payload['detected']
+  return { ...payload, ...(Array.isArray(detected) && { detected: throughInventory(event, detected) }) }
 }
 
 interface Task {
