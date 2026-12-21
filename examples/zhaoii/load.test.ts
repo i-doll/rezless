@@ -9,13 +9,12 @@ const walkThenStop = (hud: Hud) => {
   hud.world.holdKeys(hud.avatar, ['forward'])
   hud.after(3_000)
   hud.world.releaseKeys(hud.avatar)
-  hud.after(3_000)
 }
 
 describe('loading a ZHAOII notecard', () => {
   it('the first start opens the Load dialog listing every notecard', async () => {
     const hud = await loadHud({ cards: { Default: filledCard(), Empty: filledCard({}), Other: filledCard({}) } })
-    // In-world: ZHAOII run on Aditi 2026-12-21 (setup): the first start opened the Load dialog with the root's notecards.
+    // In-world: ZHAOII run on Aditi 2026-12-21 (Setup: wear and load Default): the first start opened the Load dialog with the root's notecards.
     expect(hud.groundStart.dialog).toMatchObject({
       message: 'Select the notecard to load:',
       buttons: ['Default', 'Empty', 'Other'],
@@ -25,7 +24,7 @@ describe('loading a ZHAOII notecard', () => {
   it('loading a card reads it and caches it', async () => {
     const hud = await loadHud()
     hud.loadCard('Default')
-    // In-world: ZHAOII run on Aditi 2026-12-21 (setup): Loading, Finished reading (147% free), Cached (365% of cache available), about 6.5 s.
+    // In-world: ZHAOII run on Aditi 2026-12-21 (Setup: wear and load Default): Loading, then Finished reading (147% free), then Cached (365% of cache available), about 6.5 s.
     const said = hud.ownerSaid()
     const start = said.indexOf("Loading notecard 'Default'...")
     expect(start).toBeGreaterThanOrEqual(0)
@@ -60,7 +59,7 @@ describe('loading a ZHAOII notecard', () => {
     expect(said).toContainEqual(expect.stringMatching(/^Finished reading notecard Default\./))
     expect(said.some(l => l.startsWith('Finished loading cached'))).toBe(false)
     walkThenStop(hud)
-    expect(hud.playing()).toContain(animKey('yes_head'))
+    hud.until(() => hud.playing().includes(animKey('yes_head')), 3_000)
   })
 
   it('original ZHAOII: a card removed after the dialog opened says it does not exist', async () => {
@@ -100,7 +99,8 @@ describe('loading a ZHAOII notecard', () => {
 
   it('a card name over 24 bytes breaks the Load dialog', async () => {
     const hud = await loadHud({ cards: { Default: filledCard(), 'A card name over 24 bytes': filledCard({}) } })
-    // In-world: packages/vitest/test/dialogs.test.ts:116 pins the llDialog 25-byte label error on DEBUG_CHANNEL; the wiki limits a button to 24 bytes.
+    // https://wiki.secondlife.com/wiki/LlDialog: each button label is at most 24 bytes.
+    // packages/vitest/test/dialogs.test.ts:116 pins the DEBUG_CHANNEL error text rezless says for a 25-byte label.
     expect(hud.groundStart.dialog).toBeUndefined()
     expect(hud.groundStart.chat).toContain('llDialog: button labels must be 24 or fewer characters long')
     const dialogs = hud.onOff.dialogs.length
@@ -130,9 +130,10 @@ describe('loading a ZHAOII notecard', () => {
     hud.world.holdKeys(hud.avatar, ['forward'])
     hud.until(() => hud.playing().includes(animKey('dance1')), 3_000)
     expect(hud.playing()).toContain(animKey('dance1'))
+    const stops = stopped(hud).length
     hud.loadCard('Other')
     hud.until(() => hud.playing().includes(animKey('yes_head')), 3_000)
-    expect(stopped(hud)).toContain('dance1')
+    expect(stopped(hud).slice(stops)).toContain('dance1')
   })
 
   describe('a comma in a slot', () => {
@@ -142,10 +143,7 @@ describe('loading a ZHAOII notecard', () => {
       const hud = await loadHud({ cards: comma })
       hud.loadCard('Comma')
       hud.world.setFlying(hud.avatar, true)
-      hud.after(2_000)
-      hud.until(() => hud.playing().includes(animKey('salute')), 3_000)
-      expect(hud.playing()).toContain(animKey('salute'))
-      expect(hud.playing()).toContain(animKey('wink_hollywood'))
+      hud.until(() => [animKey('salute'), animKey('wink_hollywood')].every(k => hud.playing().includes(k)), 5_000)
     })
 
     it('original ZHAOII: a comma in a slot shifts later slots on a cached reload', async () => {
@@ -153,7 +151,7 @@ describe('loading a ZHAOII notecard', () => {
       hud.loadCard('Comma')
       hud.loadCard('Comma')
       walkThenStop(hud)
-      expect(hud.playing()).toContain(animKey('yoga_float'))
+      hud.until(() => hud.playing().includes(animKey('yoga_float')), 3_000)
       expect(hud.playing()).not.toContain(animKey('clap'))
     })
   })
