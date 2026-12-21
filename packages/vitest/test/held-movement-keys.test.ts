@@ -262,12 +262,12 @@ describe('settling after a walk back or sideways', () => {
   }
 
   // In-world (2026-12-21, LSL and SLua loggers worn together, no AO, logging every frame): back
-  // held 2 s, eight runs -> on release "Walking" while it slowed and "Standing" 0.42-0.49 s after
+  // held 2 s, 17 runs -> on release "Walking" while it slowed and "Standing" 0.42-0.49 s after
   // the release; then "Turning Left" or "Turning Right" with turnleft or turnright playing in place
   // of the stand, from 0.60-0.62 s after the release for 0.75-0.80 s, then "Standing". The flags
   // read no AGENT_WALKING through it and the avatar stayed put, its heading moving 1.9-3.7° in the
-  // first 0.1-0.2 s of the window. Fourteen back runs over two sessions read Left and three read
-  // Right (one run read both, one after the other), with nothing logged telling them apart; the
+  // first 0.1-0.2 s of the window. Of 17 back runs over two sessions ten read Left, five Right and
+  // two both, one after the other, with nothing logged telling them apart; the
   // issue's runs read Left. rezless always shows "Turning Left" and a 1.9° turn to the left.
   it('reads "Turning Left" for 0.8 s once a back-walk has stopped', async () => {
     const f = await fixture()
