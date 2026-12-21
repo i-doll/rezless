@@ -3,7 +3,7 @@ import { gameControlAvatars, receiveGameControl, sameGameControl, type GameContr
 import { CHANGED_LINK, CHANGED_OWNER, PERMISSION_GAME_CONTROL, PROFILE_SCRIPT_MEMORY } from './generated/constants.js'
 import { clearTargets, copyTargets } from './builtins/targets.js'
 import { withCollisionFilter } from './builtins/collision.js'
-import { copySensors, holdOwedSensor, runMissedSensor, stopSensors } from './builtins/sensor.js'
+import { holdOwedSensor, runMissedSensor } from './builtins/sensor.js'
 import {
   enterDamageEvent,
   leaveDamageEvent,
@@ -1337,7 +1337,6 @@ export class Script {
     copy.clockView.minEventDelayMs = this.clockView.minEventDelayMs
     const how = { taken: !!opts.taken, spun: task?.spunUntil !== undefined }
     for (const feature of scriptFeatures) feature.copy(this, copy, how)
-    copySensors(this, copy)
     copyTargets(this, copy)
     for (const kind of ['move', 'look'] as const) {
       const request = host.linkset!.prims[0]!.targetMotion[kind]
@@ -1628,7 +1627,6 @@ export class Script {
     for (const r of this.state.experienceRequests) r.answered = true
     this.state.controls.taken = null
     for (const feature of scriptFeatures) feature.reset(this)
-    stopSensors(this)
     clearTargets(this)
     resetTargetMotion(this)
     this.clockView.resetTimer()
@@ -2006,7 +2004,6 @@ export class Script {
           throw new Error(`unknown state '${target}' in state change`)
         }
         for (const feature of scriptFeatures) feature.stateChange(this)
-        stopSensors(this)
         this.state.listens.length = 0
         // Waiting game_control input carried across state changes runs after the target state's state_entry;
         // input waiting behind other handlers (e.g. listen) is dropped on state change.
@@ -2283,7 +2280,7 @@ export class Script {
   markDead(): void {
     this.state.lifecycle.dead = true
     this.state.urls.length = 0
-    stopSensors(this)
+    for (const feature of scriptFeatures) feature.remove(this)
     clearTargets(this)
     clearTargetMotion(this)
     this.clockView.cancelTimer()

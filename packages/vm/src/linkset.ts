@@ -1,5 +1,4 @@
 import { viewer } from './viewer.js'
-import { delaySensors, pauseSensors, resumeSensors } from './builtins/sensor.js'
 import { pauseTargets, resumeTargets } from './builtins/targets.js'
 import { flushDamageEvents } from './builtins/damage.js'
 import { playCollisionSounds, playLandSound } from './builtins/collision.js'
@@ -326,7 +325,7 @@ export class Linkset {
       if (fromInventory) script.releaseUrls()
       // Viewer recovery may already have queued this inventory rez.
       if (fromInventory && !script.rezQueued) script.queueRez()
-      resumeSensors(script)
+      for (const feature of scriptFeatures) feature.wear(script)
       resumeTargets(script)
     }
     this.broadcastAttach(avatar, this.allScripts().filter(script => script.quietAttach))
@@ -373,7 +372,6 @@ export class Linkset {
       script.clockView.pauseForInventory()
       script.detached()
       for (const feature of scriptFeatures) feature.detach(script)
-      pauseSensors(script)
       pauseTargets(script)
       // Chat waiting on an interrupted handler replays on re-wear; asleep scripts drop waiting game_control.
       if (script.handling) script.detachedInHandler = true
@@ -558,7 +556,7 @@ export class Linkset {
       view.delayedUntilMs = Math.min(view.delayedUntilMs, now)
       if (script.running) this.clock.schedule(script, now, 'changed', { changes: CHANGED_REGION })
       script.pauseFor(CROSSING_PAUSE_MS)
-      delaySensors(script, CROSSING_PAUSE_MS)
+      for (const feature of scriptFeatures) feature.cross(script, CROSSING_PAUSE_MS)
       view.busyUntilMs = Math.max(view.busyUntilMs, resumeAt)
     }
     // In-world: a sitter's attachments lost their URLs and got changed(CHANGED_REGION) after the seat's.
