@@ -882,9 +882,38 @@ describe('held keys and other inputs', () => {
       script.linkset.advanceTime(1000)
       world.releaseKeys(avatar)
       script.linkset.advanceTime(3000)
-      expect(fx.movementActions.slice(before).map(t => [t.action, t.allowed])).toEqual([['fly', false]])
+      expect(fx.movementActions.slice(before).map(t => [t.action, t.allowed])).toEqual([['jump', true], ['fly', false]])
       expect(avatar.info & AGENT_FLYING).toBe(0)
     }
+  })
+
+  it('does not jump under an RLV jump restriction', async () => {
+    const source = 'default { link_message(integer s, integer n, string m, key id) { llOwnerSay(m); } }'
+    const { rlva: fx } = await loadRlvPair({ source })
+    const { world, avatar, script } = fx
+    script.start()
+    script.fire('link_message', { sender_num: 1, num: 0, str: '@jump=n', id: NULL_KEY })
+    const z = avatar.position.z
+    world.holdKeys(avatar, ['up'])
+    script.linkset.advanceTime(100)
+    world.releaseKeys(avatar)
+    script.linkset.advanceTime(2000)
+    expect(avatar.position.z).toBe(z)
+    expect(fx.movementActions.at(-1)).toMatchObject({ action: 'jump', allowed: false })
+  })
+
+  it('does not finish a turn let go of while seated once the avatar stands', async () => {
+    const f = await fixture()
+    f.hold('turnLeft')
+    f.at(300)
+    f.world.sitAvatarOnGround(f.avatar)
+    f.at(500)
+    f.release()
+    f.at(2000)
+    f.world.standAvatar(f.avatar)
+    f.hold('forward')
+    f.after(1500)
+    expect(f.avatar.rotation).toEqual({ x: 0, y: 0, z: 0, s: 1 })
   })
 
   it('turns once a script lets go of the turning keys it took', async () => {

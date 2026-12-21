@@ -330,6 +330,9 @@ function step(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
   if (avatar.info & AGENT_SITTING) {
     motion.velocity = { x: 0, y: 0, z: 0 }
     if (motion.phase !== 'fly') enter(world, motion, 'idle')
+    // A sitter doesn't turn; a turning key still held turns it afresh once it stands.
+    motion.turns = []
+    motion.turnShown = false
     settle(world, avatar, motion)
     return
   }
@@ -404,7 +407,7 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
     enter(world, motion, 'idle')
     setState(world, avatar, 'Standing')
   }
-  if (pressed.has('up')) {
+  if (pressed.has('up') && world.attemptAvatarMovement(avatar, 'jump').allowed) {
     takeOver(world, avatar)
     enter(world, motion, 'preJump')
     motion.flyTried = false
