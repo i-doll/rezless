@@ -68,12 +68,17 @@ async function fixture(opts: { rotation?: typeof NORTH } = {}) {
       try { return original(...args) } finally { depth-- }
     }
   }
-  /** Read the avatar every 50 ms for `ms`. */
-  const trace = (ms: number) => {
+  /**
+   * Read the avatar every 50 ms for `ms`, calling `until(t)` to move the clock to each read. The
+   * reads come straight from the world, so they don't move the clock; the script logs the
+   * `control` events with their times.
+   */
+  const trace = (ms: number, until = (t: number) => linkset.advanceTime(t - world.clock.now)) => {
     const out: unknown[] = []
-    for (let t = 0; t < ms; t += 50) {
-      linkset.advanceTime(50)
-      out.push([world.clock.now, read()])
+    const from = world.clock.now
+    for (let t = 50; t <= ms; t += 50) {
+      until(from + t)
+      out.push([world.clock.now, world.locomotion(avatar), avatar.info, { ...avatar.position }, { ...avatar.rotation }, { ...avatar.velocity }])
     }
     return { samples: out, controls: script.global('got') }
   }
@@ -98,14 +103,21 @@ async function sameAsByHand(drive: (f: Fixture) => Promise<{ move: Promise<void>
   expect(ended).toBeDefined()
   expect(helper.world.heldKeys(helper.avatar)).toEqual([])
 
+  // By hand: advance the clock to each press or release, then make it.
   const hand = await fixture(opts)
   expect(hand.world.clock.now).toBe(helper.calls[0]!.at)
   const world = hand.world as unknown as Record<string, (...args: unknown[]) => unknown>
-  for (const call of helper.calls) {
-    hand.world.clock.scheduleTask({ dead: false }, call.at, () => world[call.method]!(hand.avatar, ...call.args))
+  const calls = [...helper.calls]
+  const until = (t: number) => {
+    while (calls.length && calls[0]!.at <= t) {
+      const call = calls.shift()!
+      hand.linkset.advanceTime(call.at - hand.world.clock.now)
+      world[call.method]!(hand.avatar, ...call.args)
+    }
+    hand.linkset.advanceTime(t - hand.world.clock.now)
   }
-  hand.linkset.advanceTime(from - hand.world.clock.now)
-  expect(hand.trace(ms)).toEqual(played)
+  until(from)
+  expect(hand.trace(ms, until)).toEqual(played)
   return { helper, ended: ended!, played }
 }
 
@@ -121,8 +133,8 @@ describe('world.walkAvatar', () => {
     expect(flat(avatar.position, to)).toBeLessThan(0.02)
     expect(avatar.position.z).toBeCloseTo(GROUND, 5)
     expect(Math.atan2(2 * avatar.rotation.z * avatar.rotation.s, 1 - 2 * avatar.rotation.z ** 2)).toBeCloseTo(Math.atan2(4, 8), 3)
-    const states = new Set(played.samples.map(s => (s as [number, unknown[]])[1][0]))
-    expect([...states]).toEqual(['Standing', 'Turning Right', 'Walking'])
+    const states = new Set(played.samples.map(s => (s as unknown[])[1]))
+    expect([...states]).toEqual([undefined, 'Turning Right', 'Standing', 'Walking'])
     const controls = played.controls as number[]
     expect(controls.filter((_, i) => i % 3 === 1).some(level => level === CONTROL_FWD)).toBe(true)
     expect(controls.filter((_, i) => i % 3 === 1).some(level => level === CONTROL_ROT_RIGHT)).toBe(true)
@@ -142,9 +154,27 @@ describe('world.walkAvatar', () => {
     const { helper, played } = await sameAsByHand(f => ({ move: f.world.walkAvatar(f.avatar, to, { run: true }) }), 4000)
     expect(keysPressed(helper.calls)).toEqual(['forward'])
     expect(helper.calls.filter(c => c.method === 'attemptAvatarMovement').map(c => c.args[0])).toEqual(['alwaysrun', 'walk'])
-    expect(played.samples.some(s => (s as [number, unknown[]])[1][0] === 'Running')).toBe(true)
+    expect(played.samples.some(s => (s as unknown[])[1] === 'Running')).toBe(true)
     expect(flat(helper.avatar.position, to)).toBeLessThan(0.02)
     expect(helper.avatar.info & AGENT_ALWAYS_RUN).toBe(0)
+  })
+
+  it('runs to a target just past the distance a runner slows over', async () => {
+    const f = await fixture()
+    const done = f.world.walkAvatar(f.avatar, v(101.2, 100, 0), { run: true })
+    f.linkset.advanceTime(2000)
+    await done
+    expect(flat(f.avatar.position, v(101.2, 100, 0))).toBeLessThan(0.02)
+  })
+
+  it('leaves a run target closer than a runner slows over alone', async () => {
+    const f = await fixture()
+    const done = f.world.walkAvatar(f.avatar, v(101, 100, 0), { run: true })
+    f.linkset.advanceTime(50)
+    await done
+    expect(f.calls.map(c => c.method)).toEqual(['attemptAvatarMovement', 'attemptAvatarMovement'])
+    expect(f.avatar.position.x).toBe(100)
+    expect(f.avatar.info & AGENT_ALWAYS_RUN).toBe(0)
   })
 
   it('leaves always-run on when it was on before', async () => {
@@ -161,7 +191,7 @@ describe('world.walkAvatar', () => {
     const done = f.world.walkAvatar(f.avatar, v(100.3, 100, 0))
     f.linkset.advanceTime(50)
     await done
-    expect(f.calls.slice(-1)).toEqual([])
+    expect(f.calls).toEqual([])
   })
 
   it('stops flying first and walks once it has landed', async () => {
@@ -199,7 +229,7 @@ describe('world.flyAvatar', () => {
     expect(Math.abs(avatar.position.z - to.z)).toBeLessThan(0.25)
     expect(avatar.info & AGENT_FLYING).toBe(AGENT_FLYING)
     expect(helper.read()[0]).toBe('Hovering')
-    const states = new Set(played.samples.map(s => (s as [number, unknown[]])[1][0]))
+    const states = new Set(played.samples.map(s => (s as unknown[])[1]))
     expect(states).toContain('Flying')
   })
 
@@ -233,6 +263,19 @@ describe('world.flyAvatar', () => {
     expect(helper.avatar.info & AGENT_FLYING).toBe(AGENT_FLYING)
   })
 
+  it('stops near a target a short way off sideways and down', async () => {
+    const to = v(101.5, 99, 26)
+    const { helper } = await sameAsByHand(async f => {
+      const up = f.world.flyAvatar(f.avatar, v(100, 100, 27))
+      f.linkset.advanceTime(5000)
+      await up
+      return { move: f.world.flyAvatar(f.avatar, to) }
+    }, 5000)
+    expect(keysPressed(helper.calls).slice(-3)).toEqual(['turnRight', 'forward', 'down'])
+    expect(flat(helper.avatar.position, to)).toBeLessThan(0.25)
+    expect(Math.abs(helper.avatar.position.z - to.z)).toBeLessThan(0.45)
+  })
+
   it('presses nothing when it already hovers at the target', async () => {
     const f = await fixture()
     const up = f.world.flyAvatar(f.avatar, v(100, 100, 40))
@@ -259,7 +302,7 @@ describe('world.jumpAvatar', () => {
   it('jumps once and lands, as a tap of up by hand does', async () => {
     const { helper, played } = await sameAsByHand(f => ({ move: f.world.jumpAvatar(f.avatar) }), 3500)
     expect(keysPressed(helper.calls)).toEqual(['up'])
-    const states = played.samples.map(s => (s as [number, unknown[]])[1][0])
+    const states = played.samples.map(s => (s as unknown[])[1])
     expect([...new Set(states)]).toEqual(['PreJumping', 'Jumping', 'Landing', 'Standing'])
     expect(helper.avatar.position).toEqual(v(100, 100, GROUND))
     expect(helper.avatar.info & AGENT_FLYING).toBe(0)
@@ -309,6 +352,29 @@ describe('move helpers and the avatar', () => {
     expect(() => f.world.jumpAvatar(f.avatar)).toThrow(/sitting/)
     expect(f.world.logOffAvatar(f.avatar)).toBe(true)
     expect(() => f.world.flyAvatar(f.avatar, v(100, 100, 40))).toThrow(/not in the world/)
+  })
+
+  it('refuse a second move while one is going on', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    f.linkset.advanceTime(10)
+    const walked = f.world.walkAvatar(f.avatar, v(110, 100, 0))
+    expect(() => f.world.flyAvatar(f.avatar, v(100, 120, 50))).toThrow(/already on a move/)
+    f.linkset.advanceTime(10_000)
+    await walked
+    const flown = f.world.flyAvatar(f.avatar, v(110, 110, 30))
+    f.linkset.advanceTime(10_000)
+    await flown
+  })
+
+  it('reject and let go of their keys when the avatar sits during the move', async () => {
+    const f = await fixture()
+    const done = f.world.walkAvatar(f.avatar, v(120, 100, 0))
+    f.linkset.advanceTime(1000)
+    f.world.sitAvatarOnGround(f.avatar)
+    f.linkset.advanceTime(50)
+    await expect(done).rejects.toThrow(/sat down/)
+    expect(f.world.heldKeys(f.avatar)).toEqual([])
   })
 
   it('reject when the avatar logs off during the move', async () => {

@@ -14,42 +14,69 @@ export interface WalkAvatarOptions {
 
 /** How long a tap of up stays down: well short of the hold that flies instead. */
 const JUMP_TAP_MS = 100
-/** Closer than this, in metres or radians, a move or turn is left out. */
+/** Closer than this, in metres, a move or turn is left out. */
 const NEAR = 0.01
 
 interface Move {
+  /** Press `keys` and keep track of them, so a move that fails lets go of them. */
+  hold(keys: MovementKey[]): void
+  release(keys: MovementKey[]): void
   /** Run `next` `ms` from now on the virtual clock. */
   after(ms: number, next: () => void): void
-  /** Run `next` once `ready` holds, checking every frame from half a frame on. */
+  /** Run `next` once `ready` holds, checking every frame. */
   when(ready: () => boolean, next: () => void): void
   readonly done: () => void
   readonly fail: (error: Error) => void
 }
 
+/** Avatars a helper is moving. */
+const moving = new WeakSet<WorldAvatar>()
+
 function play(world: World, avatar: WorldAvatar, name: string, start: (move: Move) => void): Promise<void> {
   if (!world.avatars.includes(avatar)) throw new Error(`${name}: the avatar is not in the world`)
+  if (moving.has(avatar)) throw new Error(`${name}: the avatar is already on a move`)
   if (avatar.info & AGENT_SITTING) throw new Error(`${name}: the avatar is sitting`)
   const held = heldKeys(avatar)
   if (held.length) throw new Error(`${name}: release the held keys first (${held.join(', ')})`)
+  moving.add(avatar)
   return new Promise((resolve, reject) => {
     let ended = false
+    const own = new Set<MovementKey>()
     const target = { get dead() { return ended } }
     const run = (step: () => void) => {
       if (!world.avatars.includes(avatar)) return move.fail(new Error(`${name}: the avatar left the world`))
+      if (avatar.info & AGENT_SITTING) return move.fail(new Error(`${name}: the avatar sat down`))
       step()
     }
-    const move: Move = {
-      after(ms, next) { world.clock.scheduleTask(target, world.clock.now + ms, () => run(next)) },
-      when(ready, next) {
-        // Frames run every FRAME_MS from the last key change, so check between them: a key
-        // pressed on a frame's own instant would play that frame out with the new keys.
-        const check = () => ready() ? next() : move.after(FRAME_MS, check)
-        move.after(FRAME_MS / 2, check)
-      },
-      done() { ended = true; resolve() },
-      fail(error) { ended = true; reject(error) },
+    const end = () => {
+      ended = true
+      moving.delete(avatar)
     }
-    // Check every frame, so a logoff ends the move at once.
+    const move: Move = {
+      hold(keys) {
+        for (const key of keys) own.add(key)
+        world.holdKeys(avatar, keys)
+      },
+      release(keys) {
+        for (const key of keys) own.delete(key)
+        world.releaseKeys(avatar, keys)
+      },
+      after(ms, next) {
+        // Go last among what is due then, as a test that advances the clock and then presses does.
+        world.clock.scheduleTask(target, world.clock.now + ms, () => world.clock.scheduleTask(target, world.clock.now, () => run(next)))
+      },
+      when(ready, next) {
+        const check = () => ready() ? next() : move.after(FRAME_MS, check)
+        move.after(FRAME_MS, check)
+      },
+      done() { end(); resolve() },
+      fail(error) {
+        end()
+        if (own.size) move.release([...own])
+        reject(error)
+      },
+    }
+    // Check every frame, so a logoff or a sit ends the move at once.
     const watch = () => move.after(FRAME_MS, watch)
     watch()
     run(() => start(move))
@@ -87,13 +114,15 @@ function turnToward(world: World, avatar: WorldAvatar, to: Vector, move: Move, n
   const h = heading(avatar), p = avatar.position
   let angle = Math.atan2(to.y - p.y, to.x - p.x) - Math.atan2(h.y, h.x)
   angle = Math.atan2(Math.sin(angle), Math.cos(angle))
-  if (Math.abs(angle) < NEAR) return next()
+  // A turn that would shift the end of the move by less than NEAR is left out.
+  if (Math.abs(angle) * Math.hypot(to.x - p.x, to.y - p.y) < NEAR) return next()
   const key: MovementKey = angle > 0 ? 'turnLeft' : 'turnRight'
-  world.holdKeys(avatar, [key])
+  move.hold([key])
   // The turn runs from TURN_FROM_MS after the press to TURN_UNTIL_MS after the release.
   move.after(Math.abs(angle) / TURN_RATE * 1000 + TURN_FROM_MS - TURN_UNTIL_MS, () => {
-    world.releaseKeys(avatar, [key])
-    move.after(TURN_UNTIL_MS + FRAME_MS, next)
+    move.release([key])
+    // Go on once the frames that play the turn out have stopped, so the next press starts afresh.
+    move.after(TURN_UNTIL_MS + FRAME_MS * 2.5, next)
   })
 }
 
@@ -124,21 +153,21 @@ export function walkAvatar(world: World, avatar: WorldAvatar, to: Vector, opts: 
       if (ran) world.attemptAvatarMovement(avatar, 'walk')
       move.done()
     }
+    const speed = () => avatar.info & AGENT_ALWAYS_RUN ? RUN_SPEED : WALK_SPEED
+    // Once forward comes up the avatar slows evenly to rest over STOP_MS.
+    const coast = () => speed() * STOP_MS / 2000
     const walk = () => {
-      const speed = avatar.info & AGENT_ALWAYS_RUN ? RUN_SPEED : WALK_SPEED
-      // Once forward comes up the avatar slows evenly to rest over STOP_MS.
-      const coast = speed * STOP_MS / 2000
-      world.holdKeys(avatar, ['forward'])
-      move.after(Math.max(0, ahead(avatar, to) - coast) / speed * 1000, () => {
-        world.releaseKeys(avatar, ['forward'])
+      move.hold(['forward'])
+      move.after(Math.max(0, ahead(avatar, to) - coast()) / speed() * 1000, () => {
+        move.release(['forward'])
         move.when(() => standing(world, avatar), finish)
       })
     }
     const go = () => {
+      if (opts.run && !(avatar.info & AGENT_ALWAYS_RUN)) ran = world.attemptAvatarMovement(avatar, 'alwaysrun').allowed
       const p = avatar.position
       // Closer than the coast after a release, any press would overshoot.
-      if (Math.hypot(to.x - p.x, to.y - p.y) <= WALK_SPEED * STOP_MS / 2000) return move.done()
-      if (opts.run && !(avatar.info & AGENT_ALWAYS_RUN)) ran = world.attemptAvatarMovement(avatar, 'alwaysrun').allowed
+      if (Math.hypot(to.x - p.x, to.y - p.y) <= coast()) return finish()
       turnToward(world, avatar, to, move, walk)
     }
     if (avatar.info & AGENT_FLYING) world.setFlying(avatar, false)
@@ -158,7 +187,7 @@ export function flyAvatar(world: World, avatar: WorldAvatar, to: Vector): Promis
       const vertical: MovementKey | undefined = rise > NEAR ? 'up' : rise < -NEAR ? 'down' : undefined
       if (vertical) keys.push(vertical)
       if (!keys.length) return move.done()
-      world.holdKeys(avatar, keys)
+      move.hold(keys)
       // The press plays out the frame so far, so plan from where it left the avatar.
       const h = heading(avatar), v = avatar.velocity
       const releases = keys.map(key => ({
@@ -169,15 +198,19 @@ export function flyAvatar(world: World, avatar: WorldAvatar, to: Vector): Promis
       })).sort((a, b) => a.hold - b.hold)
       // A key change plays out the frame since the last one with the new keys, and frames run
       // every FRAME_MS from the last change. So let go mid-frame, after the frame that ends
-      // nearest the planned hold.
+      // nearest the planned hold, and let go together of keys whose holds end in that frame.
       const pressed = world.clock.now
-      let last = pressed
+      const groups: { at: number, keys: MovementKey[] }[] = []
       for (const { key, hold } of releases) {
-        const at = last + FRAME_MS * Math.max(0, Math.round((pressed + hold - last) / FRAME_MS)) + FRAME_MS / 2
-        last = at
+        const last = groups.at(-1)
+        if (last && pressed + hold < last.at) { last.keys.push(key); continue }
+        const from = last?.at ?? pressed
+        groups.push({ at: from + FRAME_MS * Math.max(0, Math.round((pressed + hold - from) / FRAME_MS)) + FRAME_MS / 2, keys: [key] })
+      }
+      for (const [i, { at, keys }] of groups.entries()) {
         move.after(at - pressed, () => {
-          world.releaseKeys(avatar, [key])
-          if (key === releases.at(-1)!.key) move.when(() => hovering(world, avatar), move.done)
+          move.release(keys)
+          if (i === groups.length - 1) move.when(() => hovering(world, avatar), move.done)
         })
       }
     }
@@ -198,13 +231,10 @@ export function jumpAvatar(world: World, avatar: WorldAvatar): Promise<void> {
   return play(world, avatar, 'jumpAvatar', move => {
     if (avatar.info & AGENT_FLYING) return move.fail(new Error('jumpAvatar: the avatar is flying'))
     const jump = () => {
-      world.holdKeys(avatar, ['up'])
-      if (world.locomotion(avatar) !== 'PreJumping') {
-        world.releaseKeys(avatar, ['up'])
-        return move.fail(new Error('jumpAvatar: the avatar cannot jump'))
-      }
+      move.hold(['up'])
+      if (world.locomotion(avatar) !== 'PreJumping') return move.fail(new Error('jumpAvatar: the avatar cannot jump'))
       move.after(JUMP_TAP_MS, () => {
-        world.releaseKeys(avatar, ['up'])
+        move.release(['up'])
         move.when(() => standing(world, avatar), move.done)
       })
     }
