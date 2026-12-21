@@ -16,6 +16,7 @@ import { deterministicKey } from './keys.js'
 import { defaultCamera, sitSpot, sitTargetSpot } from './sit-spot.js'
 import { ZERO_VECTOR, ZERO_ROTATION, NULL_KEY } from './values/types.js'
 import { LinksetClock } from './clock.js'
+import { advanceTime } from './drain.js'
 import { addNotecardAsset } from './builtins/notecard-search.js'
 import { moveRegionAnimations, regionAnimations, setAnimationState, type AnimationState } from './builtins/animation.js'
 import { startRegeneration } from './builtins/damage.js'
@@ -440,6 +441,16 @@ export class World {
     this.clock = new LinksetClock(opts.startUnixTime)
     this.autoGrantPermissions = opts.autoGrantPermissions ?? 'sl'
     this.memoryLimit = opts.memoryLimit ?? false
+  }
+
+  /**
+   * Advance the world's clock by `ms` and run everything that becomes due in it, as
+   * `linkset.advanceTime` does: every linkset's events, timers and sleeps, and avatar
+   * movement. It works in a world with no linksets. The clock steps to each due time
+   * before that work runs, and ends exactly `ms` later.
+   */
+  advanceTime(ms: number): void {
+    advanceTime(this.clock, this.linksets, ms)
   }
 
   /** @internal Record a linkset deleted from this world. */

@@ -234,11 +234,12 @@ world.holdKeys(avatar, ["forward", "up"])       // the avatar's viewer holds the
 world.releaseKeys(avatar, ["up"])               // lets go of these keys, or of every key when none are named
 world.heldKeys(avatar)                          // the keys held, in a fixed order
 world.setFlying(avatar, true)                   // the viewer's Fly (or, with false, Stop Flying) button; returns the action record
+world.advanceTime(1_000)                        // run everything due in the world, avatar movement included, even with no linksets
 ```
 
 ```ts
 const walked = world.walkAvatar(avatar, { x: 120, y: 90, z: 0 }, { run: true }) // turn, walk (or run) there and stop
-linkset.advanceTime(10_000)                     // play the move out, then
+world.advanceTime(10_000)                       // play the move out, then
 await walked                                    // it resolves once the avatar has stopped
 // world.flyAvatar(avatar, { x: 120, y: 90, z: 60 }) takes off if needed, flies there and hovers
 // world.jumpAvatar(avatar) taps up once

@@ -2,7 +2,7 @@
  * Virtual clock + event queue.
  *
  * The clock is the only source of "time" in the VM. Tests advance it
- * explicitly (`vm.advanceTime` / `linkset.advanceTime`); a script in
+ * explicitly (`world.advanceTime`, `linkset.advanceTime` or `script.advanceTime`); a script in
  * `llSleep` or a builtin delay is suspended until its wake time while the
  * clock runs other scripts' events. Real wall-clock time is never read.
  *
@@ -698,7 +698,11 @@ export class LinksetClock {
     return this.queue.events.some((e) => e.target === target && e.event === event)
   }
 
-  /** Move the clock forward unconditionally; does not drain queues. */
+  /**
+   * Move the clock forward without running anything. Events, timers, sleeps and scheduled
+   * work such as avatar movement don't run; use `advanceTime` on a world, linkset or script
+   * to run them.
+   */
   advance(ms: number): void {
     if (ms < 0) throw new Error('cannot advance time backwards')
     this.now += ms
