@@ -118,7 +118,7 @@ describe('walking by held keys', () => {
       expect(r.vel.x).toBeCloseTo(x, 4)
       expect(r.vel.y).toBeCloseTo(y, 4)
       f.release()
-      f.after(500)
+      f.after(445)
       expect(f.read().anim).toBe('Standing')
     }
   })
@@ -266,8 +266,9 @@ describe('settling after a walk back or sideways', () => {
   // the release; then "Turning Left" or "Turning Right" with turnleft or turnright playing in place
   // of the stand, from 0.60-0.62 s after the release for 0.75-0.80 s, then "Standing". The flags
   // read no AGENT_WALKING through it and the avatar stayed put, its heading moving 1.9-3.7° in the
-  // first 0.1-0.2 s of the window. The direction varied between runs (five read Left, three Right;
-  // the issue's runs read Left); rezless shows "Turning Left" and a 1.9° turn to the left.
+  // first 0.1-0.2 s of the window. Fourteen back runs over two sessions read Left and three read
+  // Right (one run read both, one after the other), with nothing logged telling them apart; the
+  // issue's runs read Left. rezless always shows "Turning Left" and a 1.9° turn to the left.
   it('reads "Turning Left" for 0.8 s once a back-walk has stopped', async () => {
     const f = await fixture()
     f.hold('back')
@@ -294,18 +295,37 @@ describe('settling after a walk back or sideways', () => {
     expect(heading(f.avatar)).toBeCloseTo(1.9, 5)
   })
 
-  // In-world: left, right, back and left, back and right, back with always-run on, and down and
-  // back held 2 s -> the same turning window after each stop, one run each. Forward alone (three
-  // runs) and a flying back-move showed none.
-  it('settles the same way after a walk left, right, diagonally back, running or crouched', async () => {
-    for (const keys of [['left'], ['right'], ['back', 'left'], ['back', 'right'], ['down', 'back']] as MovementKey[][]) {
+  // In-world: a side key turns the other way, every time. Left held 2 s (four runs), and forward
+  // and left (two runs), read "Turning Right" and turned 0.9-2.8° clockwise; right (three runs)
+  // and forward and right (two) read "Turning Left", right turning 1.9-3.2° anticlockwise. The
+  // window began as the slow-down ended, after "Standing" for 0-2 frames, and lasted 0.58-0.67 s
+  // after a side walk and 0.36-0.44 s after a forward diagonal. Back and left (one run) read
+  // "Turning Right" and back and right (one run) "Turning Left" straight after the slow-down, for
+  // 0.84-0.85 s. Back with always-run on and down and back (one run each) settled as back alone
+  // does, always-run keeping AGENT_ALWAYS_RUN. Forward alone (three runs) showed no window.
+  it('settles by the keys the walk used', async () => {
+    const heads = { Left: 1.9, Right: -1.9 }
+    for (const [keys, state, from, until] of [
+      [['left'], 'Turning Right', 520, 1100],
+      [['right'], 'Turning Left', 520, 1100],
+      [['forward', 'left'], 'Turning Right', 520, 850],
+      [['forward', 'right'], 'Turning Left', 520, 850],
+      [['back', 'left'], 'Turning Right', 450, 1250],
+      [['back', 'right'], 'Turning Left', 450, 1250],
+      [['down', 'back'], 'Turning Left', 650, 1350],
+    ] as [MovementKey[], 'Turning Left' | 'Turning Right', number, number][]) {
       const f = await fixture()
       f.hold(...keys)
       f.at(2000)
       f.release()
-      f.at(2800)
-      expect(f.read().anim, keys.join('+')).toBe('Turning Left')
-      f.at(3500)
+      f.at(2400)
+      expect(f.read().anim, keys.join('+')).not.toMatch(/^Turning/)
+      f.at(2000 + from)
+      expect(f.read().anim, keys.join('+')).toBe(state)
+      expect(heading(f.avatar), keys.join('+')).toBeCloseTo(heads[state === 'Turning Left' ? 'Left' : 'Right'], 5)
+      f.at(2000 + until)
+      expect(f.read().anim, keys.join('+')).toBe(state)
+      f.at(2000 + until + 200)
       expect(f.read().anim, keys.join('+')).toBe('Standing')
     }
     const f = await fixture()
@@ -355,8 +375,7 @@ describe('settling after a walk back or sideways', () => {
   })
 
   // In-world: back pressed again 0.2 s into the window -> "Walking" at once; the window that
-  // followed that walk ended as any other. Forward pressed before the window began -> no window
-  // before the forward walk.
+  // followed that walk ended as any other.
   it('ends the window when a key goes down', async () => {
     const f = await fixture()
     f.hold('back')
@@ -433,6 +452,8 @@ describe('settling after a walk back or sideways', () => {
     }
   })
 
+  // In-world (two runs): with forward taken by a script with accept TRUE and pass_on FALSE,
+  // forward pressed 0.3 s into the window -> the window ran its full 0.78 s and the avatar didn't move.
   it('keeps settling when a key a script took without passing it on goes down', async () => {
     const f = await fixture()
     const { linkset, scripts } = await loadLinkset({
@@ -466,6 +487,39 @@ describe('settling after a walk back or sideways', () => {
     f.at(3500)
     expect(f.read().info & AGENT_FLYING).toBe(AGENT_FLYING)
     expect(heading(f.avatar)).toBeCloseTo(1.9, 5)
+  })
+
+  // In-world (four runs): forward pressed 0.45 s after a back-walk's release, before its window
+  // showed -> "Walking" forward with no window first, the heading turning 1.9-2.5° anticlockwise as
+  // it set off; after that walk's release "Turning Left" from as it came to rest for 0.20-0.25 s,
+  // then "Standing" while the heading drifted back about 2°.
+  it('carries a walk back\'s settling into a forward walk started before it shows', async () => {
+    const f = await fixture()
+    f.hold('back')
+    f.at(2000)
+    f.release()
+    f.at(2450)
+    f.hold('forward')
+    f.at(2500)
+    expect(f.read().anim).toBe('Walking')
+    expect(heading(f.avatar)).toBeCloseTo(1.9, 5)
+    f.at(3100)
+    f.release()
+    f.at(3480)
+    expect(f.read().anim).toBe('Walking')
+    f.at(3600)
+    expect(f.read().anim).toBe('Turning Left')
+    f.at(3900)
+    expect(f.read().anim).toBe('Standing')
+    expect(heading(f.avatar)).toBeCloseTo(1.9, 5)
+    // The next forward walk doesn't settle.
+    f.hold('forward')
+    f.at(4500)
+    f.release()
+    for (const ms of [4950, 5100, 5300]) {
+      f.at(ms)
+      expect(f.read().anim).toBe('Standing')
+    }
   })
 
   it('lets the window play out before a move by goal starts', async () => {
