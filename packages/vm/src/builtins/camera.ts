@@ -1,6 +1,6 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
 import type { WorldAvatar } from '../world.js'
-import { getRlvFov, getRlvCameraControlPose, getRlvCameraPosition, seatedCameraPosition } from '../rlv/camera.js'
+import { viewer } from '../viewer.js'
 import { rotateVector } from '../values/ops.js'
 import { llAxes2Rot } from './math.js'
 import { getOrInit, sameKey } from './helpers.js'
@@ -36,7 +36,7 @@ function rotationFromForward(ctx: CallContext, direction: Vector): Rotation | un
 }
 
 function seatedCamera(ctx: CallContext, avatar: WorldAvatar | undefined): Pick<Camera, 'pos' | 'rot'> | null {
-  const pos = avatar ? seatedCameraPosition(avatar) : undefined
+  const pos = avatar ? viewer().seatedCameraPosition(avatar) : undefined
   if (!pos) return null
   const { eye, at } = avatar!.sittingCamera!
   const direction = rotateVector({ x: at.x - eye.x, y: at.y - eye.y, z: at.z - eye.z }, avatar!.sittingOn!.regionRotation())
@@ -47,10 +47,10 @@ function seatedCamera(ctx: CallContext, avatar: WorldAvatar | undefined): Pick<C
 export function effectiveCamera(ctx: CallContext): Camera {
   const avatar = ctx.linkset.world?.avatars.find((a) => sameKey(a.key, ctx.state.permissions.agent))
   const rlv = avatar && avatar.viewer.profile !== 'disabled'
-  const lens = rlv ? { fov: getRlvFov(avatar) } : {}
-  const control = rlv ? getRlvCameraControlPose(avatar) : undefined
+  const lens = rlv ? { fov: viewer().fieldOfView(avatar) } : {}
+  const control = rlv ? viewer().cameraControlPose(avatar) : undefined
   const pose = { ...ctx.state.camera, ...seatedCamera(ctx, avatar), ...lens }
-  if (rlv) pose.pos = getRlvCameraPosition(avatar, control?.pos ?? pose.pos)
+  if (rlv) pose.pos = viewer().cameraPosition(avatar, control?.pos ?? pose.pos)
   if (control) {
     const rot = rotationFromForward(ctx, vec(control.focus.x - pose.pos.x, control.focus.y - pose.pos.y, control.focus.z - pose.pos.z))
     if (rot) pose.rot = rot
