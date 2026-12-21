@@ -197,6 +197,18 @@ describe('animations a worn object started', () => {
     expect(f.playing()).toEqual([STAND, WALK].sort())
   })
 
+  it('leave a one-shot that ended by itself and another object started again', async () => {
+    const f = await fixture()
+    const a = await f.object({ point: 5 })
+    const b = await f.object({ point: 6 })
+    f.send(a.script, 'dance1')
+    f.wait(30_000)
+    f.send(b.script, 'dance1')
+    a.linkset.detachFromAvatar()
+    f.wait(1000)
+    expect(f.playing()).toContain(DANCE1)
+  })
+
   // In-world: after a logout and login the worn probes attached again with their permissions,
   // and llGetAnimationList no longer held what they had started (LSL and SLua, two runs).
   it('are gone after the wearer logs off and on', async () => {

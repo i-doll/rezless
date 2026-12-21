@@ -290,10 +290,14 @@ const sourcesOf = new WeakMap<AvatarAnimations, Map<string, Set<Prim>>>()
 function noteSource(ctx: CallContext, key: string, started: boolean): void {
   const avatar = permissionAvatar(ctx)
   const sources = getOrInit(sourcesOf, avatar, () => new Map<string, Set<Prim>>())
+  if (!started) {
+    sources.delete(key)
+    return
+  }
   // A start of an animation that no longer plays forgets who started it before.
-  if (started && !avatar.playing.has(key)) sources.delete(key)
-  if (started) getOrInit(sources, key, () => new Set()).add(ctx.prim)
-  else sources.delete(key)
+  expire(ctx.state.animations, avatar)
+  if (!avatar.playing.has(key)) sources.delete(key)
+  getOrInit(sources, key, () => new Set()).add(ctx.prim)
 }
 
 /**
@@ -317,6 +321,7 @@ export function stopAnimationsFrom(linkset: Linkset): void {
       const from = sources.get(key)
       if (from && prims.some(prim => from.has(prim))) continue
       sources.delete(key)
+      avatar.ends.delete(key)
       if (key !== defaultAnimation(avatar)) avatar.playing.delete(key)
     }
   })
@@ -337,9 +342,11 @@ export const llStartAnimation: BuiltinImpl = (ctx, args) => {
   if (!permitted(ctx, PERMISSION_TRIGGER_ANIMATION, 'Script trying to trigger animations but PERMISSION_TRIGGER_ANIMATION permission not set')) return undefined
   const name = args[0] as string
   const key = resolveAnimation(ctx, name)
-  if (key !== undefined) noteSource(ctx, key, true)
   if (key === undefined) sayError(ctx, `Could not find animation '${name}'`)
-  else startAnimation(ctx.state.animations, permissionAvatar(ctx), key)
+  else {
+    noteSource(ctx, key, true)
+    startAnimation(ctx.state.animations, permissionAvatar(ctx), key)
+  }
   return undefined
 }
 
@@ -348,9 +355,9 @@ export const llStopAnimation: BuiltinImpl = (ctx, args) => {
   const name = args[0] as string
   // UUID-shaped inventory name stops its asset, not the raw UUID.
   const key = resolveAnimation(ctx, name) ?? (isKey(name) ? name.toLowerCase() : undefined)
-  if (key !== undefined) noteSource(ctx, key, false)
   if (key === undefined) sayError(ctx, `Could not find animation '${name}'.`)
   else {
+    noteSource(ctx, key, false)
     const avatar = permissionAvatar(ctx)
     avatar.playing.delete(key)
     avatar.ends.delete(key)
