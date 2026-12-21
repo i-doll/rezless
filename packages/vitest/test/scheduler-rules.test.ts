@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { addScript, InventoryType, loadLinkset, makeInventoryItem, World } from '../src/index.js'
 
 // Scheduler ordering rules that no other test pinned. Each test records the order rezless gives
-// today; none of them was measured in-world.
-// https://wiki.secondlife.com/wiki/LlSleep
+// today, so that the scheduler can be restructured without changing it.
 
 const OWNER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 
@@ -17,7 +16,8 @@ async function build(sources: Record<string, string>) {
 
 const order = (l: { linksetData: Map<string, { value: string }> }) => l.linksetData.get('order')?.value ?? ''
 
-describe('scheduler ordering rules', () => {
+describe('scripts that sleep', () => {
+  // https://wiki.secondlife.com/wiki/LlSleep
   it('wakes the script listed first when two scripts wake at the same time', async () => {
     const sleeper = (tag: string) => `default { state_entry() { llSleep(1.0); llLinksetDataWrite("order", llLinksetDataRead("order") + "${tag}"); } }`
     const { linkset } = await build({ a: sleeper('a'), b: sleeper('b') })
@@ -47,8 +47,8 @@ describe('a tick that falls due while a busy handler spins', () => {
     linkset.advanceTime(200)
     world.clock.schedule(script, world.clock.now, 'link_message', { sender_num: 1, num: 0, str: 'spin', id: '' })
     linkset.advanceTime(0)
-    const tick = script.clockView.timerFrameMs
-    world.clock.schedule(scripts.pinger!, tick, 'link_message', { sender_num: 1, num: 0, str: 'ping', id: '' })
+    // The timer was set at 0 s, so its first tick falls due at 1 s, inside the spin.
+    world.clock.schedule(scripts.pinger!, 1_000, 'link_message', { sender_num: 1, num: 0, str: 'ping', id: '' })
     linkset.advanceTime(3_000)
     expect(script.global('log')).toEqual(['begin', 'end', 'timer', 'link 9', 'timer', 'timer'])
   })
@@ -116,7 +116,7 @@ describe('a script told that its object moves', () => {
 
   it('is told once the state_entry of a script set running has run, after the events it raised', async () => {
     const { linkset, prims, scripts } = await build({ looper })
-    linkset.prims[0]!.params.position = { x: 128, y: 128, z: 100 }
+    prims[0]!.params.position = { x: 128, y: 128, z: 100 }
     linkset.startAll()
     scripts.looper!.fire('link_message', { sender_num: 0, num: 0, str: 'go', id: '' })
     linkset.advanceTime(500)

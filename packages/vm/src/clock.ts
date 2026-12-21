@@ -15,7 +15,7 @@
 import { CHANGED_EVENTS, LAND_EVENTS, SENSOR_EVENTS, cameUp, changedName } from './event-kinds.js'
 import { EventQueue } from './event-queue.js'
 import { HELD_LAND_COLLISIONS, LandContacts, type LandTail } from './land-contacts.js'
-import { chooseNext, nextEvents, standsFor, type NextQueued, type Task } from './scheduler-rules.js'
+import { chooseNext, nextEvents, standsFor, type Task } from './scheduler-rules.js'
 import type { Script } from './script.js'
 
 export { DELAYED_EVENTS, cameUp } from './event-kinds.js'
@@ -712,13 +712,8 @@ export class LinksetClock {
         this.queue.unshift(next)
         next = { ...next, event: 'land_collision_start' }
       }
-      if (next !== 'task' && !(next && this.dropsLandCollision(next))) return next
+      if (next !== 'task' && !(next && this.land.dropsLandCollision(next))) return next
     }
-  }
-
-  /** Held-contact land_collision capacity; see LandContacts. */
-  private dropsLandCollision(e: QueuedEvent): boolean {
-    return this.land.dropsLandCollision(e)
   }
 
   /** Whether a live land event of `script`, one that wasn't held, gives nothing; see LandContacts. */
@@ -776,7 +771,7 @@ export class LinksetClock {
   }
 
   /** A tick of `script`'s busy handler falls due `at` while it sleeps: it is queued, held back. */
-  private queueBusyTick(script: Script, at: number): void {
+  private queueBusyTick(script: Script, at: number) {
     this.now = at
     // The ticks after the first that waits give one event, which keeps when the first of them was due.
     const later = this.queue.events.find((e) => standsFor(e, script))
@@ -790,7 +785,7 @@ export class LinksetClock {
    * Take the queued event at `index`, which runs `due`; `waited` is when it would have run had its
    * script not run another a frame before. A timer's lag does not count that frame.
    */
-  private takeQueued(index: number, due: number, waited: number): QueuedEvent {
+  private takeQueued(index: number, due: number, waited: number) {
     const ev = this.queue.events[index]!
     this.queue.splice(index, 1)
     const at = Math.max(due, this.now)
@@ -818,7 +813,7 @@ export class LinksetClock {
   }
 
   /** Take `script`'s tick, which runs `at`; `waited` is when it could first have run. */
-  private takeTick(script: Script, at: number, waited: number): QueuedEvent {
+  private takeTick(script: Script, at: number, waited: number) {
     const v = script.clockView
     // Held timer ticks restart +2 frames after an LSL timer sleep wake (+1 in SLua); other handlers restart on wake.
     let restartAt = at
@@ -832,7 +827,7 @@ export class LinksetClock {
   }
 
   /** Each script's next queued event and when it is due, respecting frame pacing and target yielding. */
-  private nextEvents(): Map<Script, NextQueued> {
+  private nextEvents() {
     return nextEvents(this.queue.events)
   }
 

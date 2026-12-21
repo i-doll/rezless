@@ -15,7 +15,7 @@ export interface LandTail {
   readonly copies: WeakMap<Script, LandTail>
 }
 
-function landTailOf(tail: LandTail, script: Script): LandTail {
+function landTailOf(tail: LandTail, script: Script) {
   if (tail.script === script) return tail
   let copy = tail.copies.get(script)
   if (!copy) tail.copies.set(script, copy = { script, since: 0, ran: 0, dropped: 0, copies: tail.copies })
@@ -110,7 +110,7 @@ export class LandContacts {
    * Land events `held` of `script` are released together at a wake: they share one tail, and
    * live land_collision events of the contact drop while it is `open`, going on past the wake.
    */
-  released(script: Script, held: ReadonlyArray<QueuedEvent>, open: boolean): void {
+  released(script: Script, held: ReadonlyArray<QueuedEvent>, open: boolean) {
     const tail: LandTail = { script, since: this.ran.get(script) ?? 0, ran: 0, dropped: 0, copies: new WeakMap() }
     for (const e of held) if (LAND_EVENTS.has(e.event)) e.land!.here = tail
     if (open) this.openContacts.set(script, tail)
@@ -118,7 +118,7 @@ export class LandContacts {
   }
 
   /** `script`'s queued events are all gone: no released contact of it goes on. */
-  cleared(script: Script): void {
+  cleared(script: Script) {
     this.openContacts.delete(script)
   }
 }
