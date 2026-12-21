@@ -47,6 +47,7 @@ end)`
 async function fixture() {
   const world = new World()
   world.addRegion('home', { x: 0, y: 0 }, { ground: 22, water: 20 })
+  world.addRegion('north', { x: 0, y: 256 }, { ground: 22, water: 20 })
   const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'wearer', position: { x: 100, y: 100, z: 23 } })
   const logger = (await loadLinkset({ world, region: 'home', owner: OWNER, position: { x: 101, y: 100, z: 23 },
     prims: [{ scripts: [{ name: 'logger', source: { source: 'default { state_entry() { } }' } }] }] })).scripts.logger!
@@ -242,7 +243,25 @@ describe('animations a worn object started', () => {
     expect(f.playing()).toContain(DANCE1)
   })
 
-  // Not measured: it needs a second avatar to grant the permission. Modelled as a detach.
+  // In-world: fivebot wore a probe that took PERMISSION_TRIGGER_ANIMATION from i doll and started
+  // sleep on i doll; a logger of i doll's read i doll's list. Detached with `@detachme=force`, sleep left
+  // i doll's list about 0.26 s after the probe's attach(NULL_KEY), as on the wearer (LSL and SLua).
+  it('stop on another avatar the object animated when it detaches', async () => {
+    const f = await fixture()
+    f.world.addAvatar({ region: 'home', key: OTHER, username: 'other', position: { x: 103, y: 100, z: 23 } })
+    const { linkset, script } = await f.object({ point: 6 })
+    f.send(script, `other ${OTHER}`)
+    script.grantPermissions()
+    f.send(script, 'sleep')
+    f.wait(100)
+    expect(f.logger.getPlayingAnimations(OTHER)).toContain(SLEEP)
+    linkset.detachFromAvatar()
+    f.wait(1000)
+    expect(f.logger.getPlayingAnimations(OTHER)).not.toContain(SLEEP)
+  })
+
+  // In-world: the same probe started sleep on i doll, then fivebot's viewer quit. Sleep left i doll's
+  // list once fivebot had logged off (LSL and SLua). The logoff's own length isn't modelled.
   it('stop on another avatar when the wearer logs off', async () => {
     const f = await fixture()
     f.world.addAvatar({ region: 'home', key: OTHER, username: 'other', position: { x: 103, y: 100, z: 23 } })
@@ -322,6 +341,23 @@ describe('animations a rezzed object started', () => {
 
   // In-world: the owner teleported about 1970 m away inside the region and back; sleep stayed
   // in the list throughout, and the probe still listed it (LSL and SLua).
+  // In-world: with sleep from a rezzed probe, the owner teleported into the neighbouring region and
+  // back, three runs (LSL twice, SLua once). The owner's worn reader listed sleep there in two runs, and the
+  // probe listed it after the return in two; one run lost it after about 80 s away, another listed
+  // nothing in the neighbour and sleep again at home. With no stop seen on leaving, the animation
+  // goes along with the avatar, as before.
+  it('keep playing after the avatar leaves the region and comes back', async () => {
+    const f = await fixture()
+    const { script } = await f.object()
+    f.send(script, 'sleep')
+    f.wait(100)
+    expect(f.world.teleportAvatar(f.avatar, { x: 128, y: 384, z: 30 })).toBe(true)
+    f.wait(5000)
+    expect(f.world.teleportAvatar(f.avatar, { x: 100, y: 100, z: 23 })).toBe(true)
+    f.wait(5000)
+    expect(f.playing()).toContain(SLEEP)
+  })
+
   it('keep playing while the avatar is far from the object in the region', async () => {
     const f = await fixture()
     const { script } = await f.object()
