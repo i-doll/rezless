@@ -32,6 +32,7 @@ default {
     if (p & PERMISSION_TAKE_CONTROLS) llTakeControls(${CONTROL_FWD | CONTROL_BACK | CONTROL_LEFT | CONTROL_RIGHT | CONTROL_ROT_LEFT | CONTROL_ROT_RIGHT | CONTROL_UP | CONTROL_DOWN}, TRUE, PASS);
   }
   link_message(integer s, integer n, string m, key id) {
+    if (m == "release") { llReleaseControls(); return; }
     key o = llGetOwner();
     snap = [llGetAnimation(o), llGetAgentInfo(o), llGetPos(), llGetVel(), llGetAccel(),
       llList2Vector(llGetObjectDetails(o, [OBJECT_VELOCITY]), 0)];
@@ -59,6 +60,7 @@ async function fixture(opts: { passOn?: boolean, ground?: number | ((x: number, 
   /** Advance to `ms` after the fixture was ready. */
   const at = (ms: number) => linkset.advanceTime(start + ms - world.clock.now)
   const after = (ms: number) => linkset.advanceTime(ms)
+  const tell = (str: string) => { script.fire('link_message', { sender_num: 1, num: 0, str, id: NULL_KEY }); linkset.settle([script]) }
   const read = () => {
     script.fire('link_message', { sender_num: 1, num: 0, str: 'read', id: NULL_KEY })
     linkset.settle([script])
@@ -67,7 +69,7 @@ async function fixture(opts: { passOn?: boolean, ground?: number | ((x: number, 
   }
   const hold = (...keys: MovementKey[]) => world.holdKeys(avatar, keys)
   const release = (...keys: MovementKey[]) => world.releaseKeys(avatar, keys.length ? keys : undefined)
-  return { world, avatar, linkset, script, at, after, read, hold, release, start }
+  return { world, avatar, linkset, script, at, after, read, tell, hold, release, start }
 }
 
 const got = (script: Script) => script.global('got') as unknown[]
@@ -578,10 +580,11 @@ describe('flying', () => {
   // once; 18.4-18.8 m (19 m/s) read "Standing Up" for 2.66-2.73 s.
   it('lands "Landing", "Soft Landing" or "Standing Up" by its speed', async () => {
     for (const [height, state, ms] of [[5.5, 'Landing', 650], [10, 'Soft Landing', 1400], [18.5, 'Standing Up', 2800]] as const) {
-      const f = await fixture({ position: v(100, 100, GROUND + height) })
-      f.world.attemptAvatarMovement(f.avatar, 'fly')
-      f.world.holdKeys(f.avatar, ['forward'])
-      f.world.releaseKeys(f.avatar)
+      // Taking off rises 2.65 m.
+      const f = await fixture({ position: v(100, 100, GROUND + height - 2.65) })
+      f.world.setFlying(f.avatar, true)
+      f.after(2000)
+      expect(f.avatar.position.z).toBeCloseTo(GROUND + height, 2)
       f.world.setFlying(f.avatar, false)
       const fall = Math.sqrt(2 * height / 9.8) * 1000
       f.after(fall + 50)
@@ -846,6 +849,95 @@ describe('held keys through sits, teleports and logons', () => {
     const r = f.read()
     expect(r.pos.x).toBeCloseTo(256, 1)
     expect(r.vel).toEqual(v(0, 0, 0))
+  })
+})
+
+describe('held keys and other inputs', () => {
+  it('tries to fly once for each press of up', async () => {
+    const source = 'default { link_message(integer s, integer n, string m, key id) { llOwnerSay(m); } }'
+    for (const fx of Object.values(await loadRlvPair({ source }))) {
+      const { world, avatar, script } = fx
+      script.start()
+      script.fire('link_message', { sender_num: 1, num: 0, str: '@fly=n', id: NULL_KEY })
+      const before = fx.movementActions.length
+      world.holdKeys(avatar, ['up'])
+      script.linkset.advanceTime(1000)
+      world.releaseKeys(avatar)
+      script.linkset.advanceTime(3000)
+      expect(fx.movementActions.slice(before).map(t => [t.action, t.allowed])).toEqual([['fly', false]])
+      expect(avatar.info & AGENT_FLYING).toBe(0)
+    }
+  })
+
+  it('turns once a script lets go of the turning keys it took', async () => {
+    const f = await fixture({ passOn: false })
+    f.hold('turnLeft')
+    f.at(1500)
+    expect(f.avatar.rotation).toEqual({ x: 0, y: 0, z: 0, s: 1 })
+    f.tell('release')
+    f.at(3000)
+    expect(f.avatar.rotation.z).toBeGreaterThan(0.5)
+  })
+
+  it('comes back still after a logoff while walking', async () => {
+    const f = await fixture()
+    f.hold('forward')
+    f.after(500)
+    f.world.logOffAvatar(f.avatar)
+    f.after(1000)
+    f.world.logOnAvatar(f.avatar)
+    f.after(5000)
+    expect(f.avatar.velocity).toEqual(v(0, 0, 0))
+    expect(f.avatar.info & AGENT_WALKING).toBe(0)
+  })
+
+  it('stops a turn at a teleport', async () => {
+    const f = await fixture()
+    f.hold('turnLeft')
+    f.at(1500)
+    f.release()
+    f.world.relocateAvatar(f.avatar, 'home', v(120, 100, GROUND))
+    f.avatar.rotation = { x: 0, y: 0, z: 0, s: 1 }
+    f.after(1000)
+    expect(f.avatar.rotation).toEqual({ x: 0, y: 0, z: 0, s: 1 })
+  })
+
+  it('lets a teleport landing play out before it shows a turn', async () => {
+    const f = await fixture()
+    f.world.relocateAvatar(f.avatar, 'home', v(120, 100, GROUND))
+    f.hold('turnLeft')
+    f.after(800)
+    expect(f.read().anim).toBe('Landing')
+    f.after(200)
+    expect(f.read().anim).toBe('Turning Left')
+  })
+
+  it('keeps running speed getting ready to jump', async () => {
+    const f = await fixture()
+    f.world.attemptAvatarMovement(f.avatar, 'alwaysrun')
+    f.hold('forward')
+    f.at(1000)
+    f.hold('up')
+    f.at(1100)
+    f.release('up')
+    const r = f.read()
+    expect(r.anim).toBe('PreJumping')
+    expect(r.vel.x).toBeCloseTo(5.13, 4)
+  })
+
+  it('lands 0.3 s after reaching the ground on each flight', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    f.at(1500)
+    f.hold('down')
+    f.at(2000)
+    f.world.setFlying(f.avatar, false)
+    f.release()
+    f.at(5000)
+    f.hold('down')
+    f.world.setFlying(f.avatar, true)
+    f.after(100)
+    expect(f.avatar.info & AGENT_FLYING).toBe(AGENT_FLYING)
   })
 })
 

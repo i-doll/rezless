@@ -112,6 +112,8 @@ interface Motion {
   turnShown: boolean
   /** When a flying avatar holding down reached the ground. */
   grounded: number | null
+  /** Whether this pre-jump already tried to fly. */
+  flyTried: boolean
 }
 
 const motions = new WeakMap<WorldAvatar, Motion>()
@@ -122,7 +124,7 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
     motion = {
       keys: new Set(), pressed: new Set(), phase: 'idle', since: now, velocity: { x: 0, y: 0, z: 0 }, floor: null,
       stopFrom: { x: 0, y: 0, z: 0 }, crouchMoving: null, ticking: null, updating: null, moving: false, announced: false, movingTask: null, at: now,
-      turns: [], turnShown: false, grounded: null,
+      turns: [], turnShown: false, grounded: null, flyTried: false,
     }
     motions.set(avatar, motion)
   }
@@ -171,14 +173,6 @@ function turnSign(level: number): number {
 
 function keysChanged(world: World, avatar: WorldAvatar, motion: Motion, before: number): void {
   const level = controlLevel(motion)
-  const blocked = blockedKeys(world, avatar)
-  const sign = turnSign(level & ~blocked)
-  const turn = motion.turns.at(-1)
-  const turning = turn && turn.released === null ? turn.sign : 0
-  if (sign !== turning) {
-    if (turn && turn.released === null) turn.released = world.clock.now
-    if (sign) motion.turns.push({ sign, pressed: world.clock.now, released: null })
-  }
   if (level !== before) {
     sendControls(world, avatar, level)
     motion.updating?.()
@@ -254,8 +248,19 @@ function needsTicks(avatar: WorldAvatar, motion: Motion): boolean {
     motion.turns.length > 0 || motion.turnShown
 }
 
+/** Start or end a turn when the turning keys that reach the avatar change. */
+function turnKeys(world: World, avatar: WorldAvatar, motion: Motion): void {
+  const sign = turnSign(controlLevel(motion) & ~blockedKeys(world, avatar))
+  const last = motion.turns.at(-1)
+  const turning = last && last.released === null ? last.sign : 0
+  if (sign === turning) return
+  if (last && last.released === null) last.released = world.clock.now
+  if (sign) motion.turns.push({ sign, pressed: world.clock.now, released: null })
+}
+
 /** Turn the avatar by the turning keys over the frame that just ended, and show the turn when it stands. */
 function turn(world: World, avatar: WorldAvatar, motion: Motion, dt: number): void {
+  turnKeys(world, avatar, motion)
   const now = world.clock.now, from = now - dt * 1000
   let angle = 0
   for (const t of motion.turns) {
@@ -269,7 +274,7 @@ function turn(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
   }
   const shown = motion.turns.find(t => now >= t.pressed + TURN_STATE_FROM_MS && (t.released === null || now < t.released + TURN_STATE_UNTIL_MS))
   motion.turns = motion.turns.filter(t => t.released === null || now < t.released + Math.max(TURN_UNTIL_MS, TURN_STATE_UNTIL_MS))
-  const standing = motion.phase === 'idle' && !(avatar.info & (AGENT_FLYING | AGENT_IN_AIR | AGENT_CROUCHING))
+  const standing = motion.phase === 'idle' && !(avatar.info & (AGENT_FLYING | AGENT_IN_AIR | AGENT_CROUCHING)) && !world.landing(avatar)
   if (shown && standing) {
     setState(world, avatar, shown.sign > 0 ? 'Turning Left' : 'Turning Right')
     motion.turnShown = true
@@ -313,6 +318,7 @@ function takeOver(world: World, avatar: WorldAvatar): void {
 }
 
 function enter(world: World, motion: Motion, phase: Phase): void {
+  if (phase !== 'fly') motion.grounded = null
   motion.phase = phase
   motion.since = world.clock.now
 }
@@ -352,6 +358,10 @@ function move(world: World, avatar: WorldAvatar, motion: Motion, delta: Vector, 
   moveWearerQuietly(() => { avatar.position = { x, y, z } })
 }
 
+function groundSpeed(avatar: WorldAvatar): number {
+  return avatar.info & AGENT_ALWAYS_RUN ? RUN_SPEED : WALK_SPEED
+}
+
 function onTerrain(world: World, avatar: WorldAvatar): boolean {
   return Math.abs(avatar.position.z - world.standingHeight(avatar.region, avatar.position)) < 0.05
 }
@@ -368,9 +378,11 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
   if (phase === 'jump' || phase === 'fall') return airborne(world, avatar, motion, dir, dt)
   if (phase === 'preJump') {
     // Getting ready to jump, the avatar walks on with a direction key held, and keeps its speed without one.
-    if (moving) motion.velocity = scaled(dir, WALK_SPEED)
+    if (moving) motion.velocity = scaled(dir, groundSpeed(avatar))
     // Up held through the start of a jump flies, as the viewer's automatic flight does.
-    if (keys.has('up') && elapsed(world, motion) >= HOLD_UP_TO_FLY_MS && world.attemptAvatarMovement(avatar, 'fly').allowed) {
+    const tryFly = keys.has('up') && !motion.flyTried && elapsed(world, motion) >= HOLD_UP_TO_FLY_MS
+    if (tryFly) motion.flyTried = true
+    if (tryFly && world.attemptAvatarMovement(avatar, 'fly').allowed) {
       enter(world, motion, 'fly')
       setState(world, avatar, 'Hovering Up')
       return fly(world, avatar, motion, keys, dt)
@@ -395,7 +407,8 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
   if (pressed.has('up')) {
     takeOver(world, avatar)
     enter(world, motion, 'preJump')
-    motion.velocity = moving ? scaled(dir, WALK_SPEED) : { x: motion.velocity.x, y: motion.velocity.y, z: 0 }
+    motion.flyTried = false
+    motion.velocity = moving ? scaled(dir, groundSpeed(avatar)) : { x: motion.velocity.x, y: motion.velocity.y, z: 0 }
     setFlags(avatar, 0, AGENT_WALKING | AGENT_CROUCHING)
     setState(world, avatar, 'PreJumping')
     return
@@ -428,7 +441,7 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
     takeOver(world, avatar)
     if (motion.phase !== 'walk') enter(world, motion, 'walk')
     const running = !!(avatar.info & AGENT_ALWAYS_RUN)
-    motion.velocity = scaled(dir, running ? RUN_SPEED : WALK_SPEED)
+    motion.velocity = scaled(dir, groundSpeed(avatar))
     setFlags(avatar, AGENT_WALKING, AGENT_CROUCHING)
     setState(world, avatar, running && elapsed(world, motion) >= RUNNING_AFTER_MS ? 'Running' : 'Walking')
     move(world, avatar, motion, scaled(motion.velocity, dt), null)
@@ -483,7 +496,7 @@ function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector
     // A jump that lands with a direction key held walks on at once.
     enter(world, motion, 'walk')
     motion.floor = null
-    motion.velocity = scaled(dir, WALK_SPEED)
+    motion.velocity = scaled(dir, groundSpeed(avatar))
     setFlags(avatar, AGENT_WALKING, AGENT_IN_AIR)
     setState(world, avatar, 'Walking')
     return
@@ -614,6 +627,8 @@ export function stopMotion(world: World, avatar: WorldAvatar): void {
   motion.floor = null
   enter(world, motion, 'idle')
   setFlags(avatar, 0, AGENT_CROUCHING | AGENT_WALKING)
+  motion.turns = motion.turns.filter(t => t.released === null)
+  motion.turnShown = false
   settle(world, avatar, motion)
   scheduleTick(world, avatar, motion)
 }
@@ -626,4 +641,6 @@ export function forgetMotion(avatar: WorldAvatar): void {
   motion.updating?.()
   motion.movingTask?.()
   motions.delete(avatar)
+  avatar.velocity = { x: 0, y: 0, z: 0 }
+  setFlags(avatar, 0, AGENT_CROUCHING | AGENT_WALKING)
 }

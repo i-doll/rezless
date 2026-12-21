@@ -767,6 +767,11 @@ export class World {
     this.animate(avatar, state)
   }
 
+  /** @internal Whether the avatar is playing out a sit, stand or teleport landing. */
+  landing(avatar: WorldAvatar): boolean {
+    return this.landings.has(avatar)
+  }
+
   /** @internal Stop the sit, stand or teleport landing the avatar is playing out. */
   cancelLanding(avatar: WorldAvatar): void {
     this.landings.delete(avatar)
@@ -972,7 +977,7 @@ export class World {
       : origin === 'removed' ? [[270, 0, 'Standing']]
       : [[50, 0, 'Standing'], ...origin === 'object' ? walking : []]
     let expected = motion
-    for (const [ms, flags, state] of steps) {
+    for (const [index, [ms, flags, state]] of steps.entries()) {
       const from = expected
       expected = state
       this.clock.scheduleTask(this.presence(avatar), this.clock.now + ms, () => {
@@ -990,6 +995,7 @@ export class World {
         }
         avatar.info = (avatar.info & ~AGENT_WALKING) | flags
         this.animate(avatar, state)
+        if (index === steps.length - 1) this.landings.delete(avatar)
       })
     }
   }
