@@ -5,7 +5,7 @@ import { pauseTargets, resumeTargets } from './builtins/targets.js'
 import { flushDamageEvents } from './builtins/damage.js'
 import { playCollisionSounds, playLandSound } from './builtins/collision.js'
 import { copyMovingState, copyPhysicalMotion, duplicatedPhysical, queueMoving, SELECTION_MS, selectMotion, selectPhysical, setVelocity } from './builtins/motion.js'
-import { LATE_TOUCH_START, LinksetClock, TOUCH_AGAIN, SIM_FRAME_MS, cameUp, type QueuedEvent } from './clock.js'
+import { LATE_TOUCH_START, LinksetClock, TOUCH_AGAIN, SIM_FRAME_MS, cameUp, marksOf, type QueuedEvent } from './clock.js'
 import { Prim } from './prim.js'
 import { deterministicKey } from './keys.js'
 import { restepRezzedShape } from './prim-params.js'
@@ -1712,7 +1712,7 @@ export class Linkset {
         // Queued before it stopped: keep it for when the script runs again. A paused script
         // must not block other scripts' events, so we stash on the script
         // itself rather than holding a slot in the linkset queue.
-        target.parkedEvents.push({ at: next.at, event: next.event, payload: next.payload })
+        target.parkedEvents.push({ at: next.at, event: next.event, payload: next.payload, ...marksOf(next) })
         continue
       }
       // ResetScriptSignal is caught inside `Script.runHandler`; it never

@@ -33,17 +33,33 @@ export interface QueuedEvent {
   readonly raisedAt?: number
   /** The earliest it may run, if after `at`: it comes up at `at` but runs a frame later. */
   readonly notBefore?: number
+  /** On a timer tick: what the scheduler keeps of when it was due. */
+  readonly timer?: TimerMarks
 }
 
-/**
- * On a tick that stands for the later ticks a busy handler held back: when the first of them was
- * due, or Infinity once a trip through inventory means it no longer starts the schedule again.
- * Later ticks still merge into it, also after an llSetTimerEvent call in the busy handler.
- */
-const STANDS_FOR = '__standsFor'
+/** What the scheduler keeps of a queued event apart from its payload, the event's own data. */
+export type EventMarks = Pick<QueuedEvent, 'timer'>
+
+/** The marks `e` carries, without the ones it has none of. */
+export const marksOf = (e: EventMarks): EventMarks => ({ ...(e.timer && { timer: e.timer }) })
+
+/** A timer tick's lag and schedule. A tick waiting in the queue has them changed in place. */
+export interface TimerMarks {
+  /** When a tick that an llSetTimerEvent call queued was due, and the interval it was due on. */
+  due?: number
+  interval?: number
+  /** When it could first have run behind another handler: its lag counts from then. */
+  passedAt?: number
+  /**
+   * On a tick that stands for the later ticks a busy handler held back: when the first of them was
+   * due, or Infinity once a trip through inventory means it no longer starts the schedule again.
+   * Later ticks still merge into it, also after an llSetTimerEvent call in the busy handler.
+   */
+  standsFor?: number
+}
 
 /** Whether `e` is `script`'s tick that stands for the later ticks its busy handler held back. */
-const standsFor = (e: QueuedEvent, script: Script) => e.target === script && e.event === 'timer' && e.payload[STANDS_FOR] !== undefined
+const standsFor = (e: QueuedEvent, script: Script) => e.target === script && e.event === 'timer' && e.timer?.standsFor !== undefined
 
 /** When `e` came up: before it falls due for a prim change a frame late. */
 export const cameUp = (e: QueuedEvent) => e.raisedAt ?? e.at
@@ -109,6 +125,9 @@ export interface Carried {
   /** SLua loses it, unless a second take or detach in the same handler brings it back. */
   readonly lost?: boolean
 }
+
+/** How `schedule` queues an event besides its payload. */
+export type ScheduleFlags = { carried?: Carried | undefined; busy?: boolean; rezzes?: number | undefined } & EventMarks
 
 /** Changes to running state held from the rest of a handler that was busy at a detach; they take no event slot. */
 export const HELD_CONTROL: ReadonlySet<string> = new Set(['__running', '__scriptState'])
@@ -536,10 +555,10 @@ export class LinksetClock {
   private requeueing = false
 
   /** Queue again events that were waiting for a stopped script: they came up before, not now. */
-  scheduleWaiting(target: Script, events: ReadonlyArray<{ event: string; payload: Record<string, unknown> }>): void {
+  scheduleWaiting(target: Script, events: ReadonlyArray<{ event: string; payload: Record<string, unknown> } & EventMarks>): void {
     this.requeueing = true
     try {
-      for (const e of events) this.schedule(target, this.now, e.event, e.payload)
+      for (const e of events) this.schedule(target, this.now, e.event, e.payload, undefined, this.now, marksOf(e))
     } finally {
       this.requeueing = false
     }
@@ -554,7 +573,7 @@ export class LinksetClock {
    * that was waiting, with what `heldBack` said of it. An event judged at `at` that falls due
    * later, at `dueAt`, keeps what it was judged then.
    */
-  schedule(target: Script, at: number, event: string, payload: Record<string, unknown> = {}, held?: boolean, dueAt = at, { carried, busy: keptBusy = false, rezzes }: { carried?: Carried | undefined; busy?: boolean; rezzes?: number | undefined } = {}): void {
+  schedule(target: Script, at: number, event: string, payload: Record<string, unknown> = {}, held?: boolean, dueAt = at, { carried, busy: keptBusy = false, rezzes, ...marks }: ScheduleFlags = {}): void {
     // Events raised inside a handler run at least one frame later; control events aren't script events except changed aliases.
     const raised = !event.startsWith('__') || CHANGED_EVENTS.has(event)
     const notBefore = held === undefined && !this.requeueing && this.handlersRunning > 0 && raised ? this.now + SIM_FRAME_MS : 0
@@ -582,7 +601,7 @@ export class LinksetClock {
     }
     held &&= HELD_ORDER.has(event)
     if (dueAt > at) held ??= false
-    const queued: QueuedEvent = { at: dueAt, ...(dueAt > at && { raisedAt: at }), ...(notBefore > dueAt && { notBefore }), target, event, payload, ...(held !== undefined && { held }), ...((target.busy && at <= Math.max(wakeAt ?? 0, this.now) || held && busy || !!carried || keptBusy) && { busy: true }), ...(carried && { carried }), ...(rezzes && { rezzes }) }
+    const queued: QueuedEvent = { at: dueAt, ...(dueAt > at && { raisedAt: at }), ...(notBefore > dueAt && { notBefore }), target, event, payload, ...(held !== undefined && { held }), ...((target.busy && at <= Math.max(wakeAt ?? 0, this.now) || held && busy || !!carried || keptBusy) && { busy: true }), ...(carried && { carried }), ...(rezzes && { rezzes }), ...marksOf(marks) }
     // A game_control press overwrites an earlier waiting input from the same handler's sleep, while busy-held input keeps its slot.
     if (held && event === 'game_control') {
       const since = target.handlerStartedAt
@@ -869,7 +888,7 @@ export class LinksetClock {
       const later = this.queue.find((e) => standsFor(e, ticking!))
       const waits = this.queue.some((e) => e.target === ticking && e.event === 'timer')
       this.purgeWhere((e) => e === later)
-      this.schedule(ticking, tickAt, 'timer', waits ? { [STANDS_FOR]: later?.payload[STANDS_FOR] ?? ticking.clockView.timerNextFireMs } : {})
+      this.schedule(ticking, tickAt, 'timer', {}, undefined, tickAt, waits ? { timer: { standsFor: later?.timer?.standsFor ?? ticking.clockView.timerNextFireMs } } : {})
       ticking.clockView.timerFired(tickAt)
       return 'task'
     }
@@ -906,24 +925,24 @@ export class LinksetClock {
       const ev = this.queue[bestIdx]!
       this.queue.splice(bestIdx, 1)
       const at = Math.max(bestAt, this.now)
-      const due = ev.payload['__due']
+      const due = ev.timer?.due
       const tv = ev.target.clockView
-      if (ev.event === 'timer' && typeof due === 'number') {
-        const passed = ev.payload['__passedAt']
-        const interval = ev.payload['__interval']
+      if (ev.event === 'timer' && due !== undefined) {
+        const passed = ev.timer!.passedAt
+        const interval = ev.timer!.interval
         // A held tick pushed past more than one full interval by a call resets its lag to 0.
-        const once = typeof interval !== 'number' || due + interval > at
-        tv.timerLate(once ? (typeof passed === 'number' ? passed : Math.min(at, bestWaited)) - due : 0)
+        const once = interval === undefined || due + interval > at
+        tv.timerLate(once ? (passed ?? Math.min(at, bestWaited)) - due : 0)
       } else {
         // Coalesced busy ticks overdue by >= 1 interval restart the schedule from when the placeholder runs; within an interval keep schedule.
-        const first = ev.event === 'timer' ? ev.payload[STANDS_FOR] : undefined
-        if (typeof first === 'number' && first + tv.timerIntervalMs <= at + 1e-6) tv.timerRestarted(at)
+        const first = ev.event === 'timer' ? ev.timer?.standsFor : undefined
+        if (first !== undefined && first + tv.timerIntervalMs <= at + 1e-6) tv.timerRestarted(at)
         // A tick that waited behind another handler keeps its lag from when that handler started.
         const started = Math.min(at, bestWaited)
         if (tv.timerIntervalMs > 0 && tv.timerNextFireMs <= bestAt) tv.timerPassedAt ??= Math.max(started, tv.timerNextFireMs)
         for (const e of this.queue) {
-          const tickDue = e.payload['__due']
-          if (e.target === ev.target && e.event === 'timer' && typeof tickDue === 'number' && e.at <= bestAt) e.payload['__passedAt'] ??= Math.max(started, tickDue)
+          const tick = e.timer
+          if (e.target === ev.target && e.event === 'timer' && tick?.due !== undefined && e.at <= bestAt) tick.passedAt ??= Math.max(started, tick.due)
         }
       }
       return bestAt > ev.at ? { ...ev, at: bestAt } : ev
@@ -1027,8 +1046,8 @@ export class LinksetClock {
     const loses = script.losesNewClickTouch(since)
     const waited = loses ? all.filter((e) => !(e.event === 'touch' && e.payload[TOUCH_AGAIN])) : all
     // One that falls due later keeps its place in time and is not held back by a later handler.
-    const plain = ({ at, target, event, payload }: QueuedEvent): QueuedEvent =>
-      ({ at, target, event, payload, ...(at > this.now && { held: false, raisedAt: this.now }) })
+    const plain = (e: QueuedEvent): QueuedEvent =>
+      ({ at: e.at, target: e.target, event: e.event, payload: e.payload, ...marksOf(e), ...(e.at > this.now && { held: false, raisedAt: this.now }) })
     const raised = waited.filter((e) => queued && !queued.has(e))
     const early = waited.filter((e) => !raised.includes(e))
     const carried = carriedRezzes(early.filter((e) => this.heldBack(e, since)))
@@ -1164,8 +1183,8 @@ export class LinksetClock {
     // The contact goes on past the wake when no end of it was held.
     const open = !merged.some((e) => e.event === 'land_collision_end' && !e.payload[REOPENED])
     const kept = merged.filter((e) => !e.payload[REOPENED])
-    const held = kept.map(({ at, target, event, payload }): QueuedEvent => ({ at, target, event, held: false, ...(at > this.now && { raisedAt: this.now }),
-      payload: LAND_EVENTS.has(event) ? { ...payload, __here: true } : payload }))
+    const held = kept.map((e): QueuedEvent => ({ at: e.at, target: e.target, event: e.event, held: false, ...(e.at > this.now && { raisedAt: this.now }),
+      payload: LAND_EVENTS.has(e.event) ? { ...e.payload, __here: true } : e.payload, ...marksOf(e) }))
     const carriedAs = new Map(held.flatMap((e, i) => kept[i]!.carried ? [[e, kept[i]!.carried!] as const] : []))
     // Carried touch events (excluding held-back clicks) run right after on_rez in arrival order.
     const first = held.filter((e) => carriedAs.has(e) && !carriedAs.get(e)!.behind)
@@ -1401,7 +1420,7 @@ export class ScriptClockView {
   }
 
   /** Schedule a one-shot event on this script. */
-  schedule(at: number, event: string, payload: Record<string, unknown> = {}, held?: boolean, flags: { carried?: Carried | undefined; busy?: boolean; rezzes?: number | undefined } = {}): void {
+  schedule(at: number, event: string, payload: Record<string, unknown> = {}, held?: boolean, flags: ScheduleFlags = {}): void {
     this.linksetClock.schedule(this.self(), at, event, payload, held, at, flags)
   }
 
@@ -1545,8 +1564,8 @@ export class ScriptClockView {
     // Pending unfollowed tick still fires and sets lag; ticks following a caught-up tick skip once restarted.
     if (this.timerIntervalMs > 0 && this.timerNextFireMs <= this.now && this.timerLateDueMs === undefined && !this.followsOwed) {
       // Its due time is bookkeeping: a copy in inventory drops it, and with it the lag.
-      const passed = this.timerPassedAt === undefined ? {} : { __passedAt: this.timerPassedAt }
-      this.schedule(this.timerNextFireMs, 'timer', { __due: this.timerNextFireMs, __interval: this.timerIntervalMs, ...passed })
+      const passed = this.timerPassedAt === undefined ? {} : { passedAt: this.timerPassedAt }
+      this.schedule(this.timerNextFireMs, 'timer', {}, undefined, { timer: { due: this.timerNextFireMs, interval: this.timerIntervalMs, ...passed } })
     }
     this.followsOwed = false
     this.timerIntervalMs = intervalMs
@@ -1635,11 +1654,12 @@ export class ScriptClockView {
     this.owedWhileStopped = false
     this.owedSetDueMs = undefined
     for (const e of this.linksetClock.pendingEvents()) {
-      if (e.target === this.self() && e.event === 'timer') {
-        delete e.payload['__due']
-        delete e.payload['__passedAt']
-        delete e.payload['__interval']
-        if (e.payload[STANDS_FOR] !== undefined) e.payload[STANDS_FOR] = Infinity
+      const tick = e.timer
+      if (e.target === this.self() && e.event === 'timer' && tick) {
+        delete tick.due
+        delete tick.passedAt
+        delete tick.interval
+        if (tick.standsFor !== undefined) tick.standsFor = Infinity
       }
     }
   }
@@ -1648,10 +1668,11 @@ export class ScriptClockView {
   pauseFor(ms: number): void {
     this.timeReferenceMs += ms
     for (const e of this.linksetClock.pendingEvents()) {
-      if (e.target !== this.self() || e.event !== 'timer') continue
-      for (const stamp of ['__due', '__passedAt', STANDS_FOR]) {
-        const at = e.payload[stamp]
-        if (typeof at === 'number' && Number.isFinite(at)) e.payload[stamp] = at + ms
+      const tick = e.timer
+      if (e.target !== this.self() || e.event !== 'timer' || !tick) continue
+      for (const stamp of ['due', 'passedAt', 'standsFor'] as const) {
+        const at = tick[stamp]
+        if (at !== undefined && Number.isFinite(at)) tick[stamp] = at + ms
       }
     }
     if (this.timerIntervalMs <= 0) return

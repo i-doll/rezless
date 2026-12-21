@@ -54,7 +54,7 @@ import type { CoverageAs, CoverageReport } from './coverage.js'
 import type { EvalResult, LslType, LslValue } from './values/types.js'
 import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
-import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, TOUCH_AGAIN, cameUp, toMicroseconds } from './clock.js'
+import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, TOUCH_AGAIN, cameUp, marksOf, toMicroseconds, type EventMarks } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
 import { Linkset, forgetHeldTouches, losesNewClickTouch, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, carrySpin, type HeldTouch } from './linkset.js'
 import { Prim } from './prim.js'
@@ -257,7 +257,7 @@ export class Script {
   /** Input that waited through a state change into a state with no game_control handler. */
   private waitingGameControl: Record<string, unknown> | undefined
   /** Events that were already queued when the script stopped; delivered when it runs again. */
-  readonly parkedEvents: Array<{ at: number; event: string; payload: Record<string, unknown> }> = []
+  readonly parkedEvents: Array<{ at: number; event: string; payload: Record<string, unknown> } & EventMarks> = []
   /** llGetStartParameter: the linkset's start parameter until the script resets, then 0. */
   startParameter: number
   /** The script's own memoryLimit, or its world's when it has none; unset outside a world. */
@@ -1456,7 +1456,7 @@ export class Script {
       const carried = e.at > this.now ? undefined
         : ended ? { late: false, takesIn: false, behind: false, detached }
         : carriedTouch(e, before, detached, lostInSlua(this, e, before))
-      clock.schedule(this, at, e.event, payload, e.at <= this.now ? !!carried || clock.heldBack(e, this.task?.startedAt) : undefined, at, { carried, busy: keepsBusy(e, before), rezzes: before && e.at <= this.now ? (e.rezzes ?? 0) + 1 : undefined })
+      clock.schedule(this, at, e.event, payload, e.at <= this.now ? !!carried || clock.heldBack(e, this.task?.startedAt) : undefined, at, { carried, busy: keepsBusy(e, before), rezzes: before && e.at <= this.now ? (e.rezzes ?? 0) + 1 : undefined, ...marksOf(e) })
     }
     if (room > 0 && rezzed) this.clockView.schedule(this.now, 'on_rez', { start_param: this.startParameter })
     // Seated copies raise CHANGED_LINK after on_rez (coalescing repeated takes and combining with CHANGED_OWNER).
