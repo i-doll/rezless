@@ -16,6 +16,7 @@ const OWNER = '00000000-0000-4000-8000-000000000981'
 const SLEEP = 'f2bed5f9-9d44-39af-b0cd-257b2a17fe40'
 const DANCE1 = 'b68a3d7c-de9e-fc87-eec8-543d787e5b0d'
 const STAND = '2408fe9e-df1d-1d7d-f4ff-1384fa7b350f'
+const WALK = '6ed24bd8-91aa-4b12-ccc7-c97c857ab4e0'
 
 const LSL = `
 list got;
@@ -62,7 +63,7 @@ async function fixture() {
   const send = (script: Script, m: string) => script.fire('link_message', { sender_num: 0, num: 0, str: m, id: OWNER })
   const playing = () => logger.getPlayingAnimations(OWNER)
   const wait = (ms: number) => logger.linkset.advanceTime(ms)
-  return { world, avatar, object, send, playing, wait }
+  return { world, avatar, logger, object, send, playing, wait }
 }
 
 describe('animations a worn object started', () => {
@@ -183,6 +184,19 @@ describe('animations a worn object started', () => {
     expect(f.playing()).toContain(SLEEP)
   })
 
+  it('leave an animation that stopped by itself and another object started again', async () => {
+    const f = await fixture()
+    const a = await f.object({ point: 5 })
+    const b = await f.object({ point: 6 })
+    f.send(a.script, 'stand')
+    f.logger.setAnimationState(OWNER, 'Walking')
+    f.send(b.script, 'stand')
+    f.wait(100)
+    a.linkset.detachFromAvatar()
+    f.wait(1000)
+    expect(f.playing()).toEqual([STAND, WALK].sort())
+  })
+
   // In-world: after a logout and login the worn probes attached again with their permissions,
   // and llGetAnimationList no longer held what they had started (LSL and SLua, two runs).
   it('are gone after the wearer logs off and on', async () => {
@@ -219,6 +233,31 @@ describe('animations a rezzed object started', () => {
     expect(f.world.attemptAvatarTake(f.avatar, linkset.prims[0]!).status).toBe('taken')
     f.wait(1000)
     expect(f.playing()).toEqual([STAND])
+  })
+
+  it('stop when the object it was linked into dies', async () => {
+    const f = await fixture()
+    const a = await f.object()
+    const b = await f.object()
+    f.send(a.script, 'sleep')
+    f.wait(100)
+    b.linkset.absorb(a.linkset)
+    f.send(b.script, 'die')
+    f.wait(1000)
+    expect(f.playing()).toEqual([STAND])
+  })
+
+  it('keep playing when the root it was unlinked from dies', async () => {
+    const f = await fixture()
+    const a = await f.object()
+    const b = await f.object()
+    f.send(a.script, 'sleep')
+    f.wait(100)
+    b.linkset.absorb(a.linkset)
+    b.linkset.breakOff(a.script.host)
+    f.send(b.script, 'die')
+    f.wait(1000)
+    expect(f.playing()).toContain(SLEEP)
   })
 
   // In-world: the owner teleported about 1970 m away inside the region and back; sleep stayed

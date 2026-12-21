@@ -1,5 +1,6 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
 import type { Linkset } from '../linkset.js'
+import type { Prim } from '../prim.js'
 import { AGENT_FLYING, AGENT_ON_OBJECT, AGENT_SITTING, INVENTORY_ANIMATION, PERMISSION_TRIGGER_ANIMATION, PERMISSION_OVERRIDE_ANIMATIONS } from '../generated/constants.js'
 import { uniformList } from '../values/list-types.js'
 import { sayError, sayOwnerError } from './debug.js'
@@ -241,12 +242,15 @@ function permissionAvatar(ctx: CallContext): AvatarAnimations {
 // after it detached, died or was taken, whichever object started them last (Aditi, 2026-12-21).
 const SOURCE_GONE_MS = 250
 
-/** The objects whose scripts started each animation an avatar plays. */
-const sourcesOf = new WeakMap<AvatarAnimations, Map<string, Set<Linkset>>>()
+/** The prims whose scripts started each animation an avatar plays. They move with a link or unlink. */
+const sourcesOf = new WeakMap<AvatarAnimations, Map<string, Set<Prim>>>()
 
 function noteSource(ctx: CallContext, key: string, started: boolean): void {
-  const sources = getOrInit(sourcesOf, permissionAvatar(ctx), () => new Map<string, Set<Linkset>>())
-  if (started) getOrInit(sources, key, () => new Set()).add(ctx.linkset)
+  const avatar = permissionAvatar(ctx)
+  const sources = getOrInit(sourcesOf, avatar, () => new Map<string, Set<Prim>>())
+  // A start of an animation that no longer plays forgets who started it before.
+  if (started && !avatar.playing.has(key)) sources.delete(key)
+  if (started) getOrInit(sources, key, () => new Set()).add(ctx.prim)
   else sources.delete(key)
 }
 
@@ -255,17 +259,21 @@ function noteSource(ctx: CallContext, key: string, started: boolean): void {
  * unless it starts one of them again in the meantime.
  */
 export function stopAnimationsFrom(linkset: Linkset): void {
+  const prims = [...linkset.prims]
   const started: Array<[AvatarAnimations, string]> = []
   for (const avatars of avatarsByClock.get(linkset.clock)?.values() ?? []) {
     for (const avatar of avatars.values()) {
-      for (const [key, from] of sourcesOf.get(avatar) ?? []) if (from.delete(linkset)) started.push([avatar, key])
+      for (const [key, from] of sourcesOf.get(avatar) ?? []) {
+        if (prims.filter(prim => from.delete(prim)).length) started.push([avatar, key])
+      }
     }
   }
   if (!started.length) return
   linkset.clock.scheduleTask({ dead: false }, linkset.clock.now + SOURCE_GONE_MS, () => {
     for (const [avatar, key] of started) {
       const sources = sourcesOf.get(avatar)!
-      if (sources.get(key)?.has(linkset)) continue
+      const from = sources.get(key)
+      if (from && prims.some(prim => from.has(prim))) continue
       sources.delete(key)
       if (key !== defaultAnimation(avatar)) avatar.playing.delete(key)
     }
