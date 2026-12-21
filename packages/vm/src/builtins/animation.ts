@@ -294,15 +294,16 @@ function noteSource(ctx: CallContext, key: string, started: boolean): void {
     sources.delete(key)
     return
   }
-  // A start of an animation that no longer plays forgets who started it before.
+  // A start of an animation that no longer plays forgets who started it before. Every start makes
+  // a new record, so a stop a detach left pending before it doesn't apply.
   expire(ctx.state.animations, avatar)
-  if (!avatar.playing.has(key)) sources.delete(key)
-  getOrInit(sources, key, () => new Set()).add(ctx.prim)
+  const before = avatar.playing.has(key) ? sources.get(key) ?? [] : []
+  sources.set(key, new Set([...before, ctx.prim]))
 }
 
 /**
  * @internal `linkset` has detached or gone: the animations its scripts started stop shortly after,
- * unless it starts one of them again in the meantime.
+ * unless a script starts or stops one of them in the meantime.
  */
 export function stopAnimationsFrom(linkset: Linkset): void {
   const prims = [...linkset.prims]
@@ -318,8 +319,8 @@ export function stopAnimationsFrom(linkset: Linkset): void {
   linkset.clock.scheduleTask({ dead: false }, linkset.clock.now + SOURCE_GONE_MS, () => {
     for (const [avatar, key, from] of started) {
       const sources = sourcesOf.get(avatar)!
-      // A stop since, or a start by this object again, leaves the playback to its new sources.
-      if (sources.get(key) !== from || prims.some(prim => from.has(prim))) continue
+      // A stop or a start since leaves the playback to its new sources.
+      if (sources.get(key) !== from) continue
       sources.delete(key)
       if (key === defaultAnimation(avatar)) continue
       avatar.playing.delete(key)

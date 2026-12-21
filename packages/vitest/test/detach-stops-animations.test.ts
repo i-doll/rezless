@@ -199,6 +199,23 @@ describe('animations a worn object started', () => {
     expect(f.playing()).toEqual([STAND, WALK].sort())
   })
 
+  it('stop 250 ms after the last of two quick detaches when the object started it again in between', async () => {
+    const f = await fixture()
+    const { linkset, script } = await f.object({ point: 6 })
+    f.send(script, 'sleep')
+    f.wait(100)
+    linkset.detachFromAvatar()
+    f.wait(50)
+    linkset.attachToAvatar(OWNER, 6)
+    f.wait(50)
+    f.send(script, 'sleep')
+    linkset.detachFromAvatar()
+    f.wait(200)
+    expect(f.playing()).toContain(SLEEP)
+    f.wait(100)
+    expect(f.playing()).not.toContain(SLEEP)
+  })
+
   it('leave an animation another object stopped and started again before they stop', async () => {
     const f = await fixture()
     const a = await f.object({ point: 5 })
