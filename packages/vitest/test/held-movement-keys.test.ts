@@ -947,6 +947,44 @@ describe('held keys and other inputs', () => {
     expect(f.avatar.info & AGENT_FLYING).toBe(AGENT_FLYING)
   })
 
+  it('gets ready to jump once a script lets go of the up key it took', async () => {
+    const f = await fixture({ passOn: false })
+    f.hold('up')
+    f.at(1000)
+    expect(f.read().anim).toBe('Standing')
+    f.tell('release')
+    f.at(1100)
+    expect(f.read().anim).toBe('PreJumping')
+  })
+
+  // In-world (control-input): with accept FALSE and pass_on FALSE the controls left out of
+  // llTakeControls stopped moving the avatar and the ones named in it still moved it.
+  it('blocks the controls a script left out when it takes them with accept FALSE and pass_on FALSE', async () => {
+    const f = await fixture()
+    const take = await loadLinkset({ world: f.world, region: 'home', owner: OWNER, position: v(100, 101, GROUND), prims: [{ scripts: [{ name: 'take', source: { source: `default { state_entry() { llRequestPermissions(llGetOwner(), PERMISSION_TAKE_CONTROLS); } run_time_permissions(integer p) { llTakeControls(${CONTROL_FWD}, FALSE, FALSE); } }` } }] }] })
+    take.linkset.attachToAvatar(OWNER, 2)
+    take.scripts.take!.start()
+    take.linkset.advanceTime(100)
+    f.hold('back')
+    f.after(500)
+    expect(f.avatar.position.x).toBe(100)
+    f.release()
+    f.hold('forward')
+    f.after(500)
+    expect(f.avatar.position.x).toBeGreaterThan(101)
+  })
+
+  it('keeps a flyer above the terrain it flies over', async () => {
+    const f = await fixture({ ground: (x: number) => 22 + x / 2, position: v(100, 100, 72.975) })
+    f.world.setFlying(f.avatar, true)
+    f.after(1500)
+    f.hold('forward', 'down')
+    for (let i = 0; i < 20; ++i) {
+      f.after(50)
+      expect(f.avatar.position.z).toBeGreaterThanOrEqual(22 + f.avatar.position.x / 2 + 0.975 - 1e-6)
+    }
+  })
+
   it('turns once a script lets go of the turning keys it took', async () => {
     const f = await fixture({ passOn: false })
     f.hold('turnLeft')

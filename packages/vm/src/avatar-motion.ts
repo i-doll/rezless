@@ -116,6 +116,8 @@ interface Motion {
   grounded: number | null
   /** Whether this pre-jump already tried to fly. */
   flyTried: boolean
+  /** Whether up reached the avatar in the last frame, so up that starts reaching it counts as a press. */
+  upHeld: boolean
 }
 
 const motions = new WeakMap<WorldAvatar, Motion>()
@@ -126,7 +128,7 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
     motion = {
       keys: new Set(), pressed: new Set(), phase: 'idle', since: now, velocity: { x: 0, y: 0, z: 0 }, floor: null,
       stopFrom: { x: 0, y: 0, z: 0 }, crouchMoving: null, ticking: null, updating: null, moving: false, announced: false, movingTask: null, at: now,
-      turns: [], turnShown: false, rotating: false, grounded: null, flyTried: false,
+      turns: [], turnShown: false, rotating: false, grounded: null, flyTried: false, upHeld: false,
     }
     motions.set(avatar, motion)
   }
@@ -212,7 +214,8 @@ function blockedKeys(world: World, avatar: WorldAvatar): number {
   let blocked = 0
   for (const script of controllers(world, avatar)) {
     const taken = script.controls
-    if (taken && !taken.passOn) blocked |= taken.controls
+    // With accept FALSE, pass_on FALSE takes every control the script did not name.
+    if (taken && !taken.passOn) blocked |= taken.accept ? taken.controls : ~taken.controls
   }
   return blocked
 }
@@ -338,10 +341,12 @@ function step(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
     motion.turnShown = false
     motion.rotating = false
     // Up held through the sit gets ready to jump once the avatar stands.
-    if (motion.keys.has('up')) motion.pressed.add('up')
+    motion.upHeld = false
     settle(world, avatar, motion)
     return
   }
+  if (keys.has('up') && !motion.upHeld) pressed.add('up')
+  motion.upHeld = keys.has('up')
   if (avatar.info & AGENT_FLYING) fly(world, avatar, motion, keys, dt)
   else walk(world, avatar, motion, keys, pressed, dt)
   turn(world, avatar, motion, dt)
@@ -535,7 +540,10 @@ function fly(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Moveme
   if (!steering && Math.hypot(vx, vy) < REST_SPEED) { vx = 0; vy = 0 }
   let vz: number
   let dz: number
-  const ground = world.floorHeight(avatar.region, avatar.position)
+  const p = avatar.position
+  const ground = world.floorHeight(avatar.region, {
+    x: Math.min(255.999, Math.max(0, p.x + (v.x + vx) / 2 * dt)), y: Math.min(255.999, Math.max(0, p.y + (v.y + vy) / 2 * dt)), z: p.z,
+  })
   if (motion.phase === 'takeOff' && !up && !down) {
     const base = motion.floor ?? avatar.position.z
     const t = elapsed(world, motion) / 1000
@@ -641,7 +649,7 @@ export function stopMotion(world: World, avatar: WorldAvatar): void {
   motion.turnShown = false
   motion.rotating = false
   // Up still held gets ready to jump again, and may fly.
-  if (motion.keys.has('up')) motion.pressed.add('up')
+  motion.upHeld = false
   settle(world, avatar, motion)
   scheduleTick(world, avatar, motion)
 }
