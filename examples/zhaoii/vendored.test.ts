@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const vendorDir = new URL('./zhaoii/', import.meta.url)
@@ -38,7 +40,7 @@ describe('vendored ZHAOII files match SVN r4 byte for byte', () => {
   it('holds no other files', () => {
     const found = readdirSync(vendorDir, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
-      .map((entry) => `${entry.parentPath}/${entry.name}`.slice(vendorDir.pathname.length - 1).replace(/^\/+/, ''))
+      .map((entry) => relative(fileURLToPath(vendorDir), join(entry.parentPath, entry.name)))
     expect(found.sort()).toEqual([...Object.keys(hashes), ...ownFiles].sort())
   })
 })
