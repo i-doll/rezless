@@ -75,20 +75,6 @@ instead of fitting latencies measured in-world.
 Each comment starting `In-world:` names the case in a run of this HUD on the
 Aditi test grid and says what Second Life did.
 
-## Known differences
-
-Two tests are marked `it.fails` because rezless differs from Second Life. Each
-passes again once the issue is fixed, and the marker is then removed:
-
-- [#981](https://github.com/i-doll/rezless/issues/981): detaching the HUD does
-  not stop the animations its scripts started. Second Life stops them.
-- [#982](https://github.com/i-doll/rezless/issues/982): releasing a back-walk
-  does not read Turning Left before Standing. Second Life does.
-
-[#980](https://github.com/i-doll/rezless/issues/980): one-shot animations such as
-clap never expire in rezless. The tests avoid it by asserting that an override
-starts and that the previous one was stopped, never that a one-shot has ended.
-
 ## Left out
 
 A crouch-walk case for ZHAOII's low-speed hack is not included. Second Life

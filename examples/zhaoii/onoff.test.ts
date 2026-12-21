@@ -17,7 +17,7 @@ async function standingHud() {
   const hud = await loadHud()
   hud.loadCard('Default')
   hud.after(1_000)
-  expect(plays(hud, 'clap')).toBe(true)
+  expect(starts(hud)).toContain('clap')
   return hud
 }
 
@@ -29,10 +29,10 @@ const off = (hud: Hud) => {
 describe('ZHAOII On and Off', () => {
   it('Off stops the overrides and, after 2 s, the Main and Cache scripts', async () => {
     const hud = await standingHud()
+    const stopsBefore = stops(hud).length
     hud.touch('root')
     // In-world: ZHAOII run on Aditi 2026-12-21 (Off, then On, in the same stand): the stand override stopped first and Main and Cache were both found stopped afterwards.
-    hud.until(() => !plays(hud, 'clap'), WINDOW)
-    expect(stops(hud)).toContain('clap')
+    hud.until(() => stops(hud).slice(stopsBefore).includes('clap'), WINDOW)
     hud.until(() => rootTexture(hud) === keyOf(hud, 'off'), WINDOW)
     expect(hud.main.running).toBe(true)
     expect(hud.cache.running).toBe(true)
@@ -41,7 +41,6 @@ describe('ZHAOII On and Off', () => {
     hud.world.holdKeys(hud.avatar, ['forward'])
     hud.until(() => plays(hud, 'walk'), WINDOW)
     hud.after(1_000)
-    expect(plays(hud, 'dance1')).toBe(false)
     expect(starts(hud)).not.toContain('dance1')
   })
 

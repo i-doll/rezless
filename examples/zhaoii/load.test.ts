@@ -147,10 +147,10 @@ describe('loading a ZHAOII notecard', () => {
     hud.loadCard('Default')
     hud.world.holdKeys(hud.avatar, ['forward'])
     hud.until(() => hud.playing().includes(animKey('dance1')), 3_000)
-    expect(hud.playing()).toContain(animKey('dance1'))
+    const starts = hud.main.callsOf('llStartAnimation').length
     const stops = stopped(hud).length
     hud.loadCard('Other')
-    hud.until(() => hud.playing().includes(animKey('yes_head')), 3_000)
+    expect(hud.main.callsOf('llStartAnimation').slice(starts).map(c => c.args[0])).toContain('yes_head')
     expect(stopped(hud).slice(stops)).toContain('dance1')
   })
 

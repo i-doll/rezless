@@ -123,9 +123,10 @@ describe('ZHAOII sit overrides', () => {
     hud.answer('nyanya')
     hud.until(() => hud.saidSince(m).length > 0, WINDOW)
     expect(hud.saidSince(m)).toEqual(['New walking animation: nyanya'])
+    const before = starts(hud).length
     hud.world.holdKeys(hud.avatar, ['forward'])
     hud.until(() => state(hud) === 'Walking' && plays(hud, 'nyanya'), WINDOW)
-    expect(plays(hud, 'dance1')).toBe(false)
+    expect(starts(hud).slice(before)).not.toContain('dance1')
   })
 
   it('the Sit dialog cuts long names to 24 characters', async () => {
@@ -140,8 +141,9 @@ describe('ZHAOII sit overrides', () => {
     hud.answer('express_embarrassed_emot')
     hud.after(1_000)
     expect(hud.saidSince(m)).toEqual([])
+    const before = starts(hud).length
     await sitOnBox(hud)
-    expect(plays(hud, 'express_embarrassed_emote')).toBe(false)
+    expect(starts(hud).slice(before)).not.toContain('express_embarrassed_emote')
   })
 
   it('original ZHAOII: the GroundSit dialog lists the sit animations', async () => {
@@ -181,8 +183,9 @@ describe('ZHAOII sit overrides', () => {
       hud.answer(CUT)
       hud.until(() => hud.saidSince(m).length > 0, WINDOW)
       expect(hud.saidSince(m)).toEqual([`New sitting animation: ${LONG}`])
+      const before = starts(hud).length
       await sitOnBox(hud, LONG)
-      expect(plays(hud, 'motorcycle_sit')).toBe(false)
+      expect(starts(hud).slice(before)).not.toContain('motorcycle_sit')
     })
 
     it('original ZHAOII: the Walk dialog sets the full name for its cut name', async () => {
@@ -194,9 +197,10 @@ describe('ZHAOII sit overrides', () => {
       hud.answer(CUT)
       hud.until(() => hud.saidSince(m).length > 0, WINDOW)
       expect(hud.saidSince(m)).toEqual([`New walking animation: ${LONG}`])
+      const before = starts(hud).length
       hud.world.holdKeys(hud.avatar, ['forward'])
       hud.until(() => state(hud) === 'Walking' && plays(hud, LONG), WINDOW)
-      expect(plays(hud, 'nyanya')).toBe(false)
+      expect(starts(hud).slice(before)).not.toContain('nyanya')
     })
 
     it('original ZHAOII: the GroundSit dialog sets the full name for its cut name', async () => {

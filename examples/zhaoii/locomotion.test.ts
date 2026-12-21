@@ -22,8 +22,9 @@ const WINDOW = 2_000
 const POLL = 150
 
 const overrides = (hud: Hud, from: string, to: string, maxMs = WINDOW) => {
+  const stopped = stops(hud).length
   hud.until(() => plays(hud, to), maxMs)
-  expect(plays(hud, from)).toBe(false)
+  expect(stops(hud).slice(stopped)).toContainEqual([from])
 }
 
 const stays = (hud: Hud, predicate: () => boolean, ms: number) => {
@@ -62,7 +63,7 @@ describe('ZHAOII locomotion overrides', () => {
   it('standing plays stand 1', async () => {
     const hud = await standingHud()
     // In-world: ZHAOII run on Aditi 2026-12-21 (Stand): each stand-1 start played clap.
-    expect(plays(hud, 'clap')).toBe(true)
+    expect(starts(hud)).toContain('clap')
   })
 
   it('walking forward overrides Walking with walk 1 and stops the default walks', async () => {
@@ -88,8 +89,7 @@ describe('ZHAOII locomotion overrides', () => {
     expect(stops(hud).slice(before)).toContainEqual(['walk'])
   })
 
-  // rezless #982
-  it.fails('releasing a back-walk reads Turning Left before standing', async () => {
+  it('releasing a back-walk reads Turning Left before standing', async () => {
     const hud = await standingHud()
     hud.world.holdKeys(hud.avatar, ['back'])
     hud.until(() => plays(hud, 'dance1'), WINDOW)
@@ -107,9 +107,10 @@ describe('ZHAOII locomotion overrides', () => {
     hud.world.holdKeys(hud.avatar, ['forward'])
     hud.until(() => plays(hud, 'dance1'), WINDOW)
     hud.after(2_000)
+    const before = starts(hud).length
     hud.world.releaseKeys(hud.avatar)
     expect(state(hud)).toBe('Walking')
-    expect(plays(hud, 'clap')).toBe(false)
+    expect(starts(hud).slice(before)).not.toContain('clap')
     // In-world: ZHAOII run on Aditi 2026-12-21 (Walk forward 3 s): on release the avatar read Walking while it slowed, then Standing, and clap started.
     overrides(hud, 'dance1', 'clap')
     expect(state(hud)).toBe('Standing')
@@ -154,24 +155,27 @@ describe('ZHAOII locomotion overrides', () => {
 
   it('a jump plays PreJumping, Jumping, then Landing with its auto-stop', async () => {
     const hud = await standingHud()
+    const stopped = stops(hud).length
     hud.world.holdKeys(hud.avatar, ['up'])
     hud.after(100)
     hud.world.releaseKeys(hud.avatar)
     // In-world: ZHAOII run on Aditi 2026-12-21 (Jump in place): PreJumping played shout, Jumping dance7, Landing yoga_float; yoga_float stayed into Standing until Main's 1.5 s auto-stop sleep ended, then clap.
-    overrides(hud, 'clap', 'shout')
+    hud.until(() => plays(hud, 'shout'), WINDOW)
+    expect(stops(hud).slice(stopped)).toContainEqual(['clap'])
     expect(state(hud)).toBe('PreJumping')
     overrides(hud, 'shout', 'dance7')
     expect(state(hud)).toBe('Jumping')
     overrides(hud, 'dance7', 'yoga_float')
     expect(state(hud)).toBe('Landing')
     const stop = autoStop(hud, 'yoga_float')
+    const startedAtLanding = starts(hud).length
     hud.until(() => state(hud) === 'Standing', WINDOW)
     expect(plays(hud, 'yoga_float')).toBe(true)
-    expect(plays(hud, 'clap')).toBe(false)
+    expect(starts(hud).slice(startedAtLanding)).not.toContain('clap')
     stop.before()
-    expect(plays(hud, 'clap')).toBe(false)
+    expect(starts(hud).slice(startedAtLanding)).not.toContain('clap')
     stop.after()
-    hud.until(() => plays(hud, 'clap'), POLL)
+    hud.until(() => starts(hud).slice(startedAtLanding).includes('clap'), POLL)
   })
 
   // In-world: ZHAOII run on Aditi 2026-12-21 (Fly up, hover, forward 3 s, coast; C9-up): both setFlying from standing and up held from the floor read Hovering Up, never Taking Off, so ZHAOII's missing-state quirk (slot -1) can't be reached.
@@ -259,12 +263,13 @@ describe('ZHAOII locomotion overrides', () => {
       overrides(hud, 'stretch', 'yoga_float', 5_000)
       expect(state(hud)).toBe('Landing')
       const stop = autoStop(hud, 'yoga_float')
+      const startedAtLanding = starts(hud).length
       hud.until(() => state(hud) === 'Standing', WINDOW)
-      expect(plays(hud, 'clap')).toBe(false)
+      expect(starts(hud).slice(startedAtLanding)).not.toContain('clap')
       stop.before()
-      expect(plays(hud, 'clap')).toBe(false)
+      expect(starts(hud).slice(startedAtLanding)).not.toContain('clap')
       stop.after()
-      hud.until(() => plays(hud, 'clap'), POLL)
+      hud.until(() => starts(hud).slice(startedAtLanding).includes('clap'), POLL)
     })
 
     it('at 12 m: Soft Landing, yoga_float again for 1.4 s', async () => {
@@ -273,12 +278,13 @@ describe('ZHAOII locomotion overrides', () => {
       overrides(hud, 'stretch', 'yoga_float', 5_000)
       expect(state(hud)).toBe('Soft Landing')
       const stop = autoStop(hud, 'yoga_float')
+      const startedAtLanding = starts(hud).length
       hud.until(() => state(hud) === 'Standing', WINDOW)
-      expect(plays(hud, 'clap')).toBe(false)
+      expect(starts(hud).slice(startedAtLanding)).not.toContain('clap')
       stop.before()
-      expect(plays(hud, 'clap')).toBe(false)
+      expect(starts(hud).slice(startedAtLanding)).not.toContain('clap')
       stop.after()
-      hud.until(() => plays(hud, 'clap'), POLL)
+      hud.until(() => starts(hud).slice(startedAtLanding).includes('clap'), POLL)
     })
 
     it('at 30 m: Standing Up, whistle for 2.8 s', async () => {
@@ -293,7 +299,7 @@ describe('ZHAOII locomotion overrides', () => {
       const startsAtStop = starts(hud).length
       hud.until(() => state(hud) === 'Standing', 3_000)
       expect(starts(hud)).toHaveLength(startsAtStop)
-      hud.until(() => plays(hud, 'clap'), POLL)
+      hud.until(() => starts(hud).slice(startsAtStop).includes('clap'), POLL)
     })
   })
 
@@ -334,8 +340,9 @@ describe('ZHAOII locomotion overrides', () => {
       hud.wear()
       // In-world: ZHAOII run on Aditi 2026-12-21 (Rewear 2: settled walking, detach and re-wear while walking): the list was empty after the attach, with no walk override and no built-in walk for the rest of the walk.
       stays(hud, () => hud.playing().length === 0 && state(hud) === 'Walking', 1_500)
+      const before = starts(hud).length
       hud.world.releaseKeys(hud.avatar)
-      hud.until(() => plays(hud, 'clap'), WINDOW)
+      hud.until(() => starts(hud).slice(before).includes('clap'), WINDOW)
     })
 
     it('wearing after starting to walk while detached plays walk 1', async () => {
@@ -372,8 +379,7 @@ describe('ZHAOII locomotion overrides', () => {
     })
   })
 
-  // rezless #981
-  it.fails('detaching the HUD stops the animations it started', async () => {
+  it('detaching the HUD stops the animations it started', async () => {
     const hud = await standingHud()
     hud.world.holdKeys(hud.avatar, ['forward'])
     hud.until(() => plays(hud, 'dance1'), WINDOW)

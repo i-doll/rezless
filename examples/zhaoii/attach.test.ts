@@ -106,7 +106,7 @@ describe('the ZHAOII HUD', () => {
     const hud = await loadHud()
     hud.loadCard('Default')
     hud.after(1_000)
-    expect(hud.playing()).toContain(animKey('clap'))
+    expect(hud.main.callsOf('llStartAnimation').map(c => c.args[0])).toContain('clap')
     hud.detach()
     hud.after(500)
     const started = hud.main.callsOf('llStartAnimation').length

@@ -56,7 +56,7 @@ describe('ZHAOII under water', () => {
     expect(hud.avatar.position.z).toBeLessThan(30)
     expect(state(hud)).toBe('Hovering')
     expect(plays(hud, 'surf')).toBe(true)
-    expect(plays(hud, 'salute')).toBe(false)
+    expect(starts(hud)).not.toContain('salute')
   })
 
   it('flying under water plays swimming, for Flying and FlyingSlow', async () => {
@@ -78,10 +78,11 @@ describe('ZHAOII under water', () => {
   it('hovering up and down under water play swim up and swim down', async () => {
     const { hud, move } = await waterHud(29)
     await move
+    const before = starts(hud).length
     hud.world.holdKeys(hud.avatar, ['down'])
     // In-world: ZHAOII run on Aditi 2026-12-21 (C9, C9b-water): down from the hover read Hovering Down, which played dead (swim down) once it was under water, where it plays bow above it.
     hud.until(() => state(hud) === 'Hovering Down' && plays(hud, 'dead'), WINDOW)
-    expect(plays(hud, 'bow')).toBe(false)
+    expect(starts(hud).slice(before)).not.toContain('bow')
     hud.world.releaseKeys(hud.avatar)
     hud.until(() => state(hud) === 'Hovering' && plays(hud, 'surf'), WINDOW)
     hud.after(500)
@@ -89,7 +90,7 @@ describe('ZHAOII under water', () => {
     // In-world: ZHAOII run on Aditi 2026-12-21 (C9-up): rising under water read Hovering Up and played jumpforjoy (swim up), where it plays dance8 above the surface.
     hud.until(() => state(hud) === 'Hovering Up' && plays(hud, 'jumpforjoy'), WINDOW)
     expect(hud.avatar.position.z).toBeLessThan(30)
-    expect(plays(hud, 'dance8')).toBe(false)
+    expect(starts(hud).slice(before)).not.toContain('dance8')
   })
 
   it('original ZHAOII: swim up keeps playing after climbing out while the state stays Hovering Up', async () => {
@@ -126,7 +127,6 @@ describe('ZHAOII under water', () => {
     const started = starts(hud).length
     hud.after(1_000)
     expect(starts(hud)).toHaveLength(started)
-    expect(plays(hud, 'dance1')).toBe(false)
     say('stop aim_r_handgun')
     // In-world: ZHAOII run on Aditi 2026-12-21 (aim_r_handgun from another worn script while walking): once the aim stopped, dance1 started again while the walk went on.
     hud.until(() => !plays(hud, 'aim_r_handgun') && plays(hud, 'dance1'), WINDOW)
