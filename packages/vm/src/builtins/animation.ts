@@ -1,10 +1,12 @@
 import type { BuiltinImpl, CallContext } from '../runtime.js'
 import type { Linkset } from '../linkset.js'
 import type { Prim } from '../prim.js'
+import { SIM_FRAME_MS } from '../clock.js'
 import { AGENT_FLYING, AGENT_ON_OBJECT, AGENT_SITTING, INVENTORY_ANIMATION, PERMISSION_TRIGGER_ANIMATION, PERMISSION_OVERRIDE_ANIMATIONS } from '../generated/constants.js'
 import { uniformList } from '../values/list-types.js'
 import { sayError, sayOwnerError } from './debug.js'
 import { getOrInit, isKey, sameKey } from './helpers.js'
+import { ONE_SHOT_FRAMES } from './animation-lengths.js'
 
 // 135 of 139 viewer names work as avatar animations (https://wiki.secondlife.com/wiki/Internal_Animations; the 4 *_new names are object-animation only).
 export const BUILT_IN_ANIMATIONS = new Map<string, string>([
@@ -175,21 +177,28 @@ const DEFAULT_ANIMATIONS = {
 
 export type AnimationState = keyof typeof DEFAULT_ANIMATIONS
 
+const ONE_SHOT_MS = new Map([...ONE_SHOT_FRAMES].map(([name, frames]) => [BUILT_IN_ANIMATIONS.get(name)!, frames * SIM_FRAME_MS]))
+
 export interface AvatarAnimations {
   state: AnimationState
   readonly playing: Set<string>
   readonly overrides: Map<AnimationState, string>
+  /** When each playing one-shot built-in ends, in clock milliseconds. */
+  readonly ends: Map<string, number>
 }
 
+interface Clock { readonly now: number }
+
 // Share avatar state across scripts/linksets per clock; WeakMap lets discarded Worlds collect.
-const avatarsByClock = new WeakMap<object, Map<string, Map<string, AvatarAnimations>>>()
+const avatarsByClock = new WeakMap<Clock, Map<string, Map<string, AvatarAnimations>>>()
+const clockOf = new WeakMap<Map<string, AvatarAnimations>, Clock>()
 
 export function animationAvatars(linkset: Linkset): Map<string, AvatarAnimations> {
   return regionAnimations(linkset.clock, linkset.region ?? '')
 }
 
 /** An avatar's animations move with it on region change. */
-export function moveRegionAnimations(clock: object, from: string, to: string, agent: string): void {
+export function moveRegionAnimations(clock: Clock, from: string, to: string, agent: string): void {
   const key = agent.toLowerCase()
   const avatar = regionAnimations(clock, from).get(key)
   if (!avatar) return
@@ -197,9 +206,13 @@ export function moveRegionAnimations(clock: object, from: string, to: string, ag
   regionAnimations(clock, to).set(key, avatar)
 }
 
-export function regionAnimations(clock: object, region: string): Map<string, AvatarAnimations> {
+export function regionAnimations(clock: Clock, region: string): Map<string, AvatarAnimations> {
   const regions = getOrInit(avatarsByClock, clock, () => new Map())
-  return getOrInit(regions, region, () => new Map())
+  return getOrInit(regions, region, () => {
+    const avatars = new Map<string, AvatarAnimations>()
+    clockOf.set(avatars, clock)
+    return avatars
+  })
 }
 
 function defaultAnimation(avatar: AvatarAnimations): string {
@@ -208,7 +221,7 @@ function defaultAnimation(avatar: AvatarAnimations): string {
 
 function avatarFor(avatars: Map<string, AvatarAnimations>, agent: string): AvatarAnimations {
   return getOrInit(avatars, agent.toLowerCase(), () => {
-    const avatar: AvatarAnimations = { state: 'Standing', playing: new Set(), overrides: new Map() }
+    const avatar: AvatarAnimations = { state: 'Standing', playing: new Set(), overrides: new Map(), ends: new Map() }
     avatar.playing.add(defaultAnimation(avatar))
     return avatar
   })
@@ -218,14 +231,43 @@ function avatarFor(avatars: Map<string, AvatarAnimations>, agent: string): Avata
 export function setAnimationState(avatars: Map<string, AvatarAnimations>, agent: string, state: AnimationState): void {
   if (!Object.hasOwn(DEFAULT_ANIMATIONS, state)) throw new Error(`Unknown animation state '${state}'`)
   const avatar = avatarFor(avatars, agent)
-  avatar.playing.delete(defaultAnimation(avatar))
+  const previous = defaultAnimation(avatar)
   avatar.state = state
-  avatar.playing.add(defaultAnimation(avatar))
+  replaceDefault(avatars, avatar, previous)
+}
+
+function replaceDefault(avatars: Map<string, AvatarAnimations>, avatar: AvatarAnimations, previous: string): void {
+  const next = defaultAnimation(avatar)
+  if (next !== previous) avatar.playing.delete(previous)
+  startAnimation(avatars, avatar, next)
+}
+
+/** Drop one-shots whose length has passed, including one that locomotion or an override plays. */
+function expire(avatars: Map<string, AvatarAnimations>, avatar: AvatarAnimations): void {
+  const now = clockOf.get(avatars)!.now
+  for (const [key, end] of avatar.ends) {
+    if (end > now) continue
+    avatar.ends.delete(key)
+    avatar.playing.delete(key)
+  }
 }
 
 /** Currently playing animation keys in sorted UUID order. */
 export function playingAnimations(avatars: Map<string, AvatarAnimations>, agent: string): string[] {
-  return [...(avatars.get(agent.toLowerCase())?.playing ?? [])].sort()
+  const avatar = avatars.get(agent.toLowerCase())
+  if (!avatar) return []
+  expire(avatars, avatar)
+  return [...avatar.playing].sort()
+}
+
+// In-world: starting a one-shot that still plays keeps its first end, whether a script,
+// locomotion or an override starts it.
+function startAnimation(avatars: Map<string, AvatarAnimations>, avatar: AvatarAnimations, key: string): void {
+  expire(avatars, avatar)
+  if (avatar.playing.has(key)) return
+  avatar.playing.add(key)
+  const length = ONE_SHOT_MS.get(key)
+  if (length !== undefined) avatar.ends.set(key, clockOf.get(avatars)!.now + length)
 }
 
 function permitted(ctx: CallContext, permission: number, error: string): boolean {
@@ -297,7 +339,7 @@ export const llStartAnimation: BuiltinImpl = (ctx, args) => {
   const key = resolveAnimation(ctx, name)
   if (key !== undefined) noteSource(ctx, key, true)
   if (key === undefined) sayError(ctx, `Could not find animation '${name}'`)
-  else permissionAvatar(ctx).playing.add(key)
+  else startAnimation(ctx.state.animations, permissionAvatar(ctx), key)
   return undefined
 }
 
@@ -308,7 +350,11 @@ export const llStopAnimation: BuiltinImpl = (ctx, args) => {
   const key = resolveAnimation(ctx, name) ?? (isKey(name) ? name.toLowerCase() : undefined)
   if (key !== undefined) noteSource(ctx, key, false)
   if (key === undefined) sayError(ctx, `Could not find animation '${name}'.`)
-  else permissionAvatar(ctx).playing.delete(key)
+  else {
+    const avatar = permissionAvatar(ctx)
+    avatar.playing.delete(key)
+    avatar.ends.delete(key)
+  }
   return undefined
 }
 
@@ -359,10 +405,7 @@ export const llSetAnimationOverride: BuiltinImpl = (ctx, args) => {
   const avatar = permissionAvatar(ctx)
   const previous = defaultAnimation(avatar)
   avatar.overrides.set(state, key)
-  if (state === avatar.state) {
-    avatar.playing.delete(previous)
-    avatar.playing.add(key)
-  }
+  if (state === avatar.state) replaceDefault(ctx.state.animations, avatar, previous)
   return undefined
 }
 
@@ -375,9 +418,6 @@ export const llResetAnimationOverride: BuiltinImpl = (ctx, args) => {
   const changesCurrent = avatar.overrides.has(avatar.state) && (state === 'ALL' || state === avatar.state)
   if (state === 'ALL') avatar.overrides.clear()
   else avatar.overrides.delete(state as AnimationState)
-  if (changesCurrent) {
-    avatar.playing.delete(previous)
-    avatar.playing.add(defaultAnimation(avatar))
-  }
+  if (changesCurrent) replaceDefault(ctx.state.animations, avatar, previous)
   return undefined
 }
