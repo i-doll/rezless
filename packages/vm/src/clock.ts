@@ -37,13 +37,27 @@ export interface QueuedEvent {
   readonly timer?: TimerMarks
   /** On a touch event: how it merged and where it waits. */
   readonly touch?: TouchMarks
+  /** On a land event: how it was held in a sleep and released. */
+  readonly land?: LandMarks
 }
 
 /** What the scheduler keeps of a queued event apart from its payload, the event's own data. */
-export type EventMarks = Pick<QueuedEvent, 'timer' | 'touch'>
+export type EventMarks = Pick<QueuedEvent, 'timer' | 'touch' | 'land'>
 
 /** The marks `e` carries, without the ones it has none of. */
-export const marksOf = (e: EventMarks): EventMarks => ({ ...(e.timer && { timer: e.timer }), ...(e.touch && { touch: e.touch }) })
+export const marksOf = (e: EventMarks): EventMarks =>
+  ({ ...(e.timer && { timer: e.timer }), ...(e.touch && { touch: e.touch }), ...(e.land && { land: e.land }) })
+
+/** How a land event was held in a sleep and released. */
+export interface LandMarks {
+  /**
+   * Released at a wake, with the release's LandTail once it holds land_collision events. It reads
+   * the prim's position when it runs.
+   */
+  here?: LandTail | true
+  /** On a held land_collision_end: its object touched the land again after it. */
+  readonly reopened?: true
+}
 
 /** How a touch event merged with others and where it waits among them. */
 export interface TouchMarks {
@@ -200,7 +214,7 @@ function mergeHeld(events: ReadonlyArray<QueuedEvent>): QueuedEvent[] {
       // The end kept is the last contact's; a contact that starts after it marks it as reopened.
       if (landEnd !== undefined && e.event !== 'land_collision') {
         const end = merged[landEnd]!
-        merged[landEnd] = e.event === 'land_collision_end' ? e : { ...end, payload: { ...end.payload, [REOPENED]: true } }
+        merged[landEnd] = e.event === 'land_collision_end' ? e : { ...end, land: { ...end.land, reopened: true } }
       }
       const kept = land.get(e.event) ?? 0
       if (kept < (e.event === 'land_collision' ? HELD_LAND_COLLISIONS : 1)) {
@@ -414,14 +428,12 @@ function heldContact(held: ReadonlyArray<QueuedEvent>, objects: boolean): Queued
 /** Whether a contact event runs ahead of the touch_end of the click it is held inside. */
 const insideClick = (e: QueuedEvent) => e.event === 'land_collision_start' || e.event === 'collision_start' || e.event === 'collision'
 const HELD_LAND_COLLISIONS = 4
-/** Marks a held land_collision_end whose object touched the land again after it. */
-const REOPENED = '__reopened'
 
 /**
- * Held land events released together, carried in their payload's `__here`: the script's events
- * taken by then, and how many land_collision ran. A copy of the script keeps its own count.
+ * Held land events released together, carried in their `land.here`: the script's events taken
+ * by then, and how many land_collision ran. A copy of the script keeps its own count.
  */
-interface LandTail {
+export interface LandTail {
   readonly script: Script; readonly since: number; limit?: number; ran: number; dropped: number
   readonly copies: WeakMap<Script, LandTail>
 }
@@ -761,7 +773,7 @@ export class LinksetClock {
       : e.event !== 'land_collision_start' && e.target.handles(changedName(e.event))
     this.ran.set(e.target, ran + (counts ? 1 : 0))
     this.landEventCame(e.target, e.event)
-    const released = e.payload['__here'] as LandTail | true | undefined
+    const released = e.land?.here
     const tail = typeof released === 'object' ? landTailOf(released, e.target) : undefined
     if (!tail) return this.dropsLiveLandEvent(e.target, e.event)
     if (e.event !== 'land_collision') {
@@ -809,7 +821,7 @@ export class LinksetClock {
     const due = this.queue.filter((e) => e.target === script && e.at <= this.now && LAND_EVENTS.has(e.event))
       .reduce<QueuedEvent | undefined>((last, e) => !last || e.at >= last.at ? e : last, undefined)
     // A held end that a later contact reopened isn't the end of the contact going on.
-    if (due) this.landEventCame(script, due.payload[REOPENED] ? 'land_collision' : due.event)
+    if (due) this.landEventCame(script, due.land?.reopened ? 'land_collision' : due.event)
     if (reset && this.onLand.has(script)) this.restarted.add(script)
   }
 
@@ -1161,7 +1173,7 @@ export class LinksetClock {
 
   /** Whether `e` is a held land event of `script` still being paced out after its wake. */
   private paced(script: Script, e: QueuedEvent): boolean {
-    return e.target === script && LAND_EVENTS.has(e.event) && !!e.payload['__here'] && e.at > this.now
+    return e.target === script && LAND_EVENTS.has(e.event) && !!e.land?.here && e.at > this.now
   }
 
   /** Whether held land events of `script` are still being paced out after its wake. */
@@ -1189,10 +1201,10 @@ export class LinksetClock {
     const inOrder = events.every((e) => e.busy)
     const merged = mergeHeld(byTimeKeepingTouches(events))
     // The contact goes on past the wake when no end of it was held.
-    const open = !merged.some((e) => e.event === 'land_collision_end' && !e.payload[REOPENED])
-    const kept = merged.filter((e) => !e.payload[REOPENED])
+    const open = !merged.some((e) => e.event === 'land_collision_end' && !e.land?.reopened)
+    const kept = merged.filter((e) => !e.land?.reopened)
     const held = kept.map((e): QueuedEvent => ({ at: e.at, target: e.target, event: e.event, held: false, ...(e.at > this.now && { raisedAt: this.now }),
-      payload: LAND_EVENTS.has(e.event) ? { ...e.payload, __here: true } : e.payload, ...marksOf(e) }))
+      payload: e.payload, ...marksOf(e), ...(LAND_EVENTS.has(e.event) && { land: { ...e.land, here: true } }) }))
     const carriedAs = new Map(held.flatMap((e, i) => kept[i]!.carried ? [[e, kept[i]!.carried!] as const] : []))
     // Carried touch events (excluding held-back clicks) run right after on_rez in arrival order.
     const first = held.filter((e) => carriedAs.has(e) && !carriedAs.get(e)!.behind)
@@ -1210,7 +1222,7 @@ export class LinksetClock {
     const lands = held.filter((e) => e.event === 'land_collision')
     if (lands.length) {
       const tail: LandTail = { script, since: this.ran.get(script) ?? 0, ran: 0, dropped: 0, copies: new WeakMap() }
-      for (const e of held) if (LAND_EVENTS.has(e.event)) e.payload['__here'] = tail
+      for (const e of held) if (LAND_EVENTS.has(e.event)) e.land!.here = tail
       if (open) this.openContacts.set(script, tail)
       else this.openContacts.delete(script)
     }

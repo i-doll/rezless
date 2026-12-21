@@ -1361,7 +1361,9 @@ export class Script {
         if (!data['changes']) continue
       }
       const carried = ownTouch(e, ownClick) ? { late: false, takesIn: false, behind: false } : carriedTouch(e, task, false, lostInSlua(this, e, task))
-      copy.clockView.schedule(copy.now, stand ? 'changed' : e.event, data, !!carried || this.linkset.clock.heldBack(e, task?.startedAt), { carried, busy: keepsBusy(e, task), rezzes: e.rezzes })
+      // A land collision released from a sleep reads the prim's position wherever it runs.
+      const land = e.land?.here && { land: { here: e.land.here } }
+      copy.clockView.schedule(copy.now, stand ? 'changed' : e.event, data, !!carried || this.linkset.clock.heldBack(e, task?.startedAt), { carried, busy: keepsBusy(e, task), rezzes: e.rezzes, ...land })
     }
     if (reset) copy.resetIntoInventory()
     return copy
@@ -1662,7 +1664,7 @@ export class Script {
    * The synthetic `__reset` event triggers a sibling-initiated reset
    * (scheduled by `llResetOtherScript`).
    */
-  deliver(event: string, payload: Record<string, unknown>): void {
+  deliver(event: string, payload: Record<string, unknown>, { land }: EventMarks = {}): void {
     if (this.state.lifecycle.dead) return
     if (event === '__reset') {
       this.restart()
@@ -1692,7 +1694,7 @@ export class Script {
       event = 'changed'
     }
     // Land collisions released from a sleep read where the prim is when they run.
-    if (payload['__here']) payload = { ...payload, pos: this.host.regionPosition() }
+    if (land?.here) payload = { ...payload, pos: this.host.regionPosition() }
     const engine = this.slua
     if (engine) {
       if (event === 'state_entry') {

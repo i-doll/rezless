@@ -1718,7 +1718,7 @@ export class Linkset {
       }
       // ResetScriptSignal is caught inside `Script.runHandler`; it never
       // bubbles up to here, so no try/catch is needed.
-      target.deliver(next.event, next.payload)
+      target.deliver(next.event, next.payload, next)
       target.linkset.finishTemporaryDetach()
     }
   }

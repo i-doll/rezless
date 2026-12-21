@@ -97,4 +97,16 @@ describe('queued event payloads', () => {
     expect(hostKeys(f.linkset, 4_000)).toEqual([])
     expect(f.log()).toContain('ts')
   })
+
+  it('hold no host bookkeeping for land contacts held in a sleep', async () => {
+    const f = await box()
+    f.link('nap', 2_000)
+    f.linkset.advanceTime(100)
+    for (const event of ['land_collision_start', 'land_collision', 'land_collision', 'land_collision_end', 'land_collision_start', 'land_collision', 'land_collision']) {
+      f.at(event, ground)
+      f.linkset.advanceTime(44)
+    }
+    expect(hostKeys(f.linkset, 3_000)).toEqual([])
+    expect(f.log()).toContain('lc')
+  })
 })
