@@ -297,23 +297,23 @@ describe('settling after a walk back or sideways', () => {
 
   // In-world: a side key turns the other way, every time. Left held 2 s (four runs), and forward
   // and left (two runs), read "Turning Right" and turned 0.9-2.8° clockwise; right (three runs)
-  // and forward and right (two) read "Turning Left", right turning 1.9-3.2° anticlockwise. The
+  // and forward and right (two) read "Turning Left", right turning 1.9-3.2° anticlockwise and
+  // forward and right keeping its heading in both runs. The
   // window began as the slow-down ended, after "Standing" for 0-2 frames, and lasted 0.58-0.67 s
   // after a side walk and 0.36-0.44 s after a forward diagonal. Back and left (one run) read
   // "Turning Right" and back and right (one run) "Turning Left" straight after the slow-down, for
   // 0.84-0.85 s. Back with always-run on and down and back (one run each) settled as back alone
   // does, always-run keeping AGENT_ALWAYS_RUN. Forward alone (three runs) showed no window.
   it('settles by the keys the walk used', async () => {
-    const heads = { Left: 1.9, Right: -1.9 }
-    for (const [keys, state, from, until] of [
-      [['left'], 'Turning Right', 520, 1100],
-      [['right'], 'Turning Left', 520, 1100],
-      [['forward', 'left'], 'Turning Right', 520, 850],
-      [['forward', 'right'], 'Turning Left', 520, 850],
-      [['back', 'left'], 'Turning Right', 450, 1250],
-      [['back', 'right'], 'Turning Left', 450, 1250],
-      [['down', 'back'], 'Turning Left', 650, 1350],
-    ] as [MovementKey[], 'Turning Left' | 'Turning Right', number, number][]) {
+    for (const [keys, state, from, until, head] of [
+      [['left'], 'Turning Right', 520, 1100, -1.9],
+      [['right'], 'Turning Left', 520, 1100, 1.9],
+      [['forward', 'left'], 'Turning Right', 520, 850, -1.9],
+      [['forward', 'right'], 'Turning Left', 520, 850, 0],
+      [['back', 'left'], 'Turning Right', 450, 1250, -1.9],
+      [['back', 'right'], 'Turning Left', 450, 1250, 1.9],
+      [['down', 'back'], 'Turning Left', 650, 1350, 1.9],
+    ] as [MovementKey[], 'Turning Left' | 'Turning Right', number, number, number][]) {
       const f = await fixture()
       f.hold(...keys)
       f.at(2000)
@@ -322,7 +322,7 @@ describe('settling after a walk back or sideways', () => {
       expect(f.read().anim, keys.join('+')).not.toMatch(/^Turning/)
       f.at(2000 + from)
       expect(f.read().anim, keys.join('+')).toBe(state)
-      expect(heading(f.avatar), keys.join('+')).toBeCloseTo(heads[state === 'Turning Left' ? 'Left' : 'Right'], 5)
+      expect(heading(f.avatar), keys.join('+')).toBeCloseTo(head, 5)
       f.at(2000 + until)
       expect(f.read().anim, keys.join('+')).toBe(state)
       f.at(2000 + until + 200)

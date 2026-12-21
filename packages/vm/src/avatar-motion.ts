@@ -58,6 +58,8 @@ interface Settling {
   readonly kind: keyof typeof SETTLINGS
   /** 1 turns left, -1 right. */
   readonly sign: number
+  /** Whether the avatar turns 1.9° as the settling shows. */
+  readonly turns: boolean
 }
 const SETTLE_TURN = 1.9 * Math.PI / 180
 /** Crouched with a direction key, the avatar creeps "Crouching" for 0.71 s, then crouch-walks. */
@@ -352,9 +354,11 @@ function turnBy(avatar: WorldAvatar, angle: number): void {
 function settlingOf(keys: Set<MovementKey>, carried: number): Settling | null {
   const side = (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0)
   const along = (keys.has('forward') ? 1 : 0) - (keys.has('back') ? 1 : 0)
-  if (side) return { kind: along > 0 ? 'forwardSide' : along < 0 ? 'backSide' : 'side', sign: side }
-  if (along < 0) return { kind: 'back', sign: 1 }
-  return carried ? { kind: 'carried', sign: carried } : null
+  // Forward and right reads "Turning Left" without turning.
+  if (side) return { kind: along > 0 ? 'forwardSide' : along < 0 ? 'backSide' : 'side', sign: side, turns: !(along > 0 && side > 0) }
+  if (along < 0) return { kind: 'back', sign: 1, turns: true }
+  // A carried settling turned the avatar when its walk began.
+  return carried ? { kind: 'carried', sign: carried, turns: false } : null
 }
 
 /** Play out the settling after a walk, while nothing else moves the avatar. */
@@ -366,8 +370,7 @@ function settleTurn(world: World, avatar: WorldAvatar, motion: Motion): void {
   if (!standing(world, avatar, motion) || motion.turns.length || motion.turnShown || t >= from + ms) return endSettle(world, avatar, motion)
   if (t < from || motion.settleShown) return
   motion.settleShown = true
-  // A carried settling turned the avatar when its walk began.
-  if (settling.kind !== 'carried') turnBy(avatar, settling.sign * SETTLE_TURN)
+  if (settling.turns) turnBy(avatar, settling.sign * SETTLE_TURN)
   setState(world, avatar, settling.sign > 0 ? 'Turning Left' : 'Turning Right')
 }
 
