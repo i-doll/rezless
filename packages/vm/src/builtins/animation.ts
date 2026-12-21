@@ -232,16 +232,16 @@ export function setAnimationState(avatars: Map<string, AvatarAnimations>, agent:
   const avatar = avatarFor(avatars, agent)
   avatar.playing.delete(defaultAnimation(avatar))
   avatar.state = state
-  avatar.playing.add(defaultAnimation(avatar))
+  startAnimation(avatars, avatar, defaultAnimation(avatar))
 }
 
-/** Drop one-shots whose length has passed, unless locomotion plays the same animation. */
+/** Drop one-shots whose length has passed, including one that locomotion or an override plays. */
 function expire(avatars: Map<string, AvatarAnimations>, avatar: AvatarAnimations): void {
   const now = clockOf.get(avatars)!.now
   for (const [key, end] of avatar.ends) {
     if (end > now) continue
     avatar.ends.delete(key)
-    if (key !== defaultAnimation(avatar)) avatar.playing.delete(key)
+    avatar.playing.delete(key)
   }
 }
 
@@ -253,7 +253,8 @@ export function playingAnimations(avatars: Map<string, AvatarAnimations>, agent:
   return [...avatar.playing].sort()
 }
 
-// In-world: starting a one-shot that still plays keeps its first end.
+// In-world: starting a one-shot that still plays keeps its first end, whether a script,
+// locomotion or an override starts it.
 function startAnimation(avatars: Map<string, AvatarAnimations>, avatar: AvatarAnimations, key: string): void {
   expire(avatars, avatar)
   if (avatar.playing.has(key)) return
@@ -355,7 +356,7 @@ export const llSetAnimationOverride: BuiltinImpl = (ctx, args) => {
   avatar.overrides.set(state, key)
   if (state === avatar.state) {
     avatar.playing.delete(previous)
-    avatar.playing.add(key)
+    startAnimation(ctx.state.animations, avatar, key)
   }
   return undefined
 }
@@ -371,7 +372,7 @@ export const llResetAnimationOverride: BuiltinImpl = (ctx, args) => {
   else avatar.overrides.delete(state as AnimationState)
   if (changesCurrent) {
     avatar.playing.delete(previous)
-    avatar.playing.add(defaultAnimation(avatar))
+    startAnimation(ctx.state.animations, avatar, defaultAnimation(avatar))
   }
   return undefined
 }

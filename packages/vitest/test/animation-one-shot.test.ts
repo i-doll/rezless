@@ -117,6 +117,7 @@ const DANCE1 = 'b68a3d7c-de9e-fc87-eec8-543d787e5b0d'
 const STAND = '2408fe9e-df1d-1d7d-f4ff-1384fa7b350f'
 const LAND = '7a17b059-12b2-41b1-570a-186368b6aa6f'
 const CLAP = '9b0c1c4e-8ac7-7969-1494-28c874c4f668'
+const PREJUMP = '7a4e87fe-de39-6fcb-6223-024b00893244'
 
 async function load() {
   const s = await loadScript({ owner: AGENT, source: `
@@ -129,6 +130,7 @@ async function load() {
         else if (llList2String(a, 0) == "stop") llStopAnimation(llList2String(a, 1));
         else if (llList2String(a, 0) == "override") llSetAnimationOverride("Standing", llList2String(a, 1));
         got = llGetAnimationList(llGetOwner());
+        if (llList2String(a, 0) == "state") got = [llGetAnimation(llGetOwner())];
       }
     }
   ` })
@@ -235,21 +237,55 @@ describe('one-shot built-in animations', () => {
     expect(say('start stand')).toContain(STAND)
   })
 
-  it('keep a one-shot while it is the locomotion animation', async () => {
+  // In-world: a jump read "Landing" from 2.5 s to 3.2 s; land left the list
+  // 0.6 s after Landing began, while llGetAnimation still read "Landing".
+  // prejump, standup and soft_land did the same in their states (LSL Mono and
+  // SLua, two runs each, Aditi, SLua Tideland, 2026-12-21).
+  it('end while the locomotion state that plays them lasts', async () => {
+    const { s, say } = await load()
+    s.setAnimationState(AGENT, 'Landing')
+    expect(say('read')).toContain(LAND)
+    s.advanceTime(ONE_SHOT_FRAMES.land! * SIM_FRAME_MS)
+    expect(say('read')).not.toContain(LAND)
+    expect(say('state')).toEqual(['Landing'])
+  })
+
+  // In-world: land started as the state turned "Landing" kept one entry and
+  // left with the state's own land; prejump started 0.1 s before
+  // "PreJumping" left at its own end, not the state's (Aditi, 2026-12-21).
+  it('keep the first end when a script and locomotion both start them', async () => {
+    const { s, say } = await load()
+    say('start prejump')
+    s.advanceTime(100)
+    s.setAnimationState(AGENT, 'PreJumping')
+    expect(say('read').filter(k => k === PREJUMP)).toHaveLength(1)
+    s.advanceTime(ONE_SHOT_FRAMES.prejump! * SIM_FRAME_MS - 100)
+    expect(say('read')).not.toContain(PREJUMP)
+  })
+
+  // In-world: land started as a jump left the ground ended 0.6 s later, and
+  // the landing 1.8 s later played it again for its full length
+  // (Aditi, 2026-12-21).
+  it('play in full when locomotion starts them after a script copy ended', async () => {
     const { s, say } = await load()
     say('start land')
+    s.advanceTime(1800)
+    expect(say('read')).not.toContain(LAND)
     s.setAnimationState(AGENT, 'Landing')
-    s.advanceTime(5000)
+    s.advanceTime(ONE_SHOT_FRAMES.land! * SIM_FRAME_MS - 1)
     expect(say('read')).toContain(LAND)
-    s.setAnimationState(AGENT, 'Standing')
+    s.advanceTime(1)
     expect(say('read')).not.toContain(LAND)
   })
 
-  it('keep a one-shot while it is the Standing override', async () => {
+  // In-world: llSetAnimationOverride("Standing", "clap") while standing listed
+  // clap at once and dropped it after 1.91 s, with llGetAnimation still
+  // "Standing" (LSL Mono and SLua, two runs each, Aditi, 2026-12-21).
+  it('end when an override plays them', async () => {
     const { s, say } = await load()
-    say('start clap')
-    say('override clap')
-    s.advanceTime(5000)
-    expect(say('read')).toContain(CLAP)
+    expect(say('override clap')).toContain(CLAP)
+    s.advanceTime(ONE_SHOT_FRAMES.clap! * SIM_FRAME_MS)
+    expect(say('read')).not.toContain(CLAP)
+    expect(say('state')).toEqual(['Standing'])
   })
 })
