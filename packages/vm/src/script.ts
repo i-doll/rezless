@@ -873,14 +873,26 @@ export class Script {
    * any of them is held or changed.
    */
   sendControl(level: number): void {
+    if (this.queueControl(level)) this.linkset.settle(this.handles('control') ? [this] : [])
+  }
+
+  /** @internal The avatar this script holds PERMISSION_TAKE_CONTROLS from, lower-cased, or undefined. */
+  get controlAgent(): string | undefined {
+    const { granted, agent } = this.state.permissions
+    return granted & PERMISSION_TAKE_CONTROLS ? agent.toLowerCase() : undefined
+  }
+
+  /** @internal Queue the `control` event `sendControl` fires, without running it; returns whether one was queued. */
+  queueControl(level: number): boolean {
     const edge = level ^ this.state.controls.level
     this.state.controls.level = level
     const taken = this.state.controls.taken
-    if (!taken?.accept) return
+    if (!taken?.accept) return false
     const held = level & taken.controls
     const changed = edge & taken.controls
-    if (held === 0 && changed === 0) return
-    this.fireAndSettle('control', { id: this.state.permissions.agent, level: held, edge: changed })
+    if (held === 0 && changed === 0) return false
+    this.clockView.schedule(this.now, 'control', { id: this.state.permissions.agent, level: held, edge: changed })
+    return true
   }
 
   /**

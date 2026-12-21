@@ -58,7 +58,8 @@ export const llPushObject = capture('llPushObject', (ctx, args) => {
 const root = (ctx: CallContext) => ctx.linkset.prims[0]!
 export const llGetForce: BuiltinImpl = (ctx, args) => ({ ...root(ctx).physics.force ?? rezForce(ctx, args) as Vector })
 export const llGetTorque: BuiltinImpl = ctx => ({ ...root(ctx).physics.torque })
-export const llGetVel: BuiltinImpl = (ctx, args) => ({ ...root(ctx).physics.velocity ?? initialVelocity(ctx, args) as Vector })
+// A worn object moves with its wearer and reads the wearer's velocity.
+export const llGetVel: BuiltinImpl = (ctx, args) => ({ ...ctx.linkset.wearer?.velocity ?? root(ctx).physics.velocity ?? initialVelocity(ctx, args) as Vector })
 export const llGetAccel: BuiltinImpl = ctx => ({ ...root(ctx).physics.acceleration })
 export const llGetOmega: BuiltinImpl = ctx => ({ ...root(ctx).physics.omega })
 export const llGetMass: BuiltinImpl = ctx => root(ctx).physics.mass
