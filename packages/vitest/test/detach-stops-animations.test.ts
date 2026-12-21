@@ -197,6 +197,20 @@ describe('animations a worn object started', () => {
     expect(f.playing()).toEqual([STAND, WALK].sort())
   })
 
+  it('leave an animation another object stopped and started again before they stop', async () => {
+    const f = await fixture()
+    const a = await f.object({ point: 5 })
+    const b = await f.object({ point: 6 })
+    f.send(a.script, 'sleep')
+    f.wait(100)
+    a.linkset.detachFromAvatar()
+    f.wait(50)
+    f.send(b.script, 'stop')
+    f.send(b.script, 'sleep')
+    f.wait(1000)
+    expect(f.playing()).toContain(SLEEP)
+  })
+
   it('leave a one-shot that ended by itself and another object started again', async () => {
     const f = await fixture()
     const a = await f.object({ point: 5 })

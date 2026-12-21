@@ -306,23 +306,24 @@ function noteSource(ctx: CallContext, key: string, started: boolean): void {
  */
 export function stopAnimationsFrom(linkset: Linkset): void {
   const prims = [...linkset.prims]
-  const started: Array<[AvatarAnimations, string]> = []
+  const started: Array<[AvatarAnimations, string, Set<Prim>]> = []
   for (const avatars of avatarsByClock.get(linkset.clock)?.values() ?? []) {
     for (const avatar of avatars.values()) {
       for (const [key, from] of sourcesOf.get(avatar) ?? []) {
-        if (prims.filter(prim => from.delete(prim)).length) started.push([avatar, key])
+        if (prims.filter(prim => from.delete(prim)).length) started.push([avatar, key, from])
       }
     }
   }
   if (!started.length) return
   linkset.clock.scheduleTask({ dead: false }, linkset.clock.now + SOURCE_GONE_MS, () => {
-    for (const [avatar, key] of started) {
+    for (const [avatar, key, from] of started) {
       const sources = sourcesOf.get(avatar)!
-      const from = sources.get(key)
-      if (from && prims.some(prim => from.has(prim))) continue
+      // A stop since, or a start by this object again, leaves the playback to its new sources.
+      if (sources.get(key) !== from || prims.some(prim => from.has(prim))) continue
       sources.delete(key)
+      if (key === defaultAnimation(avatar)) continue
+      avatar.playing.delete(key)
       avatar.ends.delete(key)
-      if (key !== defaultAnimation(avatar)) avatar.playing.delete(key)
     }
   })
 }
