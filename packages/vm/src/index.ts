@@ -129,6 +129,7 @@ export type { TeleportOffer, TeleportOfferDecision, AvatarTeleportRequest } from
 
 export { avatarMovementLog, getAvatarMovementState } from './rlv/movement.js'
 export type { AvatarMovement, AvatarMovementAction, AvatarMovementState } from './rlv/movement.js'
+export type { MovementKey } from './avatar-motion.js'
 
 export { RlvEnvironment } from './rlv/environment.js'
 export type { RlvEnvironmentConfig, RlvEnvironmentSky, RlvEnvironmentPreset } from './rlv/environment.js'

@@ -1,5 +1,6 @@
 import { attemptAvatarPay, attemptAvatarBuy, setObjectSale, type ObjectSale, type AvatarPayAction, type AvatarPayOptions, type AvatarBuyAction } from './rlv/pay.js'
 import { userChangeAvatarGroup, type AvatarGroup } from './rlv/group.js'
+import { flyingChanged, heldKeys, holdKeys, releaseKeys, stopMotion, type MovementKey } from './avatar-motion.js'
 import { attemptAvatarMovement, type AvatarMovement, type AvatarMovementAction, type AvatarMovementState } from './rlv/movement.js'
 import { attemptAvatarDrop, attemptAvatarDuplicate, attemptAvatarEdit, attemptAvatarRez, attemptAvatarTake, type AvatarDropAction, type AvatarDuplicateAction, type AvatarEditAction, type AvatarRezAction, type AvatarTakeAction, type AvatarTakeOptions } from './rlv/edit.js'
 import { requestTeleport, respondTeleportRequest, type AvatarTeleportRequest, offerTeleport, respondTeleportOffer, type TeleportOffer, type TeleportOfferDecision } from './rlv/tpoffers.js'
@@ -22,7 +23,7 @@ import { wearerMoved, wearerTeleported } from './builtins/motion.js'
 import type { Linkset } from './linkset.js'
 import type { Prim, PrimSoundState } from './prim.js'
 import type { PrimParams } from './prim-params.js'
-import { AGENT_ATTACHMENTS, AGENT_SCRIPTED, AGENT_MOUSELOOK, AGENT_SITTING, AGENT_ON_OBJECT, AGENT_FLYING, AGENT_IN_AIR, AGENT_WALKING, CHANGED_LINK, CHANGED_REGION, CHANGED_REGION_START, CHANGED_TELEPORT } from './generated/constants.js'
+import { AGENT_ATTACHMENTS, AGENT_SCRIPTED, AGENT_MOUSELOOK, AGENT_SITTING, AGENT_ON_OBJECT, AGENT_FLYING, AGENT_CROUCHING, AGENT_IN_AIR, AGENT_WALKING, CHANGED_LINK, CHANGED_REGION, CHANGED_REGION_START, CHANGED_TELEPORT } from './generated/constants.js'
 import type { Script } from './script.js'
 import type { LslValue, Rotation, Vector } from './values/types.js'
 
@@ -304,6 +305,16 @@ export function terrainHeights(settings: TerrainSource): (x: number, y: number) 
   const base = typeof ground === 'number' ? () => ground : ground
   const edits = settings.terrainEdits
   return edits?.size ? (x, y) => edits.get(`${x},${y}`) ?? base(x, y) : base
+}
+
+/** Where an avatar standing on the terrain at `position` has its centre: 0.975 m above the ground there. */
+export function standingHeight(settings: TerrainSource, position: Vector): number {
+  const height = terrainHeights(settings)
+  const x = Math.floor(position.x), y = Math.floor(position.y)
+  const u = position.x - x, v = position.y - y
+  const south = height(x, y) * (1 - u) + height(x + 1, y) * u
+  const north = height(x, y + 1) * (1 - u) + height(x + 1, y + 1) * u
+  return south * (1 - v) + north * v + 0.975
 }
 
 /** Region coordinates, inclusive minimum and exclusive maximum. */
@@ -708,6 +719,57 @@ export class World {
     return attemptAvatarMovement(this, avatar, action)
   }
 
+  /**
+   * Have the avatar's viewer hold `keys` down, on top of any it already holds, until
+   * releaseKeys lets them go. On the virtual clock the avatar walks, crouches, jumps and flies
+   * as the keys say, over the region's ground, and scripts that took the controls get
+   * `control` events.
+   */
+  holdKeys(avatar: WorldAvatar, keys: readonly MovementKey[]): void {
+    holdKeys(this, avatar, keys)
+  }
+
+  /** Let go of `keys`, or of every held key. */
+  releaseKeys(avatar: WorldAvatar, keys?: readonly MovementKey[]): void {
+    releaseKeys(this, avatar, keys)
+  }
+
+  /** The movement keys the avatar's viewer holds. */
+  heldKeys(avatar: WorldAvatar): MovementKey[] {
+    return heldKeys(avatar)
+  }
+
+  /**
+   * Press the viewer's Fly or Stop Flying button, as RLV restrictions allow. Taking off from the
+   * ground rises a little and hovers; stopping in the air falls to the ground.
+   */
+  setFlying(avatar: WorldAvatar, flying: boolean): AvatarMovementAction {
+    const was = !!(avatar.info & AGENT_FLYING)
+    const action = attemptAvatarMovement(this, avatar, flying ? 'fly' : 'land')
+    if (action.allowed && was !== flying) flyingChanged(this, avatar, flying)
+    return action
+  }
+
+  /** @internal Where an avatar standing on the terrain of `region` at `position` has its centre. */
+  standingHeight(region: string, position: Vector): number {
+    return standingHeight(this.region(region), position)
+  }
+
+  /** @internal The avatar's llGetAnimation state in its region, if one is recorded. */
+  locomotion(avatar: WorldAvatar): AnimationState | undefined {
+    return this.animationState(avatar)
+  }
+
+  /** @internal Set the avatar's llGetAnimation state in its region. */
+  setLocomotion(avatar: WorldAvatar, state: AnimationState): void {
+    this.animate(avatar, state)
+  }
+
+  /** @internal Stop the sit, stand or teleport landing the avatar is playing out. */
+  cancelLanding(avatar: WorldAvatar): void {
+    this.landings.delete(avatar)
+  }
+
   /** Attempt an explicit user stand. Simulator seating uses standAvatar directly. */
   userStandAvatar(avatar: WorldAvatar): boolean {
     return userStandAvatar(this, avatar)
@@ -786,7 +848,8 @@ export class World {
     avatar.sittingOn = prim
     this.sitPlacements.delete(avatar)
     avatar.standingRotation = null
-    avatar.info = (avatar.info & ~(AGENT_IN_AIR | AGENT_WALKING)) | AGENT_SITTING | AGENT_ON_OBJECT
+    stopMotion(this, avatar)
+    avatar.info = (avatar.info & ~(AGENT_IN_AIR | AGENT_WALKING | AGENT_CROUCHING)) | AGENT_SITTING | AGENT_ON_OBJECT
     this.animate(avatar, 'Sitting')
     if (avatar.info & AGENT_FLYING) this.landFlyingSit(avatar)
     if (previous && previous !== linkset) this.sitChanged(previous)
@@ -853,7 +916,8 @@ export class World {
    */
   sitAvatarOnGround(avatar: WorldAvatar): void {
     this.standAvatar(avatar)
-    avatar.info = (avatar.info & ~(AGENT_ON_OBJECT | AGENT_IN_AIR | AGENT_WALKING)) | AGENT_SITTING
+    stopMotion(this, avatar)
+    avatar.info = (avatar.info & ~(AGENT_ON_OBJECT | AGENT_IN_AIR | AGENT_WALKING | AGENT_CROUCHING)) | AGENT_SITTING
     this.animate(avatar, 'Sitting on Ground')
   }
 
@@ -1034,6 +1098,7 @@ export class World {
   /** @internal A teleport: stand the avatar, move it with its animations, and let it fall unless it flies. */
   relocateAvatar(avatar: WorldAvatar, region: string, position: Vector): void {
     this.unseat(avatar, null)
+    stopMotion(this, avatar)
     this.avatarCameras.delete(avatar)
     moveRegionAnimations(this.clock, avatar.region, region, avatar.key)
     if (avatar.region !== region) {
@@ -1353,13 +1418,7 @@ export class World {
       position = { ...point }
       lookAt = parcel.landingLookAt
     }
-    const height = terrainHeights(region)
-    const x = Math.floor(position.x), y = Math.floor(position.y)
-    const u = position.x - x, v = position.y - y
-    const south = height(x, y) * (1 - u) + height(x + 1, y) * u
-    const north = height(x, y + 1) * (1 - u) + height(x + 1, y + 1) * u
-    // The settled location fixture keeps the avatar centre 0.975 m above terrain.
-    position.z = Math.max(position.z, south * (1 - v) + north * v + 0.975)
+    position.z = Math.max(position.z, standingHeight(region, position))
     return { position, ...(lookAt ? { lookAt } : {}) }
   }
 

@@ -912,6 +912,14 @@ function quietWearer(move: () => void): void {
   try { move() } finally { wearerQuiet = was }
 }
 
+/** @internal Move a wearer by its held keys without the moving events a set position gives; see {@link tellWornMoving}. */
+export const moveWearerQuietly = quietWearer
+
+/** @internal Tell the wearer's worn objects that it set off or came to rest by its held keys. */
+export function tellWornMoving(world: World, avatar: WorldAvatar, event: MovingEvent): void {
+  raiseWorn(world, avatar, event)
+}
+
 /**
  * Teleport wearer via `relocate` and run `report`: in-region teleports emit moving_start,
  * CHANGED_TELEPORT (~21 ms in SL), then moving_end; cross-region teleports release the worn

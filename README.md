@@ -82,7 +82,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests, and pull requests.
 
 - [API](docs/api.md): `loadScript`, experience key-value controls, the `Script` handle and the custom matchers.
 - [Linksets and worlds](docs/linksets.md): `loadLinkset`, editing a prim's contents, rezzing inventory objects and several objects in a `World`.
-- [Avatars](docs/avatars.md): avatar names and info, sitting and teleporting, animations, parcels, land and money.
+- [Avatars](docs/avatars.md): avatar names and info, sitting and teleporting, moving by held keys, animations, parcels, land and money.
 - [SLua scripts](docs/slua.md): how rezless runs SLua and where it differs from LSL.
 - [Functions and coverage](docs/coverage.md): the implemented `ll*` functions and the LSL and SLua coverage reporters.
 - [RLV/RLVa viewer fixtures](docs/rlv.md): viewer fixtures and giving an object to another owner. The [RLV/RLVa coverage matrix](docs/rlv-coverage.md) lists every command form.

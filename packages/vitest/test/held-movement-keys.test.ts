@@ -1,0 +1,570 @@
+import { describe, expect, it } from 'vitest'
+import {
+  AGENT_CROUCHING, AGENT_FLYING, AGENT_IN_AIR, AGENT_WALKING, CONTROL_BACK, CONTROL_DOWN, CONTROL_FWD,
+  CONTROL_LEFT, CONTROL_RIGHT, CONTROL_ROT_LEFT, CONTROL_ROT_RIGHT, CONTROL_UP, NULL_KEY, loadLinkset, World,
+} from '../src/index.js'
+import type { MovementKey, Script, Vector } from '../src/index.js'
+
+// https://wiki.secondlife.com/wiki/LlGetAnimation
+// https://wiki.secondlife.com/wiki/LlGetAgentInfo
+// https://wiki.secondlife.com/wiki/LlGetVel
+// https://wiki.secondlife.com/wiki/LlGetAccel
+// https://wiki.secondlife.com/wiki/LlTakeControls
+// https://wiki.secondlife.com/wiki/Control
+// In-world: SLua Tideland on the Aditi beta grid (2026-12-21), on flat ground 22.06 m high with
+// water at 20 m. The avatar (llGetAgentSize <0.45, 0.6, 1.65>) wore a box on the chest whose
+// script, in LSL (Mono) and in SLua, logged llGetAnimation, llGetAgentInfo, llGetPos, llGetVel,
+// llGetRot and llGetAccel against the avatar's OBJECT_POS, OBJECT_VELOCITY and OBJECT_ROT on a
+// 0.01 s timer, and took every movement control with accept and pass_on TRUE to log each
+// control edge. The viewer held the keys; flying was switched on and off with RLV's fly command.
+// Each sequence ran twice, in LSL and SLua, unless a test says otherwise.
+
+const OWNER = '00000000-0000-4000-8000-000000000972'
+const GROUND = 22.975
+const v = (x: number, y: number, z: number) => ({ x, y, z })
+
+const READER = `
+list snap;
+list got;
+default {
+  state_entry() { llRequestPermissions(llGetOwner(), PERMISSION_TAKE_CONTROLS); }
+  run_time_permissions(integer p) {
+    if (p & PERMISSION_TAKE_CONTROLS) llTakeControls(${CONTROL_FWD | CONTROL_BACK | CONTROL_LEFT | CONTROL_RIGHT | CONTROL_ROT_LEFT | CONTROL_ROT_RIGHT | CONTROL_UP | CONTROL_DOWN}, TRUE, PASS);
+  }
+  link_message(integer s, integer n, string m, key id) {
+    key o = llGetOwner();
+    snap = [llGetAnimation(o), llGetAgentInfo(o), llGetPos(), llGetVel(), llGetAccel(),
+      llList2Vector(llGetObjectDetails(o, [OBJECT_VELOCITY]), 0)];
+  }
+  control(key id, integer level, integer edge) { got += [level, edge]; }
+  moving_start() { got += ["ms " + (string)llGetTime()]; }
+  moving_end() { got += ["me " + (string)llGetTime()]; }
+}
+`
+
+async function fixture(opts: { passOn?: boolean, ground?: number, water?: number, position?: Vector } = {}) {
+  const world = new World()
+  world.addRegion('home', { x: 0, y: 0 }, { ground: opts.ground ?? 22, water: opts.water ?? 20 })
+  const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'walker', position: opts.position ?? v(100, 100, GROUND) })
+  const { linkset, scripts } = await loadLinkset({
+    world, region: 'home', owner: OWNER, position: v(100, 101, GROUND),
+    prims: [{ scripts: [{ name: 'reader', source: { source: READER.replace('PASS', opts.passOn === false ? 'FALSE' : 'TRUE') } }] }],
+  })
+  linkset.attachToAvatar(OWNER, 1)
+  const script = scripts.reader!
+  script.start()
+  linkset.advanceTime(100)
+  script.setGlobal('got', [])
+  const start = world.clock.now
+  /** Advance to `ms` after the fixture was ready. */
+  const at = (ms: number) => linkset.advanceTime(start + ms - world.clock.now)
+  const after = (ms: number) => linkset.advanceTime(ms)
+  const read = () => {
+    script.fire('link_message', { sender_num: 1, num: 0, str: 'read', id: NULL_KEY })
+    linkset.settle([script])
+    const [anim, info, pos, vel, accel, ownerVel] = script.global('snap') as [string, number, Vector, Vector, Vector, Vector]
+    return { anim, info, pos, vel, accel, ownerVel }
+  }
+  const hold = (...keys: MovementKey[]) => world.holdKeys(avatar, keys)
+  const release = (...keys: MovementKey[]) => world.releaseKeys(avatar, keys.length ? keys : undefined)
+  return { world, avatar, linkset, script, at, after, read, hold, release, start }
+}
+
+const got = (script: Script) => script.global('got') as unknown[]
+const controls = (script: Script) => got(script).filter(x => typeof x === 'number') as number[]
+
+describe('walking by held keys', () => {
+  // In-world: forward held 3 s -> "Walking" with AGENT_WALKING and llGetVel -3.20 (the avatar faced
+  // west) one frame after the key went down, a steady 3.2 m/s; on release the speed fell
+  // (-2.16 at 0.11 s) and the avatar read "Standing", at rest, 0.38-0.47 s later, about 0.67 m on.
+  it('walks forward at 3.2 m/s and stops 0.42 s after the key comes up', async () => {
+    const f = await fixture()
+    f.hold('forward')
+    f.at(25)
+    let r = f.read()
+    expect(r.anim).toBe('Walking')
+    expect(r.info & AGENT_WALKING).toBe(AGENT_WALKING)
+    expect(r.vel.x).toBeCloseTo(3.2, 5)
+    f.at(1000)
+    expect(f.read().pos.x).toBeCloseTo(103.2, 1)
+    f.release()
+    f.at(1110)
+    r = f.read()
+    expect(r.anim).toBe('Walking')
+    expect(r.vel.x).toBeGreaterThan(1.5)
+    expect(r.vel.x).toBeLessThan(3.2)
+    f.at(1450)
+    r = f.read()
+    expect(r.anim).toBe('Standing')
+    expect(r.info & AGENT_WALKING).toBe(0)
+    expect(r.vel).toEqual(v(0, 0, 0))
+    expect(r.pos.x).toBeCloseTo(103.2 + 0.67, 1)
+    expect(r.pos.z).toBeCloseTo(GROUND, 5)
+  })
+
+  // In-world: back held 2 s and left and right held 1.5 s each -> "Walking" at 3.2 m/s behind the
+  // avatar and to its left and right, and "Standing" 0.40-0.46 s after release.
+  it('walks back and sideways at the same speed, relative to where the avatar faces', async () => {
+    const f = await fixture()
+    // Facing north: forward is +y, left is -x.
+    f.avatar.rotation = { x: 0, y: 0, z: Math.SQRT1_2, s: Math.SQRT1_2 }
+    for (const [key, x, y] of [['back', 0, -3.2], ['left', -3.2, 0], ['right', 3.2, 0]] as const) {
+      f.hold(key)
+      f.after(50)
+      const r = f.read()
+      expect(r.anim).toBe('Walking')
+      expect(r.vel.x).toBeCloseTo(x, 4)
+      expect(r.vel.y).toBeCloseTo(y, 4)
+      f.release()
+      f.after(500)
+      expect(f.read().anim).toBe('Standing')
+    }
+  })
+
+  // In-world: the stop reads "Walking" with AGENT_WALKING until it rests, and llGetVel in the
+  // attachment always equalled the avatar's OBJECT_VELOCITY; llGetAccel read zero throughout.
+  // In-world: forward and left held 2 s -> llGetVel <-2.26, -2.26, 0> facing west, 3.2 m/s in all;
+  // back and right the opposite.
+  it('walks diagonally at the same speed', async () => {
+    const f = await fixture()
+    f.hold('forward', 'left')
+    f.at(50)
+    const r = f.read()
+    expect(r.vel.x).toBeCloseTo(2.263, 3)
+    expect(r.vel.y).toBeCloseTo(2.263, 3)
+  })
+
+  it('gives a worn object its wearer\'s velocity and no acceleration', async () => {
+    const f = await fixture()
+    f.hold('forward')
+    f.at(30)
+    let r = f.read()
+    expect(r.vel).toEqual(r.ownerVel)
+    expect(r.accel).toEqual(v(0, 0, 0))
+    f.release()
+    f.at(200)
+    r = f.read()
+    expect(r.vel.x).toBeGreaterThan(0)
+    expect(r.vel).toEqual(r.ownerVel)
+    expect(r.accel).toEqual(v(0, 0, 0))
+  })
+
+  it('follows the ground it walks over', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: (x: number) => 22 + x / 10 })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'walker', position: v(100, 100, 32.975) })
+    world.holdKeys(avatar, ['forward'])
+    const { linkset } = await loadLinkset({ world, region: 'home', owner: OWNER, prims: [{}] })
+    linkset.advanceTime(1000)
+    expect(avatar.position.x).toBeCloseTo(103.2, 1)
+    expect(avatar.position.z).toBeCloseTo(22 + avatar.position.x / 10 + 0.975, 3)
+  })
+
+  it('keeps the height of an avatar standing above the ground', async () => {
+    const f = await fixture({ position: v(100, 100, 1999) })
+    f.hold('forward')
+    f.at(1000)
+    expect(f.read().pos.z).toBe(1999)
+  })
+
+  // In-world: a fall that ended on the sea floor, 0.92 m above ground about 19 m under the water,
+  // read "Standing"; an avatar there walks as on land.
+  it('walks under water like on land', async () => {
+    const f = await fixture({ ground: 0, water: 20, position: v(100, 100, 0.975) })
+    f.hold('forward')
+    f.at(500)
+    const r = f.read()
+    expect(r.anim).toBe('Walking')
+    expect(r.pos.z).toBeCloseTo(0.975, 5)
+  })
+})
+
+describe('crouching', () => {
+  // In-world: down held 2 s on the ground -> "Crouching" with AGENT_CROUCHING at once, "Standing"
+  // at once on release, the avatar never moving.
+  it('crouches while down is held', async () => {
+    const f = await fixture()
+    f.hold('down')
+    f.at(20)
+    let r = f.read()
+    expect(r.anim).toBe('Crouching')
+    expect(r.info & AGENT_CROUCHING).toBe(AGENT_CROUCHING)
+    expect(r.vel).toEqual(v(0, 0, 0))
+    f.release()
+    f.at(40)
+    r = f.read()
+    expect(r.anim).toBe('Standing')
+    expect(r.info & AGENT_CROUCHING).toBe(0)
+  })
+
+  // In-world (LSL, three runs): down and forward held 2 s -> "Crouching", creeping up to 0.57 m/s,
+  // then "CrouchWalking" with AGENT_CROUCHING and AGENT_WALKING at 2.0 m/s 0.69-0.73 s after the
+  // keys went down; on release "Walking" without AGENT_CROUCHING, slowing, and "Standing" 0.38-0.42 s later.
+  it('creeps, then crouch-walks at 2 m/s', async () => {
+    const f = await fixture()
+    f.hold('down', 'forward')
+    f.at(500)
+    let r = f.read()
+    expect(r.anim).toBe('Crouching')
+    expect(r.vel.x).toBeGreaterThan(0.2)
+    expect(r.vel.x).toBeLessThan(0.6)
+    f.at(800)
+    r = f.read()
+    expect(r.anim).toBe('CrouchWalking')
+    expect(r.info & (AGENT_CROUCHING | AGENT_WALKING)).toBe(AGENT_CROUCHING | AGENT_WALKING)
+    expect(r.vel.x).toBeCloseTo(2, 5)
+    f.release()
+    f.at(830)
+    r = f.read()
+    expect(r.anim).toBe('Walking')
+    expect(r.info & (AGENT_CROUCHING | AGENT_WALKING)).toBe(AGENT_WALKING)
+    f.at(1300)
+    expect(f.read().anim).toBe('Standing')
+  })
+})
+
+describe('jumping', () => {
+  // In-world: up pressed on the ground -> "PreJumping" for 0.58-0.78 s, held still, whether the key
+  // was held 0.4 s or 1.5 s; then "Jumping" with AGENT_IN_AIR, rising at 8.85 m/s to 3.93 m above
+  // where it stood and landing 1.78-1.80 s later at -8.59 m/s; "Landing" for 0.64-0.69 s; "Standing".
+  it('plays the pre-jump, the jump and the landing', async () => {
+    const f = await fixture()
+    f.hold('up')
+    f.at(20)
+    expect(f.read().anim).toBe('PreJumping')
+    f.release()
+    f.at(600)
+    let r = f.read()
+    expect(r.anim).toBe('PreJumping')
+    expect(r.info & AGENT_IN_AIR).toBe(0)
+    f.at(700)
+    r = f.read()
+    expect(r.anim).toBe('Jumping')
+    expect(r.info & AGENT_IN_AIR).toBe(AGENT_IN_AIR)
+    expect(r.vel.z).toBeGreaterThan(8)
+    f.at(650 + 900)
+    expect(f.read().pos.z).toBeCloseTo(GROUND + 3.97, 1)
+    f.at(650 + 1760)
+    expect(f.read().anim).toBe('Jumping')
+    f.at(650 + 1850)
+    r = f.read()
+    expect(r.anim).toBe('Landing')
+    expect(r.info & AGENT_IN_AIR).toBe(0)
+    expect(r.pos.z).toBeCloseTo(GROUND, 5)
+    f.at(650 + 1850 + 600)
+    expect(f.read().anim).toBe('Landing')
+    f.at(650 + 1850 + 700)
+    expect(f.read().anim).toBe('Standing')
+  })
+
+  // In-world: up pressed with forward held while walking -> "PreJumping", walking on at 3.2 m/s,
+  // then "Jumping" with forward held, the speed rising toward 5 m/s (4.94-4.95 at landing), and
+  // "Walking" again within a frame of landing. With no key held during "PreJumping" the avatar
+  // kept the 3.2 m/s it had.
+  it('jumps while walking and walks on after landing', async () => {
+    const f = await fixture()
+    f.hold('forward')
+    f.at(500)
+    f.hold('up')
+    f.at(520)
+    let r = f.read()
+    expect(r.anim).toBe('PreJumping')
+    expect(r.vel.x).toBeCloseTo(3.2, 5)
+    f.release('up')
+    f.at(1300)
+    r = f.read()
+    expect(r.anim).toBe('Jumping')
+    f.at(500 + 650 + 1700)
+    r = f.read()
+    expect(r.anim).toBe('Jumping')
+    expect(r.vel.x).toBeGreaterThan(4.8)
+    expect(r.vel.x).toBeLessThan(5)
+    f.at(500 + 650 + 1850)
+    r = f.read()
+    expect(r.anim).toBe('Walking')
+    expect(r.vel.x).toBeCloseTo(3.2, 5)
+  })
+
+  it('keeps its speed getting ready to jump with no key held', async () => {
+    const f = await fixture()
+    f.hold('forward')
+    f.at(500)
+    f.release()
+    f.hold('up')
+    f.at(600)
+    const r = f.read()
+    expect(r.anim).toBe('PreJumping')
+    expect(r.vel.x).toBeCloseTo(3.2, 5)
+  })
+
+  it('jumps once for each press', async () => {
+    const f = await fixture()
+    f.hold('up')
+    f.at(4500)
+    expect(f.read().anim).toBe('Standing')
+  })
+})
+
+describe('flying', () => {
+  // In-world: RLV fly on the ground -> AGENT_FLYING, then "Hovering Up" with AGENT_IN_AIR for
+  // 0.35-0.40 s, rising, then "Hovering", settling 2.63-2.66 m above where the avatar stood after
+  // about 1 s.
+  it('takes off from the ground and hovers', async () => {
+    const f = await fixture()
+    expect(f.world.setFlying(f.avatar, true).allowed).toBe(true)
+    f.at(20)
+    let r = f.read()
+    expect(r.anim).toBe('Hovering Up')
+    expect(r.info & (AGENT_FLYING | AGENT_IN_AIR)).toBe(AGENT_FLYING | AGENT_IN_AIR)
+    f.at(400)
+    r = f.read()
+    expect(r.anim).toBe('Hovering')
+    expect(r.vel.z).toBeGreaterThan(0)
+    f.at(1500)
+    r = f.read()
+    expect(r.pos.z).toBeCloseTo(GROUND + 2.65, 2)
+    expect(r.vel).toEqual(v(0, 0, 0))
+  })
+
+  // In-world: up held 2 s while hovering -> "Hovering Up" at once, climbing to 16.0 m/s; on release
+  // "Hovering", slowing to rest within about 1 s. Down held 1 s -> "Hovering Down", sinking to
+  // 22.7 m/s; on release "Hovering", at rest about 1.3 s later.
+  it('climbs and sinks while up or down is held', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    f.at(2000)
+    f.hold('up')
+    f.at(2020)
+    expect(f.read().anim).toBe('Hovering Up')
+    f.at(4000)
+    let r = f.read()
+    expect(r.vel.z).toBeCloseTo(16, 1)
+    f.release()
+    f.at(4030)
+    expect(f.read().anim).toBe('Hovering')
+    f.at(5200)
+    r = f.read()
+    expect(r.vel).toEqual(v(0, 0, 0))
+    const top = r.pos.z
+    expect(top).toBeGreaterThan(GROUND + 30)
+    f.hold('down')
+    f.at(5220)
+    expect(f.read().anim).toBe('Hovering Down')
+    f.at(6200)
+    expect(f.read().vel.z).toBeCloseTo(-23, 0)
+    f.release()
+    f.at(7600)
+    r = f.read()
+    expect(r.anim).toBe('Hovering')
+    expect(r.vel).toEqual(v(0, 0, 0))
+  })
+
+  // In-world: down held at the ground while flying -> "Hovering Down" at the ground, still flying.
+  it('stays flying at the ground while down is held', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    f.at(1500)
+    f.hold('down')
+    f.at(4000)
+    const r = f.read()
+    expect(r.anim).toBe('Hovering Down')
+    expect(r.pos.z).toBeCloseTo(GROUND, 5)
+    expect(r.info & AGENT_FLYING).toBe(AGENT_FLYING)
+  })
+
+  // In-world: forward held 3 s while hovering -> "FlyingSlow", then "Flying" within 0.2 s as the
+  // speed passed 9 m/s, reaching 16.0 m/s; back and the side keys the same. On release "Flying"
+  // until below about 4 m/s, "FlyingSlow" until below about 2 m/s, then "Hovering".
+  it('flies forward at 16 m/s', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    f.at(1500)
+    f.hold('forward')
+    f.at(1520)
+    expect(f.read().anim).toBe('FlyingSlow')
+    f.at(1800)
+    expect(f.read().anim).toBe('Flying')
+    f.at(4500)
+    let r = f.read()
+    expect(r.vel.x).toBeCloseTo(16, 1)
+    expect(r.info & AGENT_WALKING).toBe(0)
+    f.release()
+    f.at(4700)
+    expect(f.read().anim).toBe('Flying')
+    f.at(5050)
+    expect(f.read().anim).toBe('FlyingSlow')
+    f.at(5300)
+    r = f.read()
+    expect(r.anim).toBe('Hovering')
+    f.at(5600)
+    expect(f.read().vel).toEqual(v(0, 0, 0))
+  })
+
+  // In-world: RLV fly off while hovering 16.7 m and 40.4 m up -> "Falling Down" with AGENT_IN_AIR
+  // and without AGENT_FLYING, falling at about 9.8 m/s per second; at the ground "Standing Up" for
+  // 2.67-2.87 s, then "Standing". A jump's 8.6 m/s landing reads "Landing" instead.
+  it('falls when flying stops in the air', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    f.at(1500)
+    f.hold('up')
+    f.at(2500)
+    f.release()
+    f.at(4000)
+    const height = f.read().pos.z - GROUND
+    expect(f.world.setFlying(f.avatar, false).allowed).toBe(true)
+    f.at(4020)
+    let r = f.read()
+    expect(r.anim).toBe('Falling Down')
+    expect(r.info & (AGENT_FLYING | AGENT_IN_AIR)).toBe(AGENT_IN_AIR)
+    const fall = Math.sqrt(2 * height / 9.8) * 1000
+    f.at(4000 + fall - 50)
+    expect(f.read().anim).toBe('Falling Down')
+    f.at(4000 + fall + 50)
+    r = f.read()
+    expect(r.anim).toBe('Standing Up')
+    expect(r.info & AGENT_IN_AIR).toBe(0)
+    expect(r.pos.z).toBeCloseTo(GROUND, 5)
+    f.at(4000 + fall + 2700)
+    expect(f.read().anim).toBe('Standing Up')
+    f.at(4000 + fall + 2900)
+    expect(f.read().anim).toBe('Standing')
+  })
+
+  it('walks again once it has landed', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    f.at(1500)
+    f.world.setFlying(f.avatar, false)
+    f.hold('forward')
+    f.at(6000)
+    expect(f.read().anim).toBe('Walking')
+  })
+})
+
+describe('control events from held keys', () => {
+  // In-world: each held key gave the taken controls' level and edge: forward 1/1 then 0/1, back
+  // 2, left 4, right 8, up 16, down 32, turn left 256 and turn right 512; the existing seat probes
+  // counted one 1/0 per agent update while a key stayed down (35 in 1.5 s).
+  it('sends the press, one event per agent update, and the release', async () => {
+    const f = await fixture()
+    f.hold('forward')
+    f.at(1500)
+    f.release()
+    f.at(1600)
+    const events = controls(f.script)
+    expect(events.slice(0, 2)).toEqual([CONTROL_FWD, CONTROL_FWD])
+    expect(events.slice(-2)).toEqual([0, CONTROL_FWD])
+    const holds = (events.length - 4) / 2
+    expect(holds).toBeGreaterThanOrEqual(34)
+    expect(holds).toBeLessThanOrEqual(36)
+  })
+
+  it('reports every key by its control bit', async () => {
+    const f = await fixture()
+    const bits: Array<[MovementKey, number]> = [['forward', CONTROL_FWD], ['back', CONTROL_BACK], ['left', CONTROL_LEFT],
+      ['right', CONTROL_RIGHT], ['up', CONTROL_UP], ['down', CONTROL_DOWN], ['turnLeft', CONTROL_ROT_LEFT], ['turnRight', CONTROL_ROT_RIGHT]]
+    for (const [key, bit] of bits) {
+      f.script.setGlobal('got', [])
+      f.hold(key)
+      f.after(10)
+      f.release()
+      f.after(4000)
+      expect(controls(f.script)).toEqual([bit, bit, 0, bit])
+    }
+  })
+
+  it('keeps sendControl for tests that drive controls directly', async () => {
+    const f = await fixture()
+    f.script.sendControl(CONTROL_BACK)
+    f.script.sendControl(0)
+    expect(controls(f.script)).toEqual([CONTROL_BACK, CONTROL_BACK, 0, CONTROL_BACK])
+    expect(f.avatar.position.x).toBe(100)
+  })
+
+  // https://wiki.secondlife.com/wiki/LlTakeControls: with pass_on FALSE the taken controls don't
+  // do their normal job.
+  it('does not move the avatar on keys a script took without passing them on', async () => {
+    const f = await fixture({ passOn: false })
+    f.hold('forward')
+    f.at(1000)
+    const r = f.read()
+    expect(r.anim).toBe('Standing')
+    expect(r.pos.x).toBe(100)
+    expect(r.pos.z).toBeCloseTo(GROUND, 5)
+    expect(controls(f.script).slice(0, 2)).toEqual([CONTROL_FWD, CONTROL_FWD])
+  })
+})
+
+describe('held keys and the rest of the avatar', () => {
+  // In-world (2026-11-24, worn-motion-events): walking forward for 1 s gave moving_start 0.22 s
+  // after the key went down and moving_end 0.54 s after it came up.
+  it('tells worn objects when the walk starts and ends', async () => {
+    const f = await fixture()
+    const base = f.script.global('got')
+    expect(base).toEqual([])
+    f.hold('forward')
+    f.at(1000)
+    f.release()
+    f.at(2000)
+    const marks = got(f.script).filter(x => typeof x === 'string') as string[]
+    expect(marks.map(m => m.split(' ')[0])).toEqual(['ms', 'me'])
+  })
+
+  it('stops walking when the avatar sits down', async () => {
+    const f = await fixture()
+    const { linkset: seat } = await loadLinkset({ world: f.world, region: 'home', position: v(110, 100, 22.5), prims: [{}] })
+    f.hold('forward')
+    f.at(300)
+    expect(f.world.sitAvatar(f.avatar, seat.prims[0]!)).toBe(true)
+    f.at(400)
+    const r = f.read()
+    expect(r.anim).toBe('Sitting')
+    expect(r.info & AGENT_WALKING).toBe(0)
+    expect(f.avatar.velocity).toEqual(v(0, 0, 0))
+    expect(controls(f.script).length).toBeGreaterThan(4)
+  })
+
+  it('leaves setAnimationState to tests that set the state by hand', async () => {
+    const f = await fixture()
+    f.script.setAnimationState(OWNER, 'Turning Left')
+    expect(f.read().anim).toBe('Turning Left')
+  })
+
+  it('lists the keys held and rejects unknown ones', async () => {
+    const f = await fixture()
+    f.hold('forward', 'left')
+    expect(f.world.heldKeys(f.avatar)).toEqual(['forward', 'left'])
+    f.release('left')
+    expect(f.world.heldKeys(f.avatar)).toEqual(['forward'])
+    expect(() => f.world.holdKeys(f.avatar, ['jump' as MovementKey])).toThrow(/Unknown movement key/)
+  })
+})
+
+describe('held keys in SLua', () => {
+  // In-world: the SLua logger read the same states, flags and velocities as the LSL one.
+  it('reads the walk from SLua', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'walker', position: v(100, 100, GROUND) })
+    const { linkset, scripts } = await loadLinkset({
+      world, region: 'home', owner: OWNER, prims: [{ scripts: [{ name: 'reader', language: 'slua', source: { source: `
+        snap = {}
+        LLEvents:on("link_message", function(s, n, m, id)
+          local o = ll.GetOwner()
+          snap = { ll.GetAnimation(o), ll.GetAgentInfo(o), ll.GetVel() }
+        end)` } }] }],
+    })
+    linkset.attachToAvatar(OWNER, 1)
+    const script = scripts.reader!
+    script.start()
+    world.holdKeys(avatar, ['forward'])
+    linkset.advanceTime(100)
+    script.fire('link_message', { sender_num: 1, num: 0, str: '', id: NULL_KEY })
+    linkset.settle([script])
+    const [anim, info, vel] = script.global('snap') as [string, number, Vector]
+    expect(anim).toBe('Walking')
+    expect(info & AGENT_WALKING).toBe(AGENT_WALKING)
+    expect(vel.x).toBeCloseTo(3.2, 5)
+  })
+})

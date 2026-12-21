@@ -120,7 +120,7 @@ s.denyPermissions(request?)                     // answer it with No
 s.grantExperiencePermissions()                  // accept the latest llRequestExperiencePermissions; fires `experience_permissions`
 s.denyExperiencePermissions(reason?)            // decline it; fires `experience_permissions_denied` (XP_ERROR_NOT_PERMITTED by default)
 s.answerDialog(text, { name? })                 // answer the latest llDialog / llTextBox as its avatar; fires `listen`
-s.sendControl(level)                            // the permission agent holds exactly these CONTROL_* bits; fires `control`
+s.sendControl(level)                            // the permission agent holds exactly these CONTROL_* bits; fires `control` without moving the avatar
 s.sendGameControl(agent, { mode?, buttons?, axes?, modeButtons?, modeAxes? }) // the avatar's controller state, as its viewer sends it
 s.setCamera({ pos?, rot?, fov?, aspect? })      // set the camera llGetCameraPos / Rot / FOV / Aspect report
 s.setAnimationState(avatar, "Standing")          // register an avatar in this region and set its locomotion state
@@ -226,6 +226,17 @@ s.mock('llGetRegionTimeDilation', (ctx) => {
 const restore = s.mock('llOwnerSay', (ctx) => { ctx.busy(1000); return ctx.callOriginal() })
 restore()
 ```
+
+## Moving avatars
+
+```ts
+world.holdKeys(avatar, ["forward", "up"])       // the avatar's viewer holds these movement keys down, on top of any held
+world.releaseKeys(avatar, ["up"])               // lets go of these keys, or of every key when none are named
+world.heldKeys(avatar)                          // the keys held, in a fixed order
+world.setFlying(avatar, true)                   // the viewer's Fly (or, with false, Stop Flying) button; returns the action record
+```
+
+The avatar walks, crouches, jumps, flies and falls on the virtual clock as the keys say, and scripts that took its controls get `control` events. [Moving by held keys](avatars.md#moving-by-held-keys) gives the states, flags, speeds and timings.
 
 ## Custom matchers
 
