@@ -21,9 +21,10 @@ const WALK = '6ed24bd8-91aa-4b12-ccc7-c97c857ab4e0'
 
 const LSL = `
 list got;
+string onDetach;
 default {
   state_entry() { llRequestPermissions(llGetOwner(), PERMISSION_TRIGGER_ANIMATION | PERMISSION_ATTACH * (llGetAttached() != 0)); }
-  attach(key id) { if (id == NULL_KEY) got = llGetAnimationList(llGetOwner()); }
+  attach(key id) { if (id == NULL_KEY) { got = llGetAnimationList(llGetOwner()); if (onDetach != "") llStartAnimation(onDetach); } }
   link_message(integer s, integer n, string m, key id) {
     if (m == "detach") llDetachFromAvatar();
     else if (m == "rlv") llOwnerSay("@detachme=force");
@@ -121,6 +122,30 @@ describe('animations a worn object started', () => {
     f.send(script, 'sleep')
     f.wait(1000)
     expect(f.playing()).toEqual([STAND, SLEEP].sort())
+  })
+
+  // In-world: a worn probe whose attach(NULL_KEY) started sleep detached with nothing playing; sleep
+  // started then and was still playing 18 s later. When the probe had started sleep before the
+  // detach, the same handler didn't keep it: it left the list about 0.3 s later (LSL twice, SLua once
+  // each).
+  it('leave an animation the detaching script starts in its attach(NULL_KEY)', async () => {
+    const f = await fixture()
+    const { script } = await f.object({ point: 6 })
+    script.setGlobal('onDetach', 'sleep')
+    f.send(script, 'detach')
+    f.wait(1000)
+    expect(f.playing()).toContain(SLEEP)
+  })
+
+  it('stop an animation the detaching script starts again in its attach(NULL_KEY)', async () => {
+    const f = await fixture()
+    const { script } = await f.object({ point: 6 })
+    script.setGlobal('onDetach', 'sleep')
+    f.send(script, 'sleep')
+    f.wait(100)
+    f.send(script, 'detach')
+    f.wait(1000)
+    expect(f.playing()).toEqual([STAND])
   })
 
   // In-world: every probe's attach(NULL_KEY) still read the animation it had started (LSL and SLua).

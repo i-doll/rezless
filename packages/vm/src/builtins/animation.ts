@@ -286,6 +286,8 @@ const SOURCE_GONE_MS = 250
 
 /** The prims whose scripts started each animation an avatar plays. They move with a link or unlink. */
 const sourcesOf = new WeakMap<AvatarAnimations, Map<string, Set<Prim>>>()
+/** How many detach or removal stops each object has waiting. */
+const stopsPending = new WeakMap<Linkset, number>()
 
 function noteSource(ctx: CallContext, key: string, started: boolean): void {
   const avatar = permissionAvatar(ctx)
@@ -297,6 +299,8 @@ function noteSource(ctx: CallContext, key: string, started: boolean): void {
   // A start of an animation that no longer plays forgets who started it before. Every start makes
   // a new record, so a stop a detach left pending before it doesn't apply.
   expire(ctx.state.animations, avatar)
+  // In-world: a detached object's attach(NULL_KEY) starting what it already played didn't keep it.
+  if (avatar.playing.has(key) && !ctx.linkset.attachment && stopsPending.get(ctx.linkset)) return
   const before = avatar.playing.has(key) ? sources.get(key) ?? [] : []
   sources.set(key, new Set([...before, ctx.prim]))
 }
@@ -316,7 +320,9 @@ export function stopAnimationsFrom(linkset: Linkset): void {
     }
   }
   if (!started.length) return
+  stopsPending.set(linkset, (stopsPending.get(linkset) ?? 0) + 1)
   linkset.clock.scheduleTask({ dead: false }, linkset.clock.now + SOURCE_GONE_MS, () => {
+    stopsPending.set(linkset, stopsPending.get(linkset)! - 1)
     for (const [avatar, key, from] of started) {
       const sources = sourcesOf.get(avatar)!
       // A stop or a start since leaves the playback to its new sources.
