@@ -1279,7 +1279,7 @@ export class Script {
       const carryOn = copy.slua!.adopt(this.slua)
       // Sleeping SLua handlers resume ahead of on_rez with inventory time excluded.
       if (this.task?.slua && (this.slua.running || this.sluaAsleep)) {
-        // The copy gets the event's data, not the host's bookkeeping for the original's delivery.
+        // The copy gets the event's data as it reads after inventory, and no part in the original's delivery.
         const slua = { event: this.task.slua.event, payload: eventData(this.task.slua.event, this.task.slua.payload) }
         copy.sluaAsleep = true
         copy.task = {
@@ -1833,7 +1833,7 @@ export class Script {
    */
   private carrySleepingHandler(copy: Script, task: Task & { lsl: LslRun }): void {
     const { handler, args, state, globals, sets, journal } = task.lsl
-    // The copy gets the event's data, not the host's bookkeeping for the original's delivery.
+    // The copy gets the event's data as it reads after inventory, and no part in the original's delivery.
     const payload = eventData(handler.name, task.lsl.payload)
     copy.globals.restore(globals)
     copy.state.currentState = state
@@ -2343,14 +2343,10 @@ const lostInSlua = (s: Script, e: QueuedEvent, task: Task | null | undefined) =>
 /** Busy-held or pre-existing touch events do not absorb clicks from other avatars after carry. */
 const keepsBusy = (e: QueuedEvent, task: Task | null | undefined) => isTouch(e.event) && (!!e.busy || !!task && cameUp(e) <= task.startedAt)
 
-/** A copy of an event's payload without the keys the host keeps for itself (`__...`), as it reads after inventory. */
+/** A copy of an event's payload as it reads after inventory. */
 function eventData(event: string, payload: Record<string, unknown>): Record<string, unknown> {
-  const data: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(payload)) {
-    // A land collision released from a sleep reads the prim's position wherever it runs.
-    if (!key.startsWith('__') || key === '__here') data[key] = key === 'detected' && Array.isArray(value) ? throughInventory(event, value) : value
-  }
-  return data
+  const detected = payload['detected']
+  return { ...payload, ...(Array.isArray(detected) && { detected: throughInventory(event, detected) }) }
 }
 
 interface Task {
