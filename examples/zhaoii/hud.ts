@@ -59,7 +59,10 @@ const ANIMATIONS: Record<string, string> = {
   smoke_idle: 'd2f2ee58-8ad1-06c9-d8d3-3827ba31567a',
   stretch: '80700431-74ec-a008-14f8-77575e73693f',
   surf: '41426836-7437-7e89-025d-0aa4d10f1d69',
+  walk: '6ed24bd8-91aa-4b12-ccc7-c97c857ab4e0',
   whistle: 'b1ed7982-c68e-a982-7561-52a88a5298c0',
+  wink_hollywood: 'c0c4030f-c02b-49de-24ba-2331f43fe41c',
+  yes_head: '15dd911d-be82-2856-26db-27659b142875',
   yes_happy: 'b8c8b2a3-9008-1771-3bfc-90924955ab2d',
   yoga_float: '42ecd00b-9947-a97c-400a-bbc9174c7aeb',
 }
