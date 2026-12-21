@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { CONTROL_BACK, CONTROL_FWD, PERMISSION_TAKE_CONTROLS, PERMISSION_TRIGGER_ANIMATION } from '@rezless/vitest'
 import type { Vector } from '@rezless/vitest'
-import { filledCard, loadHud } from './hud.js'
+import { animKey, filledCard, loadHud } from './hud.js'
 import type { Hud } from './hud.js'
 
 const vendored = (path: string) => readFileSync(new URL(`./zhaoii/${path}`, import.meta.url), 'utf8')
@@ -86,5 +86,19 @@ describe('the ZHAOII HUD', () => {
     hud.touch('MenuHide')
     hud.until(() => settledAt(0), 2_000)
     for (const [name, offset] of at(0)) expectNear(hud.buttons[name].params.position, offset)
+  })
+
+  it("original ZHAOII: rewearing while standing doesn't replay the stand", async () => {
+    const hud = await loadHud()
+    hud.loadCard('Default')
+    hud.after(1_000)
+    expect(hud.playing()).toContain(animKey('clap'))
+    hud.detach()
+    hud.after(500)
+    const started = hud.main.callsOf('llStartAnimation').length
+    hud.wear()
+    // In-world: ZHAOII run on Aditi 2026-12-21 (Rewear 1: detach and re-wear while standing): after the attach the list was empty and no stand animation of any kind played while the avatar kept standing.
+    hud.after(8_000)
+    expect(hud.main.callsOf('llStartAnimation').slice(started)).toEqual([])
   })
 })
