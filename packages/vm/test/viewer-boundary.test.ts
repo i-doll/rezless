@@ -1,11 +1,14 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from '@typescript/typescript6'
 import { describe, expect, it } from 'vitest'
 
 const src = fileURLToPath(new URL('../src/', import.meta.url))
-const rlv = join(src, 'rlv')
+
+function fromSrc(path: string) {
+  return relative(src, path).replaceAll(sep, '/')
+}
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
@@ -41,10 +44,11 @@ function runtimeImports(file: string) {
 describe('viewer boundary', () => {
   it('keeps runtime imports from rlv/ out of the core', () => {
     const offenders = sourceFiles(src)
-      .filter(file => !file.startsWith(rlv + '/') && relative(src, file) !== 'index.ts')
-      .flatMap(file => runtimeImports(file)
-        .filter(target => target.startsWith(rlv + '/'))
-        .map(target => `${relative(src, file)} -> ${relative(src, target)}`))
+      .map(fromSrc)
+      .filter(file => !file.startsWith('rlv/') && file !== 'index.ts')
+      .flatMap(file => runtimeImports(join(src, file)).map(fromSrc)
+        .filter(target => target.startsWith('rlv/'))
+        .map(target => `${file} -> ${target}`))
     expect(offenders).toEqual([])
   })
 
@@ -66,7 +70,7 @@ f()`)).toEqual(['./rlv/d.js', './rlv/e.js', './rlv/f.js', './rlv/g.js', './rlv/h
   })
 
   it('connects the RLV viewer when the package loads', () => {
-    const imports = runtimeImports(join(src, 'index.ts')).map(target => relative(src, target))
+    const imports = runtimeImports(join(src, 'index.ts')).map(fromSrc)
     expect(imports).toContain('rlv/connect.js')
   })
 })
