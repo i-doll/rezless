@@ -14,23 +14,20 @@ function sourceFiles(dir: string): string[] {
   })
 }
 
-function isTypeOnly(statement: string) {
-  if (/^(import|export)\s+type\b/.test(statement)) return true
-  const named = /^(?:import|export)\s*\{([^}]*)\}\s*from/.exec(statement)
-  if (!named) return false
-  const specifiers = named[1]!.split(',').map(s => s.trim()).filter(Boolean)
-  return specifiers.length > 0 && specifiers.every(s => s.startsWith('type '))
+// verbatimModuleSyntax keeps `import { type X }` as a runtime import, so only the keyword form is type-only.
+function runtimeSpecifiers(source: string) {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"\w])\/\/.*$/gm, '$1')
+  const found: string[] = []
+  const statements = /^\s*(?:import(?!\s*\()|export)(\s+type\b)?[^;'"]*?(?:from\s*)?['"]([^'"]+)['"]/gm
+  for (const [, type, specifier] of code.matchAll(statements)) if (!type) found.push(specifier!)
+  const dynamic = /\bimport\(\s*['"]([^'"]+)['"]\s*\)(?!\s*\.\s*(?!then\b|catch\b|finally\b)\w)/g
+  for (const [, specifier] of code.matchAll(dynamic)) found.push(specifier!)
+  return found
 }
 
 function runtimeImports(file: string) {
-  const text = readFileSync(file, 'utf8')
-  const found: string[] = []
-  const statements = /^\s*((?:import|export)\b[^;'"]*?(?:from\s*)?['"]([^'"]+)['"])/gm
-  for (const [, statement, specifier] of text.matchAll(statements)) {
-    if (!isTypeOnly(statement!.trim())) found.push(specifier!)
-  }
-  for (const [, specifier] of text.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)) found.push(specifier!)
-  return found.filter(s => s.startsWith('.')).map(s => resolve(dirname(file), s))
+  return runtimeSpecifiers(readFileSync(file, 'utf8'))
+    .filter(s => s.startsWith('.')).map(s => resolve(dirname(file), s))
 }
 
 describe('viewer boundary', () => {
@@ -41,6 +38,21 @@ describe('viewer boundary', () => {
         .filter(target => target.startsWith(rlv + '/'))
         .map(target => `${relative(src, file)} -> ${relative(src, target)}`))
     expect(offenders).toEqual([])
+  })
+
+  it('finds runtime imports the way the compiler emits them', () => {
+    expect(runtimeSpecifiers(`import type { A } from './a.js'
+export type { B } from './b.js'
+import { type C } from './c.js'
+export { type D } from './d.js'
+import {
+  e, // don't route it
+} from './e.js'
+import './f.js'
+export * from './g.js'
+type H = import('./h.js').H
+const i = await import('./i.js')
+import('./j.js').then(() => {})`)).toEqual(['./c.js', './d.js', './e.js', './f.js', './g.js', './i.js', './j.js'])
   })
 
   it('connects the RLV viewer when the package loads', () => {
