@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.21.0](https://github.com/i-doll/rezless/compare/v0.20.0...v0.21.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **vm:** Letting go of a movement key no longer turns the avatar: llGetRot reads the same heading before and after the settling that follows a walk back or sideways. Turning keys still turn the avatar as before.
+* **vm:** An animation a script started with llStartAnimation now stops 250 ms after its object detaches, is deleted or is taken, or after the wearer of that object logs off; an animation two objects started stops when either of them goes. Before, it kept playing in llGetAnimationList and s.getPlayingAnimations until a script stopped it.
+* **vm:** An avatar that stops a held-key walk that used back, left or right settles before it reads "Standing". It reads "Turning Left" or "Turning Right" for 0.4–0.85 s, depending on the keys, and turns 1.9° that way, except after a forward and right walk. It used to read "Standing" from the end of the stop with its heading unchanged.
+* **vm:** llGetAnimationList and getPlayingAnimations no longer list a one-shot built-in animation such as backflip, clap or dance1 after its measured length has passed, whether a script, a locomotion state or an animation override started it; only looped built-ins and inventory animations stay listed until a script stops them.
+
+### Features
+
+* **vm:** end one-shot built-in animations after their measured length ([#983](https://github.com/i-doll/rezless/issues/983)) ([88ac77f](https://github.com/i-doll/rezless/commit/88ac77f6503b7e402a59c9ca92ef68710100fa93)), refs [#980](https://github.com/i-doll/rezless/issues/980)
+
+
+### Bug Fixes
+
+* **vm:** keep the heading when an avatar settles after a walk ([#988](https://github.com/i-doll/rezless/issues/988)) ([9412515](https://github.com/i-doll/rezless/commit/941251520ab2ec4145d350fda899d5f4b7c94514))
+* **vm:** settle back and sideways walks with a short turn ([#986](https://github.com/i-doll/rezless/issues/986)) ([411035a](https://github.com/i-doll/rezless/commit/411035a8795c6d59c8015c91f734440cd48c4d22)), refs [#982](https://github.com/i-doll/rezless/issues/982)
+* **vm:** stop the animations an object started when it detaches or goes ([#985](https://github.com/i-doll/rezless/issues/985)) ([ba3e1eb](https://github.com/i-doll/rezless/commit/ba3e1eb5e5548ed1cf9ef114d54f10a23feda511)), refs [#981](https://github.com/i-doll/rezless/issues/981)
+
 ## [0.20.0](https://github.com/i-doll/rezless/compare/v0.19.0...v0.20.0) (2026-12-21)
 
 
