@@ -325,11 +325,13 @@ const door = await loadLinkset({ world, region: 'Callida', position: { x: 5, y: 
 const remote = await loadLinkset({ world, region: 'Opportuna', position: { x: 5, y: 3, z: 25 }, prims: [...] })
 
 remote.prims[0].params.position = { x: 5, y: 20, z: 25 } // move it
-door.linkset.advanceTime(1_000)                           // advances the whole world
+world.advanceTime(1_000)                                  // advances the whole world
 ```
 
-Every linkset in a world shares the world's clock, so advancing time on any
-script or linkset runs every script's events in time order. Whisper, say and
+Every linkset in a world shares the world's clock, so `world.advanceTime(ms)`,
+or advancing time on any script or linkset in it, runs every script's events and
+the avatars' movement in time order. `world.advanceTime` also works in a world
+with no linksets. Whisper, say and
 shout cross region borders; `llRegionSay` and `llRegionSayTo` stay in the
 sender's region.
 
