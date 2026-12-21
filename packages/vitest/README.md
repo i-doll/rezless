@@ -319,7 +319,12 @@ linkset.touch(2, { face: 0, st: { x: 0.5, y: 0.5, z: 0 }, hold: 1_500, avatar: {
                                         //   1000/45 ms in SLua until the release, and
                                         //   a script stopped at the release keeps getting `touch`
                                         //   until that avatar's next click; `pos`, `normal` and
-                                        //   `binormal` set the other llDetectedTouch* values
+                                        //   `binormal` set the other llDetectedTouch* values.
+                                        //   When the clicking avatar (the owner if `avatar` is
+                                        //   left out) is in the object's World, llDetectedPos,
+                                        //   Rot and Vel read it as it was at the click, and in
+                                        //   touch_end at the release; `pos`, `rot` or `vel` in
+                                        //   `avatar` replace them for the whole click
 linkset.press(2, { avatar: { key: 'k', name: 'Alice' } })
 linkset.release({ key: 'k' })           // hold a click until its release, to overlap avatars'
                                         //   clicks in any order; advance time to run the events

@@ -91,7 +91,12 @@ export interface TouchOptions {
   readonly binormal?: Vector
   /** Milliseconds the click is held before release. Default 0. */
   readonly hold?: number
-  /** Who clicked. Defaults to the owner. */
+  /**
+   * Who clicked. Defaults to the owner. When that avatar is in the object's world, llDetectedPos,
+   * Rot and Vel read the avatar's position, rotation and velocity at the click, and at the release
+   * in touch_end; `pos`, `rot` and `vel` set here replace them for the whole click. Any other
+   * toucher reads zero for those not set.
+   */
   readonly avatar?: Omit<DetectedEntry, 'linkNumber' | 'touchFace' | 'touchST' | 'touchUV' | 'touchPos' | 'touchNormal' | 'touchBinormal'>
 }
 
@@ -117,6 +122,8 @@ interface PressedClick {
   readonly prim: Prim
   readonly by: string
   readonly detected: ReadonlyArray<DetectedEntry>
+  /** The toucher values the test gave, which the whole click keeps. */
+  readonly given: Pick<DetectedEntry, 'pos' | 'rot' | 'vel'>
   readonly receivers: Script[]
   readonly clicks: Map<Script, HeldTouch>
   readonly at: number
@@ -1121,9 +1128,16 @@ export class Linkset {
     for (const s of new Set([...prim.scripts, ...root.scripts])) if (s.running && !s.waitsToStart && !s.rezHeld) s.start()
     const avatar = opts.avatar ?? { key: this.owner, name: '' }
     const by = avatar.key.toLowerCase()
+    const given = {
+      ...(avatar.pos && { pos: avatar.pos }),
+      ...(avatar.rot && { rot: avatar.rot }),
+      ...(avatar.vel && { vel: avatar.vel }),
+    }
     const detected: DetectedEntry[] = [
       {
         ...avatar,
+        ...this.toucher(by),
+        ...given,
         linkNumber: prim.linkNumber,
         touchFace: opts.face ?? 0,
         ...(opts.st && { touchST: opts.st }),
@@ -1137,21 +1151,36 @@ export class Linkset {
     const clicks = new Map<Script, HeldTouch>()
     const firstAt = this.clock.now + firstTouchMs
     for (const s of receivers.filter(live)) clicks.set(s, pressFor(s, by, detected, firstAt))
-    return { prim, by, detected, receivers, clicks, at: this.clock.now }
+    return { prim, by, detected, given, receivers, clicks, at: this.clock.now }
   }
 
   /** Release a pressed click and return the scripts it reached. */
-  private releaseClick({ prim, by, detected, receivers, clicks, at }: PressedClick): Script[] {
+  private releaseClick({ prim, by, detected, given, receivers, clicks, at }: PressedClick): Script[] {
     const held = this.clock.now > at
     // Releases follow the current pass routing and link number; newly reached scripts get only touch_end.
+    // touch_end reads the toucher as it is at the release; the values the test gave stay.
+    const atRelease = { ...this.toucher(by), ...given }
+    const moved = (['pos', 'rot', 'vel'] as const).some((k) => !sameValue(atRelease[k], detected[0]![k]))
     const now = (d: ReadonlyArray<DetectedEntry>) =>
-      held || d.some((e) => e.linkNumber !== prim.linkNumber) ? d.map((e) => ({ ...e, linkNumber: prim.linkNumber })) : d
+      held || moved || d.some((e) => e.linkNumber !== prim.linkNumber)
+        ? d.map((e) => ({ ...e, ...atRelease, linkNumber: prim.linkNumber }))
+        : d
     const released = touchRoute(prim)
     const late = released.filter((s) => !clicks.has(s) || clicks.get(s)!.cut)
     for (const s of late) endLateClick(s, by, now(detected))
     for (const [s, click] of clicks) releaseFor(s, by, click, live(s) && released.includes(s), now)
     armTouches(this.clock)
     return [...receivers, ...late]
+  }
+
+  /** What a touch detects of avatar `key` in this object's world now: position relative to this object's region, rotation and velocity. */
+  private toucher(key: string): Pick<DetectedEntry, 'pos' | 'rot' | 'vel'> {
+    const avatar = this.world?.avatars.find((a) => a.key.toLowerCase() === key)
+    if (!avatar) return {}
+    const from = this.world!.corner(avatar.region)
+    const to = this.world!.corner(this.region)
+    const pos = { x: from.x + avatar.position.x - to.x, y: from.y + avatar.position.y - to.y, z: avatar.position.z }
+    return { pos, rot: { ...avatar.rotation }, vel: { ...avatar.velocity } }
   }
 
   private globalPosition(prim: Prim): Vector {
@@ -1231,6 +1260,9 @@ export class Linkset {
     drainQueue(this.clock, this.peers, until)
   }
 }
+
+const sameValue = (a: object | undefined, b: object | undefined) =>
+  a === b || !!a && !!b && Object.entries(a).every(([k, v]) => (b as Record<string, unknown>)[k] === v)
 
 function distanceSquared(a: Vector, b: Vector): number {
   return (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2
