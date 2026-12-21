@@ -54,7 +54,7 @@ import type { CoverageAs, CoverageReport } from './coverage.js'
 import type { EvalResult, LslType, LslValue } from './values/types.js'
 import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
-import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, TOUCH_AGAIN, cameUp, marksOf, toMicroseconds, type EventMarks } from './clock.js'
+import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, cameUp, marksOf, toMicroseconds, type EventMarks } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
 import { Linkset, forgetHeldTouches, losesNewClickTouch, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, carrySpin, type HeldTouch } from './linkset.js'
 import { Prim } from './prim.js'
@@ -1452,7 +1452,7 @@ export class Script {
       const payload = detached && isTouch(e.event) && Array.isArray(detected)
         ? { ...e.payload, detected: throughInventory(e.event, detected) } : e.payload
       const at = Math.max(e.at, this.now)
-      const ended = endedClick !== undefined && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && cameUp(e) <= endedClick || ownTouch(e, ownClick)
+      const ended = endedClick !== undefined && isTouch(e.event) && !e.touch?.again && cameUp(e) <= endedClick || ownTouch(e, ownClick)
       const carried = e.at > this.now ? undefined
         : ended ? { late: false, takesIn: false, behind: false, detached }
         : carriedTouch(e, before, detached, lostInSlua(this, e, before))
@@ -2329,7 +2329,7 @@ function carriedTouch(e: QueuedEvent, task: Task | null | undefined, detached: b
 /** Whether `e` belongs to the click held as a carried handler began, by the avatars and release times in `own`. */
 const ownTouch = (e: QueuedEvent, own: ReadonlyMap<string, number> | undefined) => {
   const detected = e.payload['detected']
-  return !!own && isTouch(e.event) && !e.payload[TOUCH_AGAIN] && Array.isArray(detected) &&
+  return !!own && isTouch(e.event) && !e.touch?.again && Array.isArray(detected) &&
     detected.some((d: DetectedEntry) => cameUp(e) <= (own.get(d.key.toLowerCase()) ?? -Infinity) + 1e-6)
 }
 

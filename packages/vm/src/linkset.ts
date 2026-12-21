@@ -5,7 +5,7 @@ import { pauseTargets, resumeTargets } from './builtins/targets.js'
 import { flushDamageEvents } from './builtins/damage.js'
 import { playCollisionSounds, playLandSound } from './builtins/collision.js'
 import { copyMovingState, copyPhysicalMotion, duplicatedPhysical, queueMoving, SELECTION_MS, selectMotion, selectPhysical, setVelocity } from './builtins/motion.js'
-import { LATE_TOUCH_START, LinksetClock, TOUCH_AGAIN, SIM_FRAME_MS, cameUp, marksOf, type QueuedEvent } from './clock.js'
+import { LinksetClock, SIM_FRAME_MS, cameUp, marksOf, type QueuedEvent } from './clock.js'
 import { Prim } from './prim.js'
 import { deterministicKey } from './keys.js'
 import { restepRezzedShape } from './prim-params.js'
@@ -137,7 +137,8 @@ function repeater(clock: LinksetClock) {
 
 function scheduleTouch(s: Script, event: string, detected: ReadonlyArray<DetectedEntry>, extra?: { held?: boolean; late?: true | 'merged'; again?: true }): void {
   if (!s.handles(event)) return
-  s.linkset.clock.scheduleTouch(s, event, { num_detected: detected.length, detected, ...(extra?.late && { [LATE_TOUCH_START]: extra.late }), ...(extra?.again && { [TOUCH_AGAIN]: true }) }, extra?.held)
+  const touch = extra?.late || extra?.again ? { ...(extra.late && { late: extra.late }), ...(extra.again && { again: extra.again }) } : undefined
+  s.linkset.clock.scheduleTouch(s, event, { num_detected: detected.length, detected }, extra?.held, touch)
 }
 
 /** Whether touch events carried through take/detach await `s` and reject merges from new clicks. */
@@ -319,7 +320,7 @@ function raiseHeldTouches(clock: LinksetClock): void {
       // A click in the new click a touch_start makes waits for one touch of its own.
       if (inNewClick(s, click)) {
         // Without a touch_end handler the new click raises no touch.
-        if (newClickTouches(s) && !clock.pendingEvents().some((e) => e.target === s && e.event === 'touch' && e.payload[TOUCH_AGAIN] && detectedIn(e).some((d) => click.detected.includes(d)))) {
+        if (newClickTouches(s) && !clock.pendingEvents().some((e) => e.target === s && e.event === 'touch' && e.touch?.again && detectedIn(e).some((d) => click.detected.includes(d)))) {
           scheduleTouch(s, 'touch', click.detected, { again: true })
         }
         click.touched = true
@@ -1526,7 +1527,7 @@ export class Linkset {
       // or stuck, unless the avatar's own touch_end waits from the sleep and takes the click in.
       const heldApart = stuck || [...s.heldClicks].some(([k, c]) => k !== by && !c.released && !c.cut && c.again !== started)
       const ownEnd = waitingTouches(s, 'touch_end', by).own
-      const again = s.handlerEvent === 'touch_start' && (makesNewClick(s, started!) || !heldApart && !(ownEnd && !ownEnd.busy && !ownEnd.payload[TOUCH_AGAIN]) && touchStartHasSpun(s, started!))
+      const again = s.handlerEvent === 'touch_start' && (makesNewClick(s, started!) || !heldApart && !(ownEnd && !ownEnd.busy && !ownEnd.touch?.again) && touchStartHasSpun(s, started!))
       // A new click by an avatar whose touch_start still waits from before a detach joins it.
       const joinsOwnStart = again && touchStartCarried(s, started!) && !!waitingTouches(s, 'touch_start', by).own
       if (!s.heldClicks.has(by) && !crowded && !joinsOwnStart) {
