@@ -11,8 +11,9 @@ import { restepRezzedShape } from './prim-params.js'
 import type { Script } from './script.js'
 import { mergeLinksetData, type LinksetDataEntry } from './builtins/linksetdata.js'
 import type { LinkedMessageEntry } from './builtins/linked.js'
-import { touchThroughInventory, type DetectedEntry } from './builtins/detected.js'
-import { armTouches, cutRootClicks, endLateClick, pressFor, releaseFor, resumeHeldTouches, TOUCH_REPEAT_MS, type HeldTouch } from './touch.js'
+import type { DetectedEntry } from './builtins/detected.js'
+import { armTouches, cutRootClicks, endLateClick, pressFor, releaseFor, TOUCH_REPEAT_MS, type HeldTouch } from './touch.js'
+import { scriptFeatures } from './script-features.js'
 import { rememberNotecardAsset } from './builtins/notecard-search.js'
 import { stopAnimationsFrom } from './builtins/animation.js'
 import { forgetDetaching, noteDetaching, urlsFitWearer } from './builtins/http.js'
@@ -331,7 +332,7 @@ export class Linkset {
     this.broadcastAttach(avatar, this.allScripts().filter(script => script.quietAttach))
     for (const script of this.allScripts()) {
       script.clockView.resumeFromInventory()
-      resumeHeldTouches(script)
+      for (const feature of scriptFeatures) feature.worn(script)
     }
     this.applyStoppedPastWearChanges()
   }
@@ -371,18 +372,13 @@ export class Linkset {
     for (const script of this.allScripts()) {
       script.clockView.pauseForInventory()
       script.detached()
+      for (const feature of scriptFeatures) feature.detach(script)
       pauseSensors(script)
       pauseTargets(script)
       // Chat waiting on an interrupted handler replays on re-wear; asleep scripts drop waiting game_control.
       if (script.handling) script.detachedInHandler = true
       else if (script.wakeAt === undefined) this.clock.purgeTarget(script)
       if (script.wakeAt !== undefined) this.clock.purgeWhere((e) => e.target === script && e.event === 'game_control')
-      // Held clicks stay stuck across detach/wear (reading face -1 and raising no touch_end on release).
-      for (const click of script.heldClicks.values()) {
-        click.detected = touchThroughInventory(click.detected)
-        click.released = true
-        delete click.lastTouch
-      }
     }
     if (!loggingOff) this.broadcastAttach(NULL_KEY)
     // A quick attach(NULL_KEY) still holds the URLs; they go once the object is in inventory.

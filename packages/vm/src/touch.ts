@@ -1,7 +1,7 @@
 import { SIM_FRAME_MS, cameUp, type LinksetClock, type QueuedEvent } from './clock.js'
 import type { Script } from './script.js'
 import type { Prim } from './prim.js'
-import type { DetectedEntry } from './builtins/detected.js'
+import { touchThroughInventory, type DetectedEntry } from './builtins/detected.js'
 import { getOrInit } from './builtins/helpers.js'
 
 /** A click a script still counts as held: it gets `touch` for it while `repeating`. */
@@ -166,7 +166,7 @@ export function touchStartSpun(s: Script, started: number): void {
 export const touchStartCarried = (s: Script, started: number) => touchState(s).spunTouchStart?.at === started
 
 /** Give `copy` the spin of the touch_start running on `s`, which a take carries: taking it counts one carry, rezzing it none. */
-export function carrySpin(s: Script, copy: Script, taken: boolean, spun: boolean): void {
+function carrySpin(s: Script, copy: Script, taken: boolean, spun: boolean): void {
   const started = s.handlerStartedAt
   const known = touchState(s).spunTouchStart
   if (s.handlerEvent === 'touch_start' && started !== undefined && copy.handlerStartedAt !== undefined && (spun || touchStartHasSpun(s, started))) {
@@ -346,6 +346,25 @@ export function forgetHeldTouches(s: Script, reset: boolean): void {
     else click.repeating = false
   }
   armTouches(s.linkset.clock)
+}
+
+/** A take or rez leaves the clicks held on `from` stuck on `to` (face -1, no touch_start for another click from the same avatar). */
+export function copyTouches(from: Script, to: Script, taken: boolean, spun: boolean): void {
+  for (const [by, click] of from.heldClicks) {
+    const { lastTouch: _, ...kept } = click
+    to.heldClicks.set(by, { ...kept, detected: touchThroughInventory(click.detected), released: true })
+  }
+  resumeHeldTouches(to)
+  carrySpin(from, to, taken, spun)
+}
+
+/** Held clicks stay stuck across detach/wear (reading face -1 and raising no touch_end on release). */
+export function detachTouches(s: Script): void {
+  for (const click of s.heldClicks.values()) {
+    click.detected = touchThroughInventory(click.detected)
+    click.released = true
+    delete click.lastTouch
+  }
 }
 
 /**

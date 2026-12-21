@@ -57,7 +57,8 @@ import { Env } from './env.js'
 import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, cameUp, marksOf, toMicroseconds, type DamageDelivery, type EventMarks } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
 import { Linkset } from './linkset.js'
-import { forgetHeldTouches, losesNewClickTouch, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, carrySpin, type HeldTouch } from './touch.js'
+import { losesNewClickTouch, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, type HeldTouch } from './touch.js'
+import { scriptFeatures } from './script-features.js'
 import { Prim } from './prim.js'
 import { EVENT_SPECS } from './generated/events.js'
 import type { EventSpec } from './generated/events.js'
@@ -1268,13 +1269,7 @@ export class Script {
     copy.detachedInHandler = this.detachedInHandler
     copy.resetPastWear = this.resetPastWear
     copy.pastWearChanges.push(...this.pastWearChanges)
-    // Held clicks remain stuck across take/rez (face -1, no touch_start for another click from same avatar).
-    for (const [by, click] of this.heldClicks) {
-      const { lastTouch: _, ...kept } = click
-      copy.heldClicks.set(by, { ...kept, detected: touchThroughInventory(click.detected), released: true })
-    }
     copy.running = this.running && !this.dead
-    resumeHeldTouches(copy)
     if (this.slua) {
       // SLua scripts resume out of inventory with their exact Lua VM state intact.
       const carryOn = copy.slua!.adopt(this.slua)
@@ -1303,7 +1298,6 @@ export class Script {
     copy.started = this.started
     // A take keeps a touch_start's spin, as a detach does.
     const task = opts.taken ? this.carriedTask() : this.task
-    carrySpin(this, copy, !!opts.taken, task?.spunUntil !== undefined)
     // A take carries the click a touch_start that only slept runs for, as a detach does.
     const ownClick = task !== this.task && task ? heldAsBegan(this, task.startedAt) : undefined
     // A saved object keeps the mark for every rez. A rezzed one has used it up.
@@ -1341,6 +1335,8 @@ export class Script {
     copy.clockView.timerFramesFromMs = this.running && left < 0 ? copy.now : this.clockView.timerFramesFromMs + copy.now - this.clockView.stoppedAt
     copy.clockView.timeReferenceMs = copy.now - (this.clockView.stoppedAt - this.clockView.timeReferenceMs)
     copy.clockView.minEventDelayMs = this.clockView.minEventDelayMs
+    const how = { taken: !!opts.taken, spun: task?.spunUntil !== undefined }
+    for (const feature of scriptFeatures) feature.copy(this, copy, how)
     copySensors(this, copy)
     copyTargets(this, copy)
     for (const kind of ['move', 'look'] as const) {
@@ -1619,7 +1615,6 @@ export class Script {
       if (e instanceof RuntimeError) this.crash(e)
       throw e
     }
-    forgetHeldTouches(this, true)
     this.state.currentState = 'default'
     this.state.lifecycle.dead = false
     this.state.lifecycle.dying = false
@@ -1632,6 +1627,7 @@ export class Script {
     this.state.permissions.waiting = false
     for (const r of this.state.experienceRequests) r.answered = true
     this.state.controls.taken = null
+    for (const feature of scriptFeatures) feature.reset(this)
     stopSensors(this)
     clearTargets(this)
     resetTargetMotion(this)
@@ -2009,6 +2005,7 @@ export class Script {
         if (!this.handlersByState.has(target)) {
           throw new Error(`unknown state '${target}' in state change`)
         }
+        for (const feature of scriptFeatures) feature.stateChange(this)
         stopSensors(this)
         this.state.listens.length = 0
         // Waiting game_control input carried across state changes runs after the target state's state_entry;
@@ -2017,7 +2014,6 @@ export class Script {
         if (input) this.waitingGameControl = input
         this.linkset.clock.landContactRestarted(this, false)
         this.linkset.clock.purgeTarget(this, this.now, ['__reset', '__running', '__scriptState'])
-        forgetHeldTouches(this, false)
         this.state.currentState = target
         const waiting = this.waitingGameControl
         if (waiting && this.handlersByState.get(target)?.has('game_control')) {
