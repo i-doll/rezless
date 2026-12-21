@@ -90,6 +90,7 @@ describe('ZHAOII under water', () => {
       prims: [{
         scripts: [{
           name: 'gun',
+          stubs: 'throw',
           source: {
             source: `default {
   state_entry() { llRequestPermissions(llGetOwner(), PERMISSION_TRIGGER_ANIMATION); llListen(7, "", NULL_KEY, ""); }
@@ -105,7 +106,7 @@ describe('ZHAOII under water', () => {
     gunSet.advanceTime(0)
     if (gun.permissionRequests.some(r => !r.answered)) gun.grantPermissions()
     const say = (msg: string) => {
-      hud.world.clock.schedule(gun, hud.world.clock.now, 'listen', { channel: 7, name: 'owner', id: OWNER, msg })
+      gun.deliverChat({ channel: 7, name: 'owner', key: OWNER, message: msg })
       hud.after(100)
     }
 
@@ -114,7 +115,7 @@ describe('ZHAOII under water', () => {
     hud.after(500)
     const stopped = stops(hud).length
     say('aim')
-    // In-world: ZHAOII run on Aditi 2026-12-21 (aim_r_handgun from another worn script while walking): with aim_r_handgun playing, ZHAOII stopped dance1 and started no other override, while the built-in walk kept playing.
+    // In-world: ZHAOII run on Aditi 2026-12-21 (aim_r_handgun from another worn script while walking): with aim_r_handgun playing, ZHAOII stopped dance1 and started no other override.
     hud.until(() => plays(hud, 'aim_r_handgun') && !plays(hud, 'dance1'), WINDOW)
     expect(stops(hud).slice(stopped)).toContain('dance1')
     expect(state(hud)).toBe('Walking')

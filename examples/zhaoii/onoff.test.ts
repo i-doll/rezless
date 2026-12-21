@@ -36,7 +36,6 @@ describe('ZHAOII On and Off', () => {
     hud.until(() => rootTexture(hud) === keyOf(hud, 'off'), WINDOW)
     expect(hud.main.running).toBe(true)
     expect(hud.cache.running).toBe(true)
-    // ZHAOII sleeps llSleep(2) before it stops the two scripts.
     hud.until(() => !hud.main.running && !hud.cache.running, SLEEP_MS + WINDOW)
 
     hud.world.holdKeys(hud.avatar, ['forward'])

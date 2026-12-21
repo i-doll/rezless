@@ -72,7 +72,7 @@ describe('ZHAOII locomotion overrides', () => {
     overrides(hud, 'clap', 'dance1')
     expect(state(hud)).toBe('Walking')
     hud.after(2_000)
-    // In-world: ZHAOII run on Aditi 2026-12-21 (Walk forward 3 s): dance1 replaced clap, the built-in walk left the list; female_walk never played.
+    // In-world: ZHAOII run on Aditi 2026-12-21 (Walk forward 3 s): dance1 replaced clap; female_walk never played. In Second Life Main removes the built-in walk only when its handler for the press already reads Walking, which is a race (walk-with-turn run 2026-12-21); rezless always reads Walking at the press, so it always removes it.
     expect(stops(hud).slice(before)).toContainEqual(['walk'])
     expect(stops(hud).slice(before)).toContainEqual(['female_walk'])
     expect(plays(hud, 'walk')).toBe(false)
@@ -82,7 +82,7 @@ describe('ZHAOII locomotion overrides', () => {
     const hud = await standingHud()
     const before = stops(hud).length
     hud.world.holdKeys(hud.avatar, ['back'])
-    // In-world: ZHAOII run on Aditi 2026-12-21 (Walk back 2 s): the same as forward, dance1 replaced clap and the built-in walk left the list.
+    // In-world: ZHAOII run on Aditi 2026-12-21 (Walk back 2 s): the same as forward, dance1 replaced clap. The removal of the built-in walk is the same race as forward (walk-with-turn run 2026-12-21); rezless always removes it.
     overrides(hud, 'clap', 'dance1')
     expect(state(hud)).toBe('Walking')
     expect(stops(hud).slice(before)).toContainEqual(['walk'])
@@ -253,7 +253,7 @@ describe('ZHAOII locomotion overrides', () => {
 
     // In-world: ZHAOII run on Aditi 2026-12-21 (Stop flying at about 3 m): Landing went by before the AO's 0.1 s poll saw it, so no yoga_float played and the stand returned at once.
     // In-world: ZHAOII run on Aditi 2026-12-21 (Flying, detach and re-wear while hovering): a fall of about the same height read Landing long enough for yoga_float, which stayed into Standing until the 1.5 s auto-stop, then clap.
-    // rezless models Landing as 0.65 s (measured in #974, held-movement-keys.test.ts:566); how long it reads varies with sim load.
+    // rezless models Landing as 0.65 s (measured in #974, held-movement-keys.test.ts, "lands \"Landing\", \"Soft Landing\" or \"Standing Up\" by its speed"); how long it reads varies with sim load.
     it('at 3 m: Landing, yoga_float for 0.65 s', async () => {
       const hud = await dropFrom(3)
       overrides(hud, 'stretch', 'yoga_float', 5_000)

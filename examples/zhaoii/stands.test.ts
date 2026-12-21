@@ -32,13 +32,14 @@ const advanceTo = (hud: Hud, at: number) => hud.after(at - hud.linkset.clock.now
 
 const switchesAtDeadline = (hud: Hud, resetAt: number, from: string, to: string) => {
   const before = starts(hud).length
+  const stopsBefore = stops(hud).length
   advanceTo(hud, resetAt + STAND_MS - TICK)
   expect(starts(hud).slice(before)).toEqual([])
   expect(plays(hud, from)).toBe(true)
   hud.until(() => plays(hud, to), SWITCH_WINDOW + TICK)
   expect(hud.linkset.clock.now).toBeGreaterThan(resetAt + STAND_MS)
   expect(plays(hud, from)).toBe(false)
-  expect(stops(hud)).toContain(from)
+  expect(stops(hud).slice(stopsBefore)).toContain(from)
 }
 
 describe('ZHAOII stand cycling', () => {
