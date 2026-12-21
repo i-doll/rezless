@@ -48,8 +48,8 @@ interface TouchState {
   newClickHandler?: { at: number; makes: boolean }
   /** When its touch_start began, if it spun before a detach, and how many detaches or takes carried it since. */
   spunTouchStart?: { at: number; carries: number }
-  /** Its `touch_end` entries of clicks pressed while one of its handlers was running. */
-  endsOfClicksInHandler?: WeakSet<DetectedEntry>
+  /** Its `touch_end` entries of clicks pressed while one of its handlers was running, each with what the click detected at the press. */
+  endsOfClicksInHandler?: WeakMap<DetectedEntry, DetectedEntry>
 }
 
 const states = new WeakMap<Script, TouchState>()
@@ -313,8 +313,10 @@ function raiseHeldTouches(clock: LinksetClock): void {
 export function stickDroppedClicks(s: Script, ends: ReadonlyArray<QueuedEvent>): void {
   for (const d of ends.flatMap(detectedIn)) {
     const by = d.key?.toLowerCase()
-    if (by === undefined || !touchState(s).endsOfClicksInHandler?.has(d) || s.heldClicks.has(by)) continue
-    s.heldClicks.set(by, { detected: [d], repeating: true, touched: true, lastTouch: [d], released: true, dueAt: s.linkset.clock.now + repeatMs(s) })
+    const pressed = touchState(s).endsOfClicksInHandler?.get(d)
+    if (by === undefined || !pressed || s.heldClicks.has(by)) continue
+    // In-world: its touch events kept reading the avatar as it was at the press.
+    s.heldClicks.set(by, { detected: [pressed], repeating: true, touched: true, lastTouch: [pressed], released: true, dueAt: s.linkset.clock.now + repeatMs(s) })
     repeater(s.linkset.clock).scripts.add(s)
   }
   armTouches(s.linkset.clock)
@@ -458,8 +460,8 @@ export function releaseFor(s: Script, by: string, click: HeldTouch, reaches: boo
   if (!click.touched && click.repeating && s.handlerEvent !== 'touch' && !noTouch) scheduleTouch(s, 'touch', click.detected, again)
   const ends = now(click.detected)
   if (click.pressedInHandler) {
-    const pressedIn = touchState(s).endsOfClicksInHandler ??= new WeakSet()
-    for (const d of ends) pressedIn.add(d)
+    const pressedIn = touchState(s).endsOfClicksInHandler ??= new WeakMap()
+    ends.forEach((d, i) => pressedIn.set(d, click.detected[i] ?? d))
   }
   scheduleTouch(s, 'touch_end', ends, again)
 }
