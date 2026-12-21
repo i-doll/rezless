@@ -250,18 +250,24 @@ function noteSource(ctx: CallContext, key: string, started: boolean): void {
   else sources.delete(key)
 }
 
-/** @internal `linkset` has detached or gone: the animations its scripts started stop shortly after. */
+/**
+ * @internal `linkset` has detached or gone: the animations its scripts started stop shortly after,
+ * unless it starts one of them again in the meantime.
+ */
 export function stopAnimationsFrom(linkset: Linkset): void {
+  const started: Array<[AvatarAnimations, string]> = []
+  for (const avatars of avatarsByClock.get(linkset.clock)?.values() ?? []) {
+    for (const avatar of avatars.values()) {
+      for (const [key, from] of sourcesOf.get(avatar) ?? []) if (from.delete(linkset)) started.push([avatar, key])
+    }
+  }
+  if (!started.length) return
   linkset.clock.scheduleTask({ dead: false }, linkset.clock.now + SOURCE_GONE_MS, () => {
-    for (const avatars of avatarsByClock.get(linkset.clock)?.values() ?? []) {
-      for (const avatar of avatars.values()) {
-        const sources = sourcesOf.get(avatar)
-        for (const [key, from] of sources ?? []) {
-          if (!from.has(linkset)) continue
-          sources!.delete(key)
-          if (key !== defaultAnimation(avatar)) avatar.playing.delete(key)
-        }
-      }
+    for (const [avatar, key] of started) {
+      const sources = sourcesOf.get(avatar)!
+      if (sources.get(key)?.has(linkset)) continue
+      sources.delete(key)
+      if (key !== defaultAnimation(avatar)) avatar.playing.delete(key)
     }
   })
 }

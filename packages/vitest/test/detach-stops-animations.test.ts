@@ -104,6 +104,21 @@ describe('animations a worn object started', () => {
     expect(f.playing()).not.toContain(SLEEP)
   })
 
+  it('keep an animation the object starts again when it is worn back before they stop', async () => {
+    const f = await fixture()
+    const { linkset, script } = await f.object({ point: 6 })
+    f.send(script, 'sleep')
+    f.send(script, 'dance1')
+    f.wait(100)
+    linkset.detachFromAvatar()
+    f.wait(50)
+    linkset.attachToAvatar(OWNER, 6)
+    f.wait(50)
+    f.send(script, 'sleep')
+    f.wait(1000)
+    expect(f.playing()).toEqual([STAND, SLEEP].sort())
+  })
+
   // In-world: every probe's attach(NULL_KEY) still read the animation it had started (LSL and SLua).
   it('are still listed in the detaching script\'s attach(NULL_KEY)', async () => {
     for (const slua of [false, true]) {
