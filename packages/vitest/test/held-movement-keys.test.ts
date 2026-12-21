@@ -720,6 +720,24 @@ describe('held keys through sits, teleports and logons', () => {
     expect(r.info & (AGENT_FLYING | AGENT_IN_AIR)).toBe(0)
   })
 
+  it('flies by keys after a flying teleport, and falls from there', async () => {
+    const f = await fixture()
+    f.world.attemptAvatarMovement(f.avatar, 'fly')
+    f.world.relocateAvatar(f.avatar, 'home', v(50, 50, 40))
+    f.after(100)
+    f.hold('forward')
+    f.after(1000)
+    expect(f.read().anim).toBe('Flying')
+    expect(f.avatar.position.x).toBeGreaterThan(55)
+    f.release()
+    f.after(1500)
+    f.world.setFlying(f.avatar, false)
+    f.after(20)
+    expect(f.read().anim).toBe('Falling Down')
+    f.after(5000)
+    expect(f.avatar.position.z).toBeCloseTo(GROUND, 5)
+  })
+
   it('falls when flying ends by other means while it flies by keys', async () => {
     const f = await fixture()
     f.world.setFlying(f.avatar, true)
