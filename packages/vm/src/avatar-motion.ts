@@ -40,6 +40,28 @@ const TURN_STATE_FROM_MS = 750
 const TURN_STATE_UNTIL_MS = 220
 /** After the last key comes up a walker slows to rest and reads "Standing" 0.42 s later. */
 export const STOP_MS = 420
+/**
+ * A walk that used back, left or right settles once it stops: the avatar reads "Turning Left" or
+ * "Turning Right" for a while and turns 1.9° that way as it starts. A walk back settles from 0.6 s
+ * after the keys come up, turning left; one with a side key settles about as soon as it rests,
+ * turning away from that key. A forward walk started before a walk back's settling shows carries a short
+ * one of its own.
+ */
+const SETTLINGS = {
+  back: { from: 600, ms: 800 },
+  backSide: { from: STOP_MS, ms: 850 },
+  side: { from: STOP_MS + 50, ms: 650 },
+  forwardSide: { from: STOP_MS + 50, ms: 400 },
+  carried: { from: STOP_MS, ms: 250 },
+}
+interface Settling {
+  readonly kind: keyof typeof SETTLINGS
+  /** 1 turns left, -1 right. */
+  readonly sign: number
+  /** Whether the avatar turns 1.9° as the settling shows. */
+  readonly turns: boolean
+}
+const SETTLE_TURN = 1.9 * Math.PI / 180
 /** Crouched with a direction key, the avatar creeps "Crouching" for 0.71 s, then crouch-walks. */
 const CROUCH_CREEP = 0.8
 const CROUCH_WALK_AFTER_MS = 710
@@ -118,6 +140,14 @@ interface Motion {
   flyTried: boolean
   /** Whether up reached the avatar in the last frame, so up that starts reaching it counts as a press. */
   upHeld: boolean
+  /** The keys of the walk's last moving frame. */
+  walkKeys: Set<MovementKey>
+  /** The settling of a walk that stopped at `settleAt`, until it has played out. */
+  settling: Settling | null
+  settleAt: number
+  settleShown: boolean
+  /** Which way a walk back's settling, cut short before it showed by a forward walk, turned. */
+  carried: number
 }
 
 const motions = new WeakMap<WorldAvatar, Motion>()
@@ -129,6 +159,7 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
       keys: new Set(), pressed: new Set(), phase: 'idle', since: now, velocity: { x: 0, y: 0, z: 0 }, floor: null,
       stopFrom: { x: 0, y: 0, z: 0 }, crouchMoving: null, ticking: null, updating: null, moving: false, announced: false, movingTask: null, at: now,
       turns: [], turnShown: false, rotating: false, grounded: null, flyTried: false, upHeld: false,
+      walkKeys: new Set(), settling: null, settleAt: 0, settleShown: false, carried: 0,
     }
     motions.set(avatar, motion)
   }
@@ -138,7 +169,7 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
 /** Whether a turn of `avatar` is still playing out, after its key came up or not. */
 export function turning(avatar: WorldAvatar): boolean {
   const motion = motions.get(avatar)
-  return !!motion && (motion.turns.length > 0 || motion.rotating)
+  return !!motion && (motion.turns.length > 0 || motion.rotating || motion.settling !== null)
 }
 
 /** The movement keys `avatar` holds. */
@@ -256,7 +287,7 @@ function needsTicks(avatar: WorldAvatar, motion: Motion): boolean {
   if (avatar.info & AGENT_SITTING) return motion.keys.size > 0
   const { x, y, z } = motion.velocity
   return motion.phase !== 'idle' && motion.phase !== 'fly' || !!(x || y || z) || motion.keys.size > 0 || motion.pressed.size > 0 ||
-    motion.turns.length > 0 || motion.turnShown || motion.rotating
+    motion.turns.length > 0 || motion.turnShown || motion.rotating || motion.settling !== null
 }
 
 /** Start or end a turn when the turning keys that reach the avatar change. */
@@ -286,14 +317,53 @@ function turn(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
   }
   const shown = motion.turns.find(t => now >= t.pressed + TURN_STATE_FROM_MS && (t.released === null || now < t.released + TURN_STATE_UNTIL_MS))
   motion.turns = motion.turns.filter(t => t.released === null || now < t.released + Math.max(TURN_UNTIL_MS, TURN_STATE_UNTIL_MS))
-  const standing = motion.phase === 'idle' && !(avatar.info & (AGENT_FLYING | AGENT_IN_AIR | AGENT_CROUCHING)) && !world.landing(avatar)
-  if (shown && standing) {
+  const still = standing(world, avatar, motion)
+  if (shown && still) {
     setState(world, avatar, shown.sign > 0 ? 'Turning Left' : 'Turning Right')
     motion.turnShown = true
   } else if (motion.turnShown) {
     motion.turnShown = false
-    if (standing) setState(world, avatar, 'Standing')
+    if (still) setState(world, avatar, 'Standing')
   }
+}
+
+function standing(world: World, avatar: WorldAvatar, motion: Motion): boolean {
+  return motion.phase === 'idle' && !(avatar.info & (AGENT_FLYING | AGENT_IN_AIR | AGENT_CROUCHING)) && !world.landing(avatar)
+}
+
+function turnBy(avatar: WorldAvatar, angle: number): void {
+  const half = angle / 2
+  moveWearerQuietly(() => { avatar.rotation = mulRotation(avatar.rotation, { x: 0, y: 0, z: Math.sin(half), s: Math.cos(half) }) })
+}
+
+/** How a walk on `keys` settles once it stops, if it does. */
+function settlingOf(keys: Set<MovementKey>, carried: number): Settling | null {
+  const side = (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0)
+  const along = (keys.has('forward') ? 1 : 0) - (keys.has('back') ? 1 : 0)
+  // Forward and right reads "Turning Left" without turning.
+  if (side) return { kind: along > 0 ? 'forwardSide' : along < 0 ? 'backSide' : 'side', sign: side, turns: !(along > 0 && side > 0) }
+  if (along < 0) return { kind: 'back', sign: 1, turns: true }
+  // A carried settling turned the avatar when its walk began.
+  return carried ? { kind: 'carried', sign: carried, turns: false } : null
+}
+
+/** Play out the settling after a walk, while nothing else moves the avatar. */
+function settleTurn(world: World, avatar: WorldAvatar, motion: Motion): void {
+  const settling = motion.settling
+  if (!settling || motion.phase === 'stop') return
+  const { from, ms } = SETTLINGS[settling.kind]
+  const t = world.clock.now - motion.settleAt
+  if (!standing(world, avatar, motion) || motion.turns.length || motion.turnShown || t >= from + ms) return endSettle(world, avatar, motion)
+  if (t < from || motion.settleShown) return
+  motion.settleShown = true
+  if (settling.turns) turnBy(avatar, settling.sign * SETTLE_TURN)
+  setState(world, avatar, settling.sign > 0 ? 'Turning Left' : 'Turning Right')
+}
+
+function endSettle(world: World, avatar: WorldAvatar, motion: Motion): void {
+  if (motion.settleShown && standing(world, avatar, motion)) setState(world, avatar, 'Standing')
+  motion.settling = null
+  motion.settleShown = false
 }
 
 /** The direction the held keys point, in the region frame, before any speed. */
@@ -331,6 +401,7 @@ function takeOver(world: World, avatar: WorldAvatar): void {
 
 function enter(world: World, motion: Motion, phase: Phase): void {
   if (phase !== 'fly') motion.grounded = null
+  if (phase !== 'walk' && phase !== 'stop') motion.carried = 0
   motion.phase = phase
   motion.since = world.clock.now
 }
@@ -346,6 +417,9 @@ function step(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
     motion.turns = []
     motion.turnShown = false
     motion.rotating = false
+    motion.settling = null
+    motion.settleShown = false
+    motion.carried = 0
     // Up held through the sit gets ready to jump once the avatar stands.
     motion.upHeld = false
     settle(world, avatar, motion)
@@ -356,6 +430,7 @@ function step(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
   if (avatar.info & AGENT_FLYING) fly(world, avatar, motion, keys, dt)
   else walk(world, avatar, motion, keys, pressed, dt)
   turn(world, avatar, motion, dt)
+  settleTurn(world, avatar, motion)
   const v = motion.velocity
   avatar.velocity = { x: v.x, y: v.y, z: v.z }
   settle(world, avatar, motion)
@@ -395,6 +470,7 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
   if (phase === 'fly' || phase === 'takeOff') enter(world, motion, 'idle')
   const dir = direction(avatar, keys)
   const moving = !!(dir.x || dir.y)
+  if (moving) motion.walkKeys = new Set(keys)
   if (phase === 'jump' || phase === 'fall') return airborne(world, avatar, motion, dir, dt)
   if (phase === 'preJump') {
     // Getting ready to jump, the avatar walks on with a direction key held, and keeps its speed without one.
@@ -459,7 +535,14 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
   }
   if (moving) {
     takeOver(world, avatar)
-    if (motion.phase !== 'walk') enter(world, motion, 'walk')
+    if (motion.phase !== 'walk') {
+      const forward = !keys.has('back') && !keys.has('left') && !keys.has('right')
+      if (forward && motion.settling?.kind === 'back' && !motion.settleShown) {
+        motion.carried = motion.settling.sign
+        turnBy(avatar, motion.carried * SETTLE_TURN)
+      }
+      enter(world, motion, 'walk')
+    }
     const running = !!(avatar.info & AGENT_ALWAYS_RUN)
     motion.velocity = scaled(dir, groundSpeed(avatar))
     setFlags(avatar, AGENT_WALKING, AGENT_CROUCHING)
@@ -469,6 +552,9 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
   }
   if (motion.phase === 'walk' || motion.phase === 'crouch' && (motion.velocity.x || motion.velocity.y)) {
     enter(world, motion, 'stop')
+    motion.settling = settlingOf(motion.walkKeys, motion.carried)
+    motion.settleAt = world.clock.now
+    motion.carried = 0
     motion.stopFrom = { ...motion.velocity }
     setFlags(avatar, AGENT_WALKING, AGENT_CROUCHING)
     setState(world, avatar, 'Walking')
@@ -657,6 +743,9 @@ export function stopMotion(world: World, avatar: WorldAvatar): void {
   motion.turns = motion.turns.filter(t => t.released === null)
   motion.turnShown = false
   motion.rotating = false
+  motion.settling = null
+  motion.settleShown = false
+  motion.carried = 0
   // Up still held gets ready to jump again, and may fly.
   motion.upHeld = false
   settle(world, avatar, motion)

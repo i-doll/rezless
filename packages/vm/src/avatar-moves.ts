@@ -234,12 +234,16 @@ export function flyAvatar(world: World, avatar: WorldAvatar, to: Vector): Promis
       if (Math.hypot(to.x - p.x, to.y - p.y) > NEAR) turnToward(world, avatar, to, move, fly)
       else fly()
     }
-    if (!(avatar.info & AGENT_FLYING)) {
-      const action = world.setFlying(avatar, true)
-      if (!action.allowed) return move.fail(new Error(`flyAvatar: the avatar cannot fly (${action.reason})`))
+    const takeOff = () => {
+      if (!(avatar.info & AGENT_FLYING)) {
+        const action = world.setFlying(avatar, true)
+        if (!action.allowed) return move.fail(new Error(`flyAvatar: the avatar cannot fly (${action.reason})`))
+      }
+      move.require(() => !!(avatar.info & AGENT_FLYING), 'stopped flying')
+      move.when(() => hovering(world, avatar), go)
     }
-    move.require(() => !!(avatar.info & AGENT_FLYING), 'stopped flying')
-    move.when(() => hovering(world, avatar), go)
+    if (avatar.info & AGENT_FLYING || !turning(avatar)) takeOff()
+    else move.when(() => !turning(avatar), takeOff)
   })
 }
 
