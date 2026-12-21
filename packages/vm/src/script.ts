@@ -54,7 +54,7 @@ import type { CoverageAs, CoverageReport } from './coverage.js'
 import type { EvalResult, LslType, LslValue } from './values/types.js'
 import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
-import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, cameUp, marksOf, toMicroseconds, type EventMarks } from './clock.js'
+import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, cameUp, marksOf, toMicroseconds, type DamageDelivery, type EventMarks } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
 import { Linkset, forgetHeldTouches, losesNewClickTouch, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, carrySpin, type HeldTouch } from './linkset.js'
 import { Prim } from './prim.js'
@@ -1664,7 +1664,7 @@ export class Script {
    * The synthetic `__reset` event triggers a sibling-initiated reset
    * (scheduled by `llResetOtherScript`).
    */
-  deliver(event: string, payload: Record<string, unknown>, { land }: EventMarks = {}): void {
+  deliver(event: string, payload: Record<string, unknown>, { land, damage }: EventMarks = {}): void {
     if (this.state.lifecycle.dead) return
     if (event === '__reset') {
       this.restart()
@@ -1710,8 +1710,8 @@ export class Script {
     this.clockView.touchDelivered(event)
     const args = bindPayload(event, payload)
     if (engine) {
-      this.step({ run: this.runHandler(event, () => this.sluaRun(engine.dispatch(event, args)), payload), startedAt: this.now, wakeAt: 0, slua: { event, payload } })
-    } else this.begin(handler!, args, payload)
+      this.step({ run: this.runHandler(event, () => this.sluaRun(engine.dispatch(event, args)), payload, damage), startedAt: this.now, wakeAt: 0, slua: { event, payload } })
+    } else this.begin(handler!, args, payload, damage)
   }
 
   /** Whether the script handles `event` now: a handler in the current LSL state, or an SLua LLEvents handler. */
@@ -1814,7 +1814,7 @@ export class Script {
     return this.ast.globals.map(g => this.globals.get(g.name))
   }
 
-  private begin(handler: EventHandler, args: ReadonlyArray<EvalResult>, payload: Record<string, unknown>): void {
+  private begin(handler: EventHandler, args: ReadonlyArray<EvalResult>, payload: Record<string, unknown>, damage?: DamageDelivery): void {
     const lsl: LslRun = {
       handler, args, payload,
       state: this.state.currentState,
@@ -1822,7 +1822,7 @@ export class Script {
       sets: [],
       journal: { names: [], results: [], replayed: 0 },
     }
-    this.step({ run: this.runHandler(handler.name, () => this.runHandlerChain(handler, args, lsl.journal), payload), startedAt: this.now, wakeAt: 0, lsl })
+    this.step({ run: this.runHandler(handler.name, () => this.runHandlerChain(handler, args, lsl.journal), payload, damage), startedAt: this.now, wakeAt: 0, lsl })
   }
 
   /**
@@ -1919,6 +1919,7 @@ export class Script {
     event: string,
     body: () => Generator<Suspension, boolean, unknown>,
     payload: Record<string, unknown>,
+    damage?: DamageDelivery,
   ): Generator<Suspension, boolean, unknown> {
     // Outside game_control (including after state changes or reset), accessors return the last event's snapshot.
     const values = payload['gameControlSnapshot'] as GameControlSnapshot | undefined
@@ -1928,7 +1929,7 @@ export class Script {
       this.inGameControl = true
       this.gameControlSince = this.now
     }
-    enterDamageEvent(payload)
+    enterDamageEvent(damage)
     const detected = payload['detected']
     const pushed = Array.isArray(detected) && detected.length > 0
     if (pushed) this.state.detectedStack.push({
@@ -1947,7 +1948,7 @@ export class Script {
     } finally {
       if (pushed) this.state.detectedStack.pop()
       if (gameControl) this.inGameControl = false
-      leaveDamageEvent(payload)
+      leaveDamageEvent(damage)
     }
   }
 

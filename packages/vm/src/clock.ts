@@ -39,14 +39,22 @@ export interface QueuedEvent {
   readonly touch?: TouchMarks
   /** On a land event: how it was held in a sleep and released. */
   readonly land?: LandMarks
+  /** On on_damage: the delivery of a damage in progress that its handler starts and ends. */
+  readonly damage?: DamageDelivery
 }
 
 /** What the scheduler keeps of a queued event apart from its payload, the event's own data. */
-export type EventMarks = Pick<QueuedEvent, 'timer' | 'touch' | 'land'>
+export type EventMarks = Pick<QueuedEvent, 'timer' | 'touch' | 'land' | 'damage'>
 
 /** The marks `e` carries, without the ones it has none of. */
 export const marksOf = (e: EventMarks): EventMarks =>
-  ({ ...(e.timer && { timer: e.timer }), ...(e.touch && { touch: e.touch }), ...(e.land && { land: e.land }) })
+  ({ ...(e.timer && { timer: e.timer }), ...(e.touch && { touch: e.touch }), ...(e.land && { land: e.land }), ...(e.damage && { damage: e.damage }) })
+
+/** One script's part in a damage in progress, active while its handler runs. */
+export interface DamageDelivery {
+  active: boolean
+  readonly complete: () => void
+}
 
 /** How a land event was held in a sleep and released. */
 export interface LandMarks {

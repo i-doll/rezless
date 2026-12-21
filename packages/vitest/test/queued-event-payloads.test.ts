@@ -109,4 +109,11 @@ describe('queued event payloads', () => {
     expect(hostKeys(f.linkset, 3_000)).toEqual([])
     expect(f.log()).toContain('lc')
   })
+
+  it('hold no host bookkeeping for a damage event held in a sleep', async () => {
+    const f = await box()
+    f.link('hit')
+    expect(hostKeys(f.linkset, 4_000)).toEqual([])
+    expect(f.log()).toEqual(expect.arrayContaining(['damage', 'final']))
+  })
 })
