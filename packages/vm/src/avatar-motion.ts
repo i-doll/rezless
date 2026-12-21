@@ -110,6 +110,8 @@ interface Motion {
   at: number
   turns: Turn[]
   turnShown: boolean
+  /** Whether a turn rotated the avatar in the last frame. */
+  rotating: boolean
   /** When a flying avatar holding down reached the ground. */
   grounded: number | null
   /** Whether this pre-jump already tried to fly. */
@@ -124,7 +126,7 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
     motion = {
       keys: new Set(), pressed: new Set(), phase: 'idle', since: now, velocity: { x: 0, y: 0, z: 0 }, floor: null,
       stopFrom: { x: 0, y: 0, z: 0 }, crouchMoving: null, ticking: null, updating: null, moving: false, announced: false, movingTask: null, at: now,
-      turns: [], turnShown: false, grounded: null, flyTried: false,
+      turns: [], turnShown: false, rotating: false, grounded: null, flyTried: false,
     }
     motions.set(avatar, motion)
   }
@@ -245,7 +247,7 @@ function needsTicks(avatar: WorldAvatar, motion: Motion): boolean {
   if (avatar.info & AGENT_SITTING) return motion.keys.size > 0
   const { x, y, z } = motion.velocity
   return motion.phase !== 'idle' && motion.phase !== 'fly' || !!(x || y || z) || motion.keys.size > 0 || motion.pressed.size > 0 ||
-    motion.turns.length > 0 || motion.turnShown
+    motion.turns.length > 0 || motion.turnShown || motion.rotating
 }
 
 /** Start or end a turn when the turning keys that reach the avatar change. */
@@ -267,6 +269,7 @@ function turn(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
     const start = t.pressed + TURN_FROM_MS, end = t.released === null ? Infinity : t.released + TURN_UNTIL_MS
     angle += t.sign * TURN_RATE * Math.max(0, Math.min(now, end) - Math.max(from, start)) / 1000
   }
+  motion.rotating = !!angle
   if (angle) {
     const half = angle / 2
     const spin: Rotation = { x: 0, y: 0, z: Math.sin(half), s: Math.cos(half) }
@@ -333,6 +336,7 @@ function step(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
     // A sitter doesn't turn; a turning key still held turns it afresh once it stands.
     motion.turns = []
     motion.turnShown = false
+    motion.rotating = false
     settle(world, avatar, motion)
     return
   }
@@ -575,7 +579,8 @@ function fly(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Moveme
 /** Tell worn objects when the avatar sets off and comes to rest. */
 function settle(world: World, avatar: WorldAvatar, motion: Motion): void {
   const { x, y, z } = motion.velocity
-  const moving = !!(x || y || z)
+  // Turning in place counts as moving.
+  const moving = !!(x || y || z) || motion.rotating
   if (moving === motion.moving) return
   motion.moving = moving
   motion.movingTask?.()
@@ -632,6 +637,9 @@ export function stopMotion(world: World, avatar: WorldAvatar): void {
   setFlags(avatar, 0, AGENT_CROUCHING | AGENT_WALKING)
   motion.turns = motion.turns.filter(t => t.released === null)
   motion.turnShown = false
+  motion.rotating = false
+  // Up still held gets ready to jump again, and may fly.
+  if (motion.keys.has('up')) motion.pressed.add('up')
   settle(world, avatar, motion)
   scheduleTick(world, avatar, motion)
 }

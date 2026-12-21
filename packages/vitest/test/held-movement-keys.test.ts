@@ -916,6 +916,26 @@ describe('held keys and other inputs', () => {
     expect(f.avatar.rotation).toEqual({ x: 0, y: 0, z: 0, s: 1 })
   })
 
+  // In-world (worn-motion-events): turning in place gave moving_start and moving_end in every worn prim.
+  it('tells worn objects when a turn in place starts and ends', async () => {
+    const f = await fixture()
+    f.hold('turnLeft')
+    f.at(1500)
+    f.release()
+    f.at(3000)
+    const marks = got(f.script).filter(x => typeof x === 'string') as string[]
+    expect(marks.map(m => m.split(' ')[0])).toEqual(['ms', 'me'])
+  })
+
+  it('flies when up stays held through a teleport', async () => {
+    const f = await fixture()
+    f.hold('up')
+    f.at(300)
+    f.world.relocateAvatar(f.avatar, 'home', v(120, 100, GROUND))
+    f.at(3000)
+    expect(f.avatar.info & AGENT_FLYING).toBe(AGENT_FLYING)
+  })
+
   it('turns once a script lets go of the turning keys it took', async () => {
     const f = await fixture({ passOn: false })
     f.hold('turnLeft')
