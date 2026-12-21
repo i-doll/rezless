@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  AGENT_ALWAYS_RUN, AGENT_FLYING, CONTROL_BACK, CONTROL_DOWN, CONTROL_FWD, CONTROL_LEFT, CONTROL_RIGHT, CONTROL_ROT_LEFT,
+  AGENT_ALWAYS_RUN, AGENT_FLYING, AGENT_IN_AIR, CONTROL_BACK, CONTROL_DOWN, CONTROL_FWD, CONTROL_LEFT, CONTROL_RIGHT, CONTROL_ROT_LEFT,
   CONTROL_ROT_RIGHT, CONTROL_UP, NULL_KEY, loadLinkset, loadRlvPair, World,
 } from '../src/index.js'
 import type { Vector } from '../src/index.js'
@@ -216,6 +216,24 @@ describe('world.walkAvatar', () => {
     await done
     expect(f.avatar.info & AGENT_FLYING).toBe(0)
     expect(flat(f.avatar.position, v(106, 100, 0))).toBeLessThan(0.02)
+  })
+
+  it('lands an avatar added flying in the air, then walks from the ground', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: 22, water: 20 })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'flyer', position: v(100, 100, GROUND + 10), info: AGENT_FLYING | AGENT_IN_AIR })
+    const { linkset } = await loadLinkset({ world, region: 'home', owner: OWNER, position: v(100, 101, GROUND), prims: [{}] })
+    const to = v(108, 100, 0)
+    const done = world.walkAvatar(avatar, to)
+    // A 10 m fall takes about 1.43 s.
+    linkset.advanceTime(1500)
+    expect(world.locomotion(avatar)).toBe('Soft Landing')
+    expect(avatar.position.z).toBeCloseTo(GROUND, 5)
+    linkset.advanceTime(8000)
+    await done
+    expect(avatar.info & (AGENT_FLYING | AGENT_IN_AIR)).toBe(0)
+    expect(flat(avatar.position, to)).toBeLessThan(0.02)
+    expect(avatar.position.z).toBeCloseTo(GROUND, 5)
   })
 
   it('resolves only once the clock has played the walk out', async () => {

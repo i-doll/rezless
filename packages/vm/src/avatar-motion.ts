@@ -627,8 +627,11 @@ export function flyingChanged(world: World, avatar: WorldAvatar, flying: boolean
     setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
     setState(world, avatar, grounded ? 'Hovering Up' : 'Hovering')
   } else {
-    // An avatar hovering after a sit, stand or teleport falls the way the world plays it out.
-    if (motion.phase !== 'fly' && motion.phase !== 'takeOff') return
+    // An avatar hovering after a sit, stand or teleport falls the way the world plays it out. One
+    // that flew without moving, as one added flying does, falls from where it hovers.
+    const hovering = motion.phase === 'idle' && !world.landing(avatar) &&
+      avatar.position.z > world.floorHeight(avatar.region, avatar.position) + 0.05
+    if (motion.phase !== 'fly' && motion.phase !== 'takeOff' && !hovering) return
     world.cancelLanding(avatar)
     enter(world, motion, 'fall')
     motion.floor = null
