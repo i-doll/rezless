@@ -82,8 +82,11 @@ same way with `copy.startAll`. When an object rezzes from inventory, rezless
 runs all its scripts' `on_rez` handlers together, so each script receives the
 link messages the others send from `on_rez`.
 
-`scripts` maps each script's inventory name to its `Script` handle; rezless
-throws on duplicate names across prims to prevent silent overwrites. Each
+`scripts` maps each script's inventory name to its `Script` handle.
+`scriptsByPrim[i]` does the same for the prim at index `i` of `prims`. As in
+Second Life, two prims may hold scripts with the same name; reading that name
+from `scripts` throws, so read it from `scriptsByPrim`. A name repeated in one
+prim throws when the linkset loads. Each
 `Script` is the same handle described in [API](api.md#script-handle), so all
 matchers, mocks, and inspectors apply to that script.
 

@@ -75,8 +75,13 @@ export interface LinksetDataInput {
 export interface LoadedLinkset {
   readonly linkset: Linkset
   readonly prims: ReadonlyArray<Prim>
-  /** Flat name → Script lookup across all prims. */
+  /**
+   * Flat name → Script lookup across all prims. A name used in more than one prim throws when read;
+   * look it up in `scriptsByPrim` instead.
+   */
   readonly scripts: Readonly<Record<string, Script>>
+  /** Name → Script lookup for each prim, in link order. */
+  readonly scriptsByPrim: ReadonlyArray<Readonly<Record<string, Script>>>
 }
 
 async function buildScript(
@@ -214,8 +219,10 @@ async function build(
   const linksetMemoryLimit = ownMemoryLimit ?? inheritedMemoryLimit
   const linkset = new Linkset(linksetOpts as LinksetOptions, rezzer)
   seedLinksetData(linkset, input.linksetData ?? {})
-  // Object.create(null) avoids prototype keys ('toString', 'constructor', …) tripping the duplicate check.
+  // Object.create(null) avoids prototype keys ('toString', 'constructor', …) tripping the duplicate checks.
   const scripts: Record<string, Script> = Object.create(null) as Record<string, Script>
+  const scriptsByPrim: Record<string, Script>[] = []
+  const shared = new Set<string>()
   const prims: Prim[] = []
 
   for (const primInput of primInputs) {
@@ -232,16 +239,25 @@ async function build(
       prim.placeInventory(makeInventoryItem({ name, type: InventoryType.OBJECT, key: object.prims[0]!.key, object }))
     }
 
+    const own: Record<string, Script> = Object.create(null) as Record<string, Script>
+    scriptsByPrim.push(own)
     for (const sInput of scriptInputs ?? []) {
       const s = await buildScript(prim, sInput, false, linksetAutoGrant, linksetExp, linksetMemoryLimit)
-      if (s.scriptName in scripts) {
-        throw new Error(
-          `loadLinkset: duplicate script name '${s.scriptName}' across prims; ` +
-            `give each script a unique inventory name to avoid silent overwrites`,
-        )
+      if (s.scriptName in own) {
+        throw new Error(`loadLinkset: duplicate script name '${s.scriptName}' in one prim; a prim's inventory names are unique`)
       }
-      scripts[s.scriptName] = s
+      own[s.scriptName] = s
+      if (s.scriptName in scripts) shared.add(s.scriptName)
+      else scripts[s.scriptName] = s
     }
   }
-  return { linkset, prims, scripts }
+  for (const name of shared) {
+    Object.defineProperty(scripts, name, {
+      enumerable: true,
+      get() {
+        throw new Error(`loadLinkset: script name '${name}' is in more than one prim; read it from scriptsByPrim`)
+      },
+    })
+  }
+  return { linkset, prims, scripts, scriptsByPrim }
 }

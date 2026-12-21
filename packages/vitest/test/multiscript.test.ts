@@ -1129,16 +1129,56 @@ describe('multi-script linkset', () => {
   })
 
   describe('loadLinkset', () => {
-    it('throws on duplicate inventory names across prims', async () => {
+    it('throws on a script name repeated in one prim', async () => {
       const src = `default { state_entry() {} }`
       await expect(
         loadLinkset({
-          prims: [
-            { scripts: [{ source: { source: src, filename: 'a.lsl' }, name: 'shared' }] },
-            { scripts: [{ source: { source: src, filename: 'b.lsl' }, name: 'shared' }] },
-          ],
+          prims: [{
+            scripts: [
+              { source: { source: src, filename: 'a.lsl' }, name: 'shared' },
+              { source: { source: src, filename: 'b.lsl' }, name: 'shared' },
+            ],
+          }],
         }),
-      ).rejects.toThrow(/duplicate script name 'shared'/)
+      ).rejects.toThrow(/duplicate script name 'shared' in one prim/)
+    })
+
+    it('loads the same script name in different prims, each running in its own prim', async () => {
+      const src = `default { touch_start(integer n) { llSay(0, (string)llGetLinkNumber()); } }`
+      const { linkset, scripts, scriptsByPrim } = await loadLinkset({
+        prims: [
+          { scripts: [{ source: { source: src, filename: 'a.lsl' }, name: 'Button Handler' }, { source: { source: 'default { state_entry() {} }', filename: 'root.lsl' }, name: 'root' }] },
+          { scripts: [{ source: { source: src, filename: 'b.lsl' }, name: 'Button Handler' }] },
+        ],
+      })
+      linkset.startAll()
+      const [rootButton, childButton] = [scriptsByPrim[0]!['Button Handler']!, scriptsByPrim[1]!['Button Handler']!]
+      expect(rootButton).not.toBe(childButton)
+      expect(rootButton.host).toBe(linkset.prims[0])
+      expect(childButton.host).toBe(linkset.prims[1])
+      expect(scripts['root']).toBe(scriptsByPrim[0]!['root'])
+      expect(() => scripts['Button Handler']).toThrow(/'Button Handler' is in more than one prim; read it from scriptsByPrim/)
+      expect(Object.keys(scripts).sort()).toEqual(['Button Handler', 'root'])
+      linkset.touch(2)
+      expect(childButton).toHaveSaid(0, '2')
+      expect(rootButton).not.toHaveSaid(0, '2')
+    })
+
+    it('llSetScriptState by name stops only the script in the caller\'s prim', async () => {
+      const worker = `integer ticks; default { state_entry() { llSetTimerEvent(1.0); } timer() { ++ticks; } }`
+      const stopper = `default { touch_start(integer n) { llSetScriptState("worker", FALSE); } }`
+      const { linkset, scriptsByPrim } = await loadLinkset({
+        prims: [
+          { scripts: [{ source: { source: worker, filename: 'w0.lsl' }, name: 'worker' }, { source: { source: stopper, filename: 's.lsl' }, name: 'stopper' }] },
+          { scripts: [{ source: { source: worker, filename: 'w1.lsl' }, name: 'worker' }] },
+        ],
+      })
+      linkset.startAll()
+      linkset.touch(1)
+      linkset.advanceTime(5000)
+      expect(scriptsByPrim[0]!['worker']!.running).toBe(false)
+      expect(scriptsByPrim[1]!['worker']!.running).toBe(true)
+      expect(scriptsByPrim[1]!['worker']!.global('ticks')).toBeGreaterThan(0)
     })
   })
 
