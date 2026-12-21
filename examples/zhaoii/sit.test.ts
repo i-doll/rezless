@@ -1,13 +1,15 @@
 import { loadLinkset } from '@rezless/vitest'
 import { describe, expect, it } from 'vitest'
-import { OWNER, animKey, loadHud } from './hud.js'
+import { FILLED, OWNER, animKey, filledCard, loadHud } from './hud.js'
 import type { Hud } from './hud.js'
 
 const WINDOW = 2_000
 
 const plays = (hud: Hud, name: string) => hud.playing().includes(animKey(name))
 const state = (hud: Hud) => hud.world.locomotion(hud.avatar)
+const starts = (hud: Hud) => hud.main.callsOf('llStartAnimation').map(c => c.args[0])
 const stops = (hud: Hud) => hud.main.callsOf('llStopAnimation').map(c => c.args[0])
+const sitOffsSent = (hud: Hud) => hud.main.callsOf('llMessageLinked').filter(c => c.args[2] === 'Sit Off').length
 
 const pick = (hud: Hud, button: 'Sit' | 'Walk' | 'GroundSit') => {
   const shown = hud.onOff.dialogs.length
@@ -16,21 +18,24 @@ const pick = (hud: Hud, button: 'Sit' | 'Walk' | 'GroundSit') => {
   return hud.onOff.dialogs[shown]!
 }
 
-async function standingHud(opts: Parameters<typeof loadHud>[0] = {}) {
+const LONG = 'express_embarrassed_emote'
+const CUT = LONG.slice(0, 24)
+
+async function standingHud(opts: Parameters<typeof loadHud>[0] = {}, card = 'Default') {
   const hud = await loadHud(opts)
-  hud.loadCard('Default')
+  hud.loadCard(card)
   hud.after(1_000)
   return hud
 }
 
-async function sitOnBox(hud: Hud) {
+async function sitOnBox(hud: Hud, anim = 'sit_female') {
   const { linkset } = await loadLinkset({
     world: hud.world, region: 'home', owner: OWNER, position: { x: 130, y: 128, z: 22.5 },
     prims: [{ name: 'seat' }],
   })
   linkset.prims[0]!.params.sitTarget = { enabled: true, offset: { x: 0, y: 0, z: 0.6 }, rotation: { x: 0, y: 0, z: 0, s: 1 } }
   expect(hud.world.userSitAvatar(hud.avatar, linkset.prims[0]!)).toBe(true)
-  hud.until(() => state(hud) === 'Sitting' && plays(hud, 'sit_female'), WINDOW)
+  hud.until(() => state(hud) === 'Sitting' && plays(hud, anim), WINDOW)
 }
 
 const groundSit = (hud: Hud) => {
@@ -63,6 +68,31 @@ describe('ZHAOII sit overrides', () => {
     hud.until(() => plays(hud, 'sit_female'), WINDOW)
     expect(textureOf(hud)).toBe(itemKeyOf(hud, 'siton'))
     expect(plays(hud, 'sit')).toBe(true)
+  })
+
+  it('sitting down with the sit override already off plays only the default sit', async () => {
+    const hud = await standingHud()
+    hud.touch('SitOnOff')
+    hud.until(() => textureOf(hud) === itemKeyOf(hud, 'sitoff'), WINDOW)
+    const before = starts(hud).length
+    await sitOnBox(hud, 'sit')
+    hud.after(1_000)
+    expect(plays(hud, 'sit_female')).toBe(false)
+    expect(starts(hud).slice(before)).not.toContain('sit_female')
+  })
+
+  it('wearing the HUD again keeps the sit override off', async () => {
+    const hud = await standingHud()
+    hud.touch('SitOnOff')
+    hud.until(() => textureOf(hud) === itemKeyOf(hud, 'sitoff'), WINDOW)
+    hud.after(1_000)
+    const sent = sitOffsSent(hud)
+    hud.rewear()
+    expect(sitOffsSent(hud)).toBeGreaterThan(sent)
+    expect(textureOf(hud)).toBe(itemKeyOf(hud, 'sitoff'))
+    await sitOnBox(hud, 'sit')
+    hud.after(1_000)
+    expect(plays(hud, 'sit_female')).toBe(false)
   })
 
   it('the Sit dialog sets a new sit', async () => {
@@ -131,6 +161,54 @@ describe('ZHAOII sit overrides', () => {
   it('a dialog with nothing configured says so', async () => {
     const hud = await loadHud()
     hud.loadCard('Empty')
-    expect(pick(hud, 'Walk').message.endsWith('No overrides have been configured.')).toBe(true)
+    for (const button of ['Walk', 'Sit', 'GroundSit'] as const) {
+      expect(pick(hud, button).message.endsWith('No overrides have been configured.'), button).toBe(true)
+    }
+  })
+
+  describe('a long animation name in a slot among the first 24', () => {
+    const cards = (slots: Partial<typeof FILLED>) => ({
+      Default: filledCard(),
+      Long: filledCard({ ...FILLED, sit3: '', ...slots }),
+    })
+
+    it('original ZHAOII: the Sit dialog sets the full name for its cut name', async () => {
+      const hud = await standingHud({ cards: cards({ sit1: LONG }) }, 'Long')
+      expect(pick(hud, 'Sit').buttons).toEqual([CUT, 'motorcycle_sit'])
+      hud.answer('motorcycle_sit')
+      pick(hud, 'Sit')
+      const m = hud.mark()
+      hud.answer(CUT)
+      hud.until(() => hud.saidSince(m).length > 0, WINDOW)
+      expect(hud.saidSince(m)).toEqual([`New sitting animation: ${LONG}`])
+      await sitOnBox(hud, LONG)
+      expect(plays(hud, 'motorcycle_sit')).toBe(false)
+    })
+
+    it('original ZHAOII: the Walk dialog sets the full name for its cut name', async () => {
+      const hud = await standingHud({ cards: cards({ walk1: LONG }) }, 'Long')
+      expect(pick(hud, 'Walk').buttons).toEqual([CUT, 'kick_roundhouse_r', 'nyanya'])
+      hud.answer('nyanya')
+      pick(hud, 'Walk')
+      const m = hud.mark()
+      hud.answer(CUT)
+      hud.until(() => hud.saidSince(m).length > 0, WINDOW)
+      expect(hud.saidSince(m)).toEqual([`New walking animation: ${LONG}`])
+      hud.world.holdKeys(hud.avatar, ['forward'])
+      hud.until(() => state(hud) === 'Walking' && plays(hud, LONG), WINDOW)
+      expect(plays(hud, 'nyanya')).toBe(false)
+    })
+
+    it('original ZHAOII: the GroundSit dialog sets the full name for its cut name', async () => {
+      const hud = await standingHud({ cards: cards({ sit1: LONG }) }, 'Long')
+      pick(hud, 'GroundSit')
+      const m = hud.mark()
+      hud.answer(CUT)
+      hud.until(() => hud.saidSince(m).length > 0, WINDOW)
+      expect(hud.saidSince(m)).toEqual([`New sitting on ground animation: ${LONG}`])
+      groundSit(hud)
+      hud.until(() => plays(hud, LONG), WINDOW)
+      expect(plays(hud, 'sleep')).toBe(false)
+    })
   })
 })

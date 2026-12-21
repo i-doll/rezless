@@ -21,6 +21,33 @@ async function waterHud(z: number) {
   return { hud, move }
 }
 
+async function wornGun(hud: Hud) {
+  const { linkset: gunSet, scripts } = await loadLinkset({
+    world: hud.world, region: 'home', owner: OWNER, position: { x: 129, y: 129, z: 23 },
+    prims: [{
+      scripts: [{
+        name: 'gun',
+        stubs: 'throw',
+        source: {
+          source: `default {
+  state_entry() { llRequestPermissions(llGetOwner(), PERMISSION_TRIGGER_ANIMATION); llListen(7, "", NULL_KEY, ""); }
+  listen(integer c, string n, key id, string m) { if (llGetSubString(m, 0, 4) == "stop ") llStopAnimation(llDeleteSubString(m, 0, 4)); else llStartAnimation(m); }
+}`,
+        },
+      }],
+    }],
+  })
+  const gun = scripts.gun!
+  gunSet.attachToAvatar(OWNER, 6)
+  gunSet.startAll()
+  gunSet.advanceTime(0)
+  if (gun.permissionRequests.some(r => !r.answered)) gun.grantPermissions()
+  return (msg: string) => {
+    gun.deliverChat({ channel: 7, name: 'owner', key: OWNER, message: msg })
+    hud.after(100)
+  }
+}
+
 describe('ZHAOII under water', () => {
   it('hovering under water plays treading water', async () => {
     const { hud, move } = await waterHud(25)
@@ -85,36 +112,13 @@ describe('ZHAOII under water', () => {
     const hud = await loadHud()
     hud.loadCard('Default')
     hud.after(1_000)
-    const { linkset: gunSet, scripts } = await loadLinkset({
-      world: hud.world, region: 'home', owner: OWNER, position: { x: 129, y: 129, z: 23 },
-      prims: [{
-        scripts: [{
-          name: 'gun',
-          stubs: 'throw',
-          source: {
-            source: `default {
-  state_entry() { llRequestPermissions(llGetOwner(), PERMISSION_TRIGGER_ANIMATION); llListen(7, "", NULL_KEY, ""); }
-  listen(integer c, string n, key id, string m) { if (m == "aim") llStartAnimation("aim_r_handgun"); else llStopAnimation("aim_r_handgun"); }
-}`,
-          },
-        }],
-      }],
-    })
-    const gun = scripts.gun!
-    gunSet.attachToAvatar(OWNER, 6)
-    gunSet.startAll()
-    gunSet.advanceTime(0)
-    if (gun.permissionRequests.some(r => !r.answered)) gun.grantPermissions()
-    const say = (msg: string) => {
-      gun.deliverChat({ channel: 7, name: 'owner', key: OWNER, message: msg })
-      hud.after(100)
-    }
+    const say = await wornGun(hud)
 
     hud.world.holdKeys(hud.avatar, ['forward', 'turnLeft'])
     hud.until(() => plays(hud, 'dance1'), WINDOW)
     hud.after(500)
     const stopped = stops(hud).length
-    say('aim')
+    say('aim_r_handgun')
     // In-world: ZHAOII run on Aditi 2026-12-21 (aim_r_handgun from another worn script while walking): with aim_r_handgun playing, ZHAOII stopped dance1 and started no other override.
     hud.until(() => plays(hud, 'aim_r_handgun') && !plays(hud, 'dance1'), WINDOW)
     expect(stops(hud).slice(stopped)).toContain('dance1')
@@ -123,9 +127,25 @@ describe('ZHAOII under water', () => {
     hud.after(1_000)
     expect(starts(hud)).toHaveLength(started)
     expect(plays(hud, 'dance1')).toBe(false)
-    say('stop')
+    say('stop aim_r_handgun')
     // In-world: ZHAOII run on Aditi 2026-12-21 (aim_r_handgun from another worn script while walking): once the aim stopped, dance1 started again while the walk went on.
     hud.until(() => !plays(hud, 'aim_r_handgun') && plays(hud, 'dance1'), WINDOW)
     expect(state(hud)).toBe('Walking')
+  })
+
+  it('backs off for a weapon among more playing animations than the auto-disable list holds', async () => {
+    const hud = await loadHud()
+    hud.loadCard('Default')
+    hud.after(1_000)
+    const say = await wornGun(hud)
+    const stopped = stops(hud).length
+    const others = ['wink_hollywood', 'yes_head', 'bow', 'backflip', 'salute', 'shout', 'stretch', 'whistle', 'dance8']
+    for (const name of others) say(name)
+    hud.until(() => others.every(name => plays(hud, name)), WINDOW)
+    expect(hud.playing().length).toBeGreaterThanOrEqual(10)
+    expect(stops(hud).slice(stopped)).not.toContain('clap')
+    say('aim_r_handgun')
+    hud.until(() => plays(hud, 'aim_r_handgun') && !plays(hud, 'clap'), WINDOW)
+    expect(stops(hud).slice(stopped)).toContain('clap')
   })
 })

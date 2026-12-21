@@ -1,4 +1,4 @@
-import { loadLinkset } from '@rezless/vitest'
+import { ACTIVE, SCRIPTED, loadLinkset } from '@rezless/vitest'
 import { describe, expect, it } from 'vitest'
 import { OWNER, animKey, loadHud } from './hud.js'
 import type { Hud } from './hud.js'
@@ -311,6 +311,16 @@ describe('ZHAOII locomotion overrides', () => {
     overrides(hud, 'sit_female', 'dance1')
     expect(state(hud)).toBe('Striding')
     overrides(hud, 'dance1', 'clap')
+  })
+
+  // rezless raises no avatar collisions itself, so the test fires the events Second Life raises in the worn HUD.
+  it.each(['collision_start', 'collision', 'collision_end'])('a %s in the HUD overrides a state change at once', async (event) => {
+    const hud = await standingHud()
+    hud.world.sitAvatarOnGround(hud.avatar)
+    expect(plays(hud, 'sleep')).toBe(false)
+    const crate = { key: '11111111-1111-4111-8111-111111111111', name: 'crate', owner: OWNER, type: ACTIVE | SCRIPTED }
+    hud.main.fire(event, { num_detected: 1, detected: [crate] })
+    expect(plays(hud, 'sleep')).toBe(true)
   })
 
   describe('rewearing', () => {

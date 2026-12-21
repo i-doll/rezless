@@ -74,6 +74,24 @@ describe('loading a ZHAOII notecard', () => {
     expect(hud.saidSince(m)).toContain("Notecard 'Default' does not exist, or does not have full permissions.")
   })
 
+  it('a short card from before the extra slots loads at its end and is cached', async () => {
+    const hud = await loadHud({ cards: { Default: filledCard(), Short: filledCard().slice(0, 48) } })
+    hud.loadCard('Short')
+    const said = hud.ownerSaid()
+    expect(said.slice(said.indexOf("Loading notecard 'Short'..."))).toEqual([
+      "Loading notecard 'Short'...",
+      expect.stringMatching(/^Finished reading notecard Short\. \(\d+% free\)$/),
+      expect.stringMatching(/^Cached notecard for future use\. \(\d+% of cache available\)$/),
+    ])
+    const reads = lineReads(hud)
+    const m = hud.mark()
+    hud.loadCard('Short')
+    expect(hud.saidSince(m)).toContainEqual(expect.stringMatching(/^Finished loading cached notecard Short\./))
+    expect(lineReads(hud)).toBe(reads)
+    hud.world.holdKeys(hud.avatar, ['forward'])
+    hud.until(() => hud.playing().includes(animKey('dance1')), 3_000)
+  })
+
   it('pressing Load while a card loads refuses', async () => {
     const hud = await loadHud()
     hud.startLoad('Default')

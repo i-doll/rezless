@@ -59,6 +59,20 @@ describe('the ZHAOII HUD', () => {
     expect(takes(hud).at(-1)).toEqual([CONTROL_BACK | CONTROL_FWD, 1, 1])
   })
 
+  it('resetting Main while worn asks again and overrides again once a card is loaded', async () => {
+    const hud = await loadHud()
+    hud.loadCard('Default')
+    hud.after(1_000)
+    const asked = asks(hud).length
+    const taken = takes(hud).length
+    hud.main.reset()
+    hud.until(() => asks(hud).length > asked && asks(hud).at(-1)!.answered && takes(hud).length > taken, 2_000)
+    expect(takes(hud).at(-1)).toEqual([CONTROL_BACK | CONTROL_FWD, 1, 1])
+    hud.loadCard('Default')
+    hud.world.holdKeys(hud.avatar, ['forward'])
+    hud.until(() => hud.playing().includes(animKey('dance1')), 3_000)
+  })
+
   it('wearing says Override activated with a free-memory percentage', async () => {
     const hud = await loadHud()
     expect(hud.ownerSaid()).toContainEqual(expect.stringMatching(/^Override activated\. \(\d+% free\)$/))
