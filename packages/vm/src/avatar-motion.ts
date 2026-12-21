@@ -42,10 +42,10 @@ const TURN_STATE_UNTIL_MS = 220
 export const STOP_MS = 420
 /**
  * A walk that used back, left or right settles once it stops: the avatar reads "Turning Left" or
- * "Turning Right" for a while and turns 1.9° that way as it starts. A walk back settles from 0.6 s
- * after the keys come up, turning left; one with a side key settles about as soon as it rests,
- * turning away from that key. A forward walk started before a walk back's settling shows carries a short
- * one of its own.
+ * "Turning Right" for a while. A walk back settles from 0.6 s after the keys come up, reading
+ * left; one with a side key settles about as soon as it rests, reading away from that key. A
+ * forward walk started before a walk back's settling shows carries a short one of its own. In
+ * Second Life the heading also moves a few degrees as it starts; that isn't modelled.
  */
 const SETTLINGS = {
   back: { from: 600, ms: 800 },
@@ -56,12 +56,9 @@ const SETTLINGS = {
 }
 interface Settling {
   readonly kind: keyof typeof SETTLINGS
-  /** 1 turns left, -1 right. */
+  /** 1 reads left, -1 right. */
   readonly sign: number
-  /** Whether the avatar turns 1.9° as the settling shows. */
-  readonly turns: boolean
 }
-const SETTLE_TURN = 1.9 * Math.PI / 180
 /** Crouched with a direction key, the avatar creeps "Crouching" for 0.71 s, then crouch-walks. */
 const CROUCH_CREEP = 0.8
 const CROUCH_WALK_AFTER_MS = 710
@@ -146,7 +143,7 @@ interface Motion {
   settling: Settling | null
   settleAt: number
   settleShown: boolean
-  /** Which way a walk back's settling, cut short before it showed by a forward walk, turned. */
+  /** Which way a walk back's settling, cut short before it showed by a forward walk, read. */
   carried: number
 }
 
@@ -331,20 +328,13 @@ function standing(world: World, avatar: WorldAvatar, motion: Motion): boolean {
   return motion.phase === 'idle' && !(avatar.info & (AGENT_FLYING | AGENT_IN_AIR | AGENT_CROUCHING)) && !world.landing(avatar)
 }
 
-function turnBy(avatar: WorldAvatar, angle: number): void {
-  const half = angle / 2
-  moveWearerQuietly(() => { avatar.rotation = mulRotation(avatar.rotation, { x: 0, y: 0, z: Math.sin(half), s: Math.cos(half) }) })
-}
-
 /** How a walk on `keys` settles once it stops, if it does. */
 function settlingOf(keys: Set<MovementKey>, carried: number): Settling | null {
   const side = (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0)
   const along = (keys.has('forward') ? 1 : 0) - (keys.has('back') ? 1 : 0)
-  // Forward and right reads "Turning Left" without turning.
-  if (side) return { kind: along > 0 ? 'forwardSide' : along < 0 ? 'backSide' : 'side', sign: side, turns: !(along > 0 && side > 0) }
-  if (along < 0) return { kind: 'back', sign: 1, turns: true }
-  // A carried settling turned the avatar when its walk began.
-  return carried ? { kind: 'carried', sign: carried, turns: false } : null
+  if (side) return { kind: along > 0 ? 'forwardSide' : along < 0 ? 'backSide' : 'side', sign: side }
+  if (along < 0) return { kind: 'back', sign: 1 }
+  return carried ? { kind: 'carried', sign: carried } : null
 }
 
 /** Play out the settling after a walk, while nothing else moves the avatar. */
@@ -356,7 +346,6 @@ function settleTurn(world: World, avatar: WorldAvatar, motion: Motion): void {
   if (!standing(world, avatar, motion) || motion.turns.length || motion.turnShown || t >= from + ms) return endSettle(world, avatar, motion)
   if (t < from || motion.settleShown) return
   motion.settleShown = true
-  if (settling.turns) turnBy(avatar, settling.sign * SETTLE_TURN)
   setState(world, avatar, settling.sign > 0 ? 'Turning Left' : 'Turning Right')
 }
 
@@ -537,10 +526,7 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
     takeOver(world, avatar)
     if (motion.phase !== 'walk') {
       const forward = !keys.has('back') && !keys.has('left') && !keys.has('right')
-      if (forward && motion.settling?.kind === 'back' && !motion.settleShown) {
-        motion.carried = motion.settling.sign
-        turnBy(avatar, motion.carried * SETTLE_TURN)
-      }
+      if (forward && motion.settling?.kind === 'back' && !motion.settleShown) motion.carried = motion.settling.sign
       enter(world, motion, 'walk')
     }
     const running = !!(avatar.info & AGENT_ALWAYS_RUN)

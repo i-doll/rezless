@@ -268,7 +268,7 @@ describe('settling after a walk back or sideways', () => {
   // read no AGENT_WALKING through it and the avatar stayed put, its heading moving 1.9-3.7° in the
   // first 0.1-0.2 s of the window. Of 17 back runs over two sessions ten read Left, five Right and
   // two both, one after the other, with nothing logged telling them apart; the
-  // issue's runs read Left. rezless always shows "Turning Left" and a 1.9° turn to the left.
+  // issue's runs read Left. rezless always shows "Turning Left" and keeps the heading.
   it('reads "Turning Left" for 0.8 s once a back-walk has stopped', async () => {
     const f = await fixture()
     f.hold('back')
@@ -284,7 +284,7 @@ describe('settling after a walk back or sideways', () => {
     expect(r.info & AGENT_WALKING).toBe(0)
     expect(r.vel).toEqual(v(0, 0, 0))
     expect(f.script.getPlayingAnimations(OWNER)).toContain(TURNLEFT)
-    expect(heading(f.avatar)).toBeCloseTo(1.9, 5)
+    expect(heading(f.avatar)).toBe(0)
     f.at(3350)
     r = f.read()
     expect(r.anim).toBe('Turning Left')
@@ -292,7 +292,7 @@ describe('settling after a walk back or sideways', () => {
     f.at(3450)
     expect(f.read().anim).toBe('Standing')
     expect(f.script.getPlayingAnimations(OWNER)).not.toContain(TURNLEFT)
-    expect(heading(f.avatar)).toBeCloseTo(1.9, 5)
+    expect(heading(f.avatar)).toBe(0)
   })
 
   // In-world: a side key turns the other way, every time. Left held 2 s (four runs), and forward
@@ -304,16 +304,17 @@ describe('settling after a walk back or sideways', () => {
   // "Turning Right" and back and right (one run) "Turning Left" straight after the slow-down, for
   // 0.84-0.85 s. Back with always-run on and down and back (one run each) settled as back alone
   // does, always-run keeping AGENT_ALWAYS_RUN. Forward alone (three runs) showed no window.
+  // rezless keeps the heading through every window.
   it('settles by the keys the walk used', async () => {
-    for (const [keys, state, from, until, head] of [
-      [['left'], 'Turning Right', 520, 1100, -1.9],
-      [['right'], 'Turning Left', 520, 1100, 1.9],
-      [['forward', 'left'], 'Turning Right', 520, 850, -1.9],
-      [['forward', 'right'], 'Turning Left', 520, 850, 0],
-      [['back', 'left'], 'Turning Right', 450, 1250, -1.9],
-      [['back', 'right'], 'Turning Left', 450, 1250, 1.9],
-      [['down', 'back'], 'Turning Left', 650, 1350, 1.9],
-    ] as [MovementKey[], 'Turning Left' | 'Turning Right', number, number, number][]) {
+    for (const [keys, state, from, until] of [
+      [['left'], 'Turning Right', 520, 1100],
+      [['right'], 'Turning Left', 520, 1100],
+      [['forward', 'left'], 'Turning Right', 520, 850],
+      [['forward', 'right'], 'Turning Left', 520, 850],
+      [['back', 'left'], 'Turning Right', 450, 1250],
+      [['back', 'right'], 'Turning Left', 450, 1250],
+      [['down', 'back'], 'Turning Left', 650, 1350],
+    ] as [MovementKey[], 'Turning Left' | 'Turning Right', number, number][]) {
       const f = await fixture()
       f.hold(...keys)
       f.at(2000)
@@ -322,7 +323,7 @@ describe('settling after a walk back or sideways', () => {
       expect(f.read().anim, keys.join('+')).not.toMatch(/^Turning/)
       f.at(2000 + from)
       expect(f.read().anim, keys.join('+')).toBe(state)
-      expect(heading(f.avatar), keys.join('+')).toBeCloseTo(head, 5)
+      expect(heading(f.avatar), keys.join('+')).toBe(0)
       f.at(2000 + until)
       expect(f.read().anim, keys.join('+')).toBe(state)
       f.at(2000 + until + 200)
@@ -391,7 +392,7 @@ describe('settling after a walk back or sideways', () => {
     expect(f.read().anim).toBe('Turning Left')
     f.at(4400)
     expect(f.read().anim).toBe('Standing')
-    expect(heading(f.avatar)).toBeCloseTo(3.8, 5)
+    expect(heading(f.avatar)).toBe(0)
     f.hold('back')
     f.at(5000)
     f.release()
@@ -399,7 +400,7 @@ describe('settling after a walk back or sideways', () => {
     f.hold('turnLeft')
     f.at(5650)
     expect(f.read().anim).toBe('Standing')
-    expect(heading(f.avatar)).toBeCloseTo(3.8, 5)
+    expect(heading(f.avatar)).toBe(0)
   })
 
   it('gives way to a flight, a held turning key and a teleport', async () => {
@@ -486,13 +487,13 @@ describe('settling after a walk back or sideways', () => {
     expect(f.read().anim).toBe('Turning Left')
     f.at(3500)
     expect(f.read().info & AGENT_FLYING).toBe(AGENT_FLYING)
-    expect(heading(f.avatar)).toBeCloseTo(1.9, 5)
+    expect(heading(f.avatar)).toBe(0)
   })
 
   // In-world (four runs): forward pressed 0.45 s after a back-walk's release, before its window
   // showed -> "Walking" forward with no window first, the heading turning 1.9-2.5° anticlockwise as
   // it set off; after that walk's release "Turning Left" from as it came to rest for 0.20-0.25 s,
-  // then "Standing" while the heading drifted back about 2°.
+  // then "Standing" while the heading drifted back about 2°. rezless keeps the heading throughout.
   it('carries a walk back\'s settling into a forward walk started before it shows', async () => {
     const f = await fixture()
     f.hold('back')
@@ -502,7 +503,7 @@ describe('settling after a walk back or sideways', () => {
     f.hold('forward')
     f.at(2500)
     expect(f.read().anim).toBe('Walking')
-    expect(heading(f.avatar)).toBeCloseTo(1.9, 5)
+    expect(heading(f.avatar)).toBe(0)
     f.at(3100)
     f.release()
     f.at(3480)
@@ -511,7 +512,7 @@ describe('settling after a walk back or sideways', () => {
     expect(f.read().anim).toBe('Turning Left')
     f.at(3900)
     expect(f.read().anim).toBe('Standing')
-    expect(heading(f.avatar)).toBeCloseTo(1.9, 5)
+    expect(heading(f.avatar)).toBe(0)
     // The next forward walk doesn't settle.
     f.hold('forward')
     f.at(4500)
@@ -537,7 +538,7 @@ describe('settling after a walk back or sideways', () => {
     world.releaseKeys(avatar)
     script.linkset.advanceTime(200)
     expect(world.locomotion(avatar)).toBe('Turning Left')
-    expect(heading(avatar)).toBeCloseTo(1.9, 5)
+    expect(heading(avatar)).toBe(0)
     world.holdKeys(avatar, ['up'])
     script.linkset.advanceTime(100)
     world.releaseKeys(avatar)
