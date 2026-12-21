@@ -56,6 +56,7 @@ const ANIMATIONS: Record<string, string> = {
   salute: 'cd7668a6-7011-d7e2-ead8-fc69eff1a104',
   shout: '6bd01860-4ebd-127a-bb3d-d1427e8e0c42',
   sit_female: 'b1709c8d-ecd3-54a1-4f28-d55ac0840782',
+  sit: '1a5fe8ac-a804-8a5d-7cbd-56bd83184568',
   sleep: 'f2bed5f9-9d44-39af-b0cd-257b2a17fe40',
   smoke_idle: 'd2f2ee58-8ad1-06c9-d8d3-3827ba31567a',
   stretch: '80700431-74ec-a008-14f8-77575e73693f',
