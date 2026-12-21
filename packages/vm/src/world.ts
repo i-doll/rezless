@@ -1,6 +1,6 @@
 import { attemptAvatarPay, attemptAvatarBuy, setObjectSale, type ObjectSale, type AvatarPayAction, type AvatarPayOptions, type AvatarBuyAction } from './rlv/pay.js'
 import { userChangeAvatarGroup, type AvatarGroup } from './rlv/group.js'
-import { flyAvatar, jumpAvatar, walkAvatar, type WalkAvatarOptions } from './avatar-moves.js'
+import { flyAvatar, jumpAvatar, moveInterrupted, walkAvatar, type WalkAvatarOptions } from './avatar-moves.js'
 import { flyingChanged, forgetMotion, heldKeys, holdKeys, releaseKeys, stopMotion, type MovementKey } from './avatar-motion.js'
 import { attemptAvatarMovement, type AvatarMovement, type AvatarMovementAction, type AvatarMovementState } from './rlv/movement.js'
 import { attemptAvatarDrop, attemptAvatarDuplicate, attemptAvatarEdit, attemptAvatarRez, attemptAvatarTake, type AvatarDropAction, type AvatarDuplicateAction, type AvatarEditAction, type AvatarRezAction, type AvatarTakeAction, type AvatarTakeOptions } from './rlv/edit.js'
@@ -1144,6 +1144,7 @@ export class World {
 
   /** @internal A teleport: stand the avatar, move it with its animations, and let it fall unless it flies. */
   relocateAvatar(avatar: WorldAvatar, region: string, position: Vector): void {
+    moveInterrupted(avatar, 'was teleported')
     this.unseat(avatar, null)
     stopMotion(this, avatar)
     this.avatarCameras.delete(avatar)

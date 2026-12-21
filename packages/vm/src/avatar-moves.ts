@@ -1,7 +1,7 @@
 import { AGENT_ALWAYS_RUN, AGENT_FLYING, AGENT_IN_AIR, AGENT_SITTING } from './generated/constants.js'
 import {
   COAST_TAU, FLY_DOWN_SPEED, FLY_DOWN_TAU, FLY_SPEED, FLY_TAU, FLY_UP_SPEED, FLY_UP_TAU, FRAME_MS, REST_SPEED, RUN_SPEED,
-  STOP_MS, TURN_FROM_MS, TURN_RATE, TURN_UNTIL_MS, WALK_SPEED, heldKeys, type MovementKey,
+  STOP_MS, TURN_FROM_MS, TURN_RATE, TURN_UNTIL_MS, WALK_SPEED, heldKeys, turning, type MovementKey,
 } from './avatar-motion.js'
 import { rotateVector } from './values/ops.js'
 import type { Vector } from './values/types.js'
@@ -25,12 +25,19 @@ interface Move {
   after(ms: number, next: () => void): void
   /** Run `next` once `ready` holds, checking every frame. */
   when(ready: () => boolean, next: () => void): void
+  /** Run `cleanup` when the move ends, however it ends. */
+  finally(cleanup: () => void): void
   readonly done: () => void
   readonly fail: (error: Error) => void
 }
 
-/** Avatars a helper is moving. */
-const moving = new WeakSet<WorldAvatar>()
+/** Avatars a helper is moving, and how to end each move when something else moves the avatar. */
+const moving = new WeakMap<WorldAvatar, (reason: string) => void>()
+
+/** End the helper's move of `avatar`, if it is on one, because something else moved it. */
+export function moveInterrupted(avatar: WorldAvatar, reason: string): void {
+  moving.get(avatar)?.(reason)
+}
 
 function play(world: World, avatar: WorldAvatar, name: string, start: (move: Move) => void): Promise<void> {
   if (!world.avatars.includes(avatar)) throw new Error(`${name}: the avatar is not in the world`)
@@ -38,10 +45,10 @@ function play(world: World, avatar: WorldAvatar, name: string, start: (move: Mov
   if (avatar.info & AGENT_SITTING) throw new Error(`${name}: the avatar is sitting`)
   const held = heldKeys(avatar)
   if (held.length) throw new Error(`${name}: release the held keys first (${held.join(', ')})`)
-  moving.add(avatar)
   return new Promise((resolve, reject) => {
     let ended = false
     const own = new Set<MovementKey>()
+    const cleanups: (() => void)[] = []
     const target = { get dead() { return ended } }
     const run = (step: () => void) => {
       if (!world.avatars.includes(avatar)) return move.fail(new Error(`${name}: the avatar left the world`))
@@ -51,6 +58,7 @@ function play(world: World, avatar: WorldAvatar, name: string, start: (move: Mov
     const end = () => {
       ended = true
       moving.delete(avatar)
+      for (const cleanup of cleanups) cleanup()
     }
     const move: Move = {
       hold(keys) {
@@ -63,19 +71,21 @@ function play(world: World, avatar: WorldAvatar, name: string, start: (move: Mov
       },
       after(ms, next) {
         // Go last among what is due then, as a test that advances the clock and then presses does.
-        world.clock.scheduleTask(target, world.clock.now + ms, () => world.clock.scheduleTask(target, world.clock.now, () => run(next)))
+        world.clock.scheduleTask(target, world.clock.now + ms, () => world.clock.scheduleTask(target, world.clock.now, () => run(next), true))
       },
       when(ready, next) {
         const check = () => ready() ? next() : move.after(FRAME_MS, check)
         move.after(FRAME_MS, check)
       },
+      finally(cleanup) { cleanups.push(cleanup) },
       done() { end(); resolve() },
       fail(error) {
-        end()
         if (own.size) move.release([...own])
+        end()
         reject(error)
       },
     }
+    moving.set(avatar, reason => move.fail(new Error(`${name}: the avatar ${reason}`)))
     // Check every frame, so a logoff or a sit ends the move at once.
     const watch = () => move.after(FRAME_MS, watch)
     watch()
@@ -87,13 +97,13 @@ const still = (avatar: WorldAvatar) => !avatar.velocity.x && !avatar.velocity.y 
 
 /** On its feet and at rest: done walking, landing and turning. */
 function standing(world: World, avatar: WorldAvatar): boolean {
-  if (avatar.info & (AGENT_FLYING | AGENT_IN_AIR) || !still(avatar)) return false
+  if (avatar.info & (AGENT_FLYING | AGENT_IN_AIR) || !still(avatar) || turning(avatar)) return false
   const state = world.locomotion(avatar)
   return state === undefined || state === 'Standing'
 }
 
 function hovering(world: World, avatar: WorldAvatar): boolean {
-  return !!(avatar.info & AGENT_FLYING) && still(avatar) && world.locomotion(avatar) === 'Hovering'
+  return !!(avatar.info & AGENT_FLYING) && still(avatar) && !turning(avatar) && world.locomotion(avatar) === 'Hovering'
 }
 
 /** Where the avatar faces, flat. */
@@ -149,10 +159,7 @@ function holdFor(distance: number, speed: number, top: number, tau: number): num
 export function walkAvatar(world: World, avatar: WorldAvatar, to: Vector, opts: WalkAvatarOptions = {}): Promise<void> {
   return play(world, avatar, 'walkAvatar', move => {
     let ran = false
-    const finish = () => {
-      if (ran) world.attemptAvatarMovement(avatar, 'walk')
-      move.done()
-    }
+    move.finally(() => { if (ran) world.attemptAvatarMovement(avatar, 'walk') })
     const speed = () => avatar.info & AGENT_ALWAYS_RUN ? RUN_SPEED : WALK_SPEED
     // Once forward comes up the avatar slows evenly to rest over STOP_MS.
     const coast = () => speed() * STOP_MS / 2000
@@ -160,14 +167,14 @@ export function walkAvatar(world: World, avatar: WorldAvatar, to: Vector, opts: 
       move.hold(['forward'])
       move.after(Math.max(0, ahead(avatar, to) - coast()) / speed() * 1000, () => {
         move.release(['forward'])
-        move.when(() => standing(world, avatar), finish)
+        move.when(() => standing(world, avatar), move.done)
       })
     }
     const go = () => {
       if (opts.run && !(avatar.info & AGENT_ALWAYS_RUN)) ran = world.attemptAvatarMovement(avatar, 'alwaysrun').allowed
       const p = avatar.position
       // Closer than the coast after a release, any press would overshoot.
-      if (Math.hypot(to.x - p.x, to.y - p.y) <= coast()) return finish()
+      if (Math.hypot(to.x - p.x, to.y - p.y) <= coast()) return move.done()
       turnToward(world, avatar, to, move, walk)
     }
     if (avatar.info & AGENT_FLYING) world.setFlying(avatar, false)

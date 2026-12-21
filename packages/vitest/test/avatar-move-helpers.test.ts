@@ -177,6 +177,19 @@ describe('world.walkAvatar', () => {
     expect(f.avatar.info & AGENT_ALWAYS_RUN).toBe(0)
   })
 
+  it('waits for a turn made by hand to play out before it plans its own', async () => {
+    const f = await fixture()
+    f.world.holdKeys(f.avatar, ['turnLeft'])
+    f.linkset.advanceTime(1000)
+    f.world.releaseKeys(f.avatar)
+    f.linkset.advanceTime(250)
+    const to = v(110, 104, 0)
+    const done = f.world.walkAvatar(f.avatar, to)
+    f.linkset.advanceTime(8000)
+    await done
+    expect(flat(f.avatar.position, to)).toBeLessThan(0.02)
+  })
+
   it('leaves always-run on when it was on before', async () => {
     const f = await fixture()
     f.world.attemptAvatarMovement(f.avatar, 'alwaysrun')
@@ -273,7 +286,33 @@ describe('world.flyAvatar', () => {
     }, 5000)
     expect(keysPressed(helper.calls).slice(-3)).toEqual(['turnRight', 'forward', 'down'])
     expect(flat(helper.avatar.position, to)).toBeLessThan(0.25)
-    expect(Math.abs(helper.avatar.position.z - to.z)).toBeLessThan(0.45)
+    expect(Math.abs(helper.avatar.position.z - to.z)).toBeLessThan(0.4)
+  })
+
+  it('lets go of forward and down together when their holds end in the same frame', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    f.linkset.advanceTime(2000)
+    const to = v(100.8747, 99.2095, 23.4677)
+    const done = f.world.flyAvatar(f.avatar, to)
+    f.linkset.advanceTime(5000)
+    await done
+    expect(f.calls.filter(c => c.method === 'releaseKeys').at(-1)!.args).toEqual([['down', 'forward']])
+    expect(flat(f.avatar.position, to)).toBeLessThan(0.25)
+    expect(Math.abs(f.avatar.position.z - to.z)).toBeLessThan(0.4)
+  })
+
+  it('aims no lower than the ground under the target', async () => {
+    const f = await fixture()
+    const up = f.world.flyAvatar(f.avatar, v(100, 100, 30))
+    f.linkset.advanceTime(5000)
+    await up
+    const done = f.world.flyAvatar(f.avatar, v(100, 100, 5))
+    f.linkset.advanceTime(5000)
+    await done
+    expect(Math.abs(f.avatar.position.z - GROUND)).toBeLessThan(0.4)
+    expect(f.avatar.info & AGENT_FLYING).toBe(AGENT_FLYING)
+    expect(f.read()[0]).toBe('Hovering')
   })
 
   it('presses nothing when it already hovers at the target', async () => {
@@ -375,6 +414,16 @@ describe('move helpers and the avatar', () => {
     f.linkset.advanceTime(50)
     await expect(done).rejects.toThrow(/sat down/)
     expect(f.world.heldKeys(f.avatar)).toEqual([])
+  })
+
+  it('reject and let go of their keys when the avatar is teleported during the move', async () => {
+    const f = await fixture()
+    const done = f.world.walkAvatar(f.avatar, v(140, 100, 0), { run: true })
+    f.linkset.advanceTime(1000)
+    expect(f.world.teleportAvatar(f.avatar, v(50, 50, GROUND))).toBe(true)
+    await expect(done).rejects.toThrow(/was teleported/)
+    expect(f.world.heldKeys(f.avatar)).toEqual([])
+    expect(f.avatar.info & AGENT_ALWAYS_RUN).toBe(0)
   })
 
   it('reject when the avatar logs off during the move', async () => {

@@ -135,6 +135,12 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
   return motion
 }
 
+/** Whether a turn of `avatar` is still playing out, after its key came up or not. */
+export function turning(avatar: WorldAvatar): boolean {
+  const motion = motions.get(avatar)
+  return !!motion && (motion.turns.length > 0 || motion.rotating)
+}
+
 /** The movement keys `avatar` holds. */
 export function heldKeys(avatar: WorldAvatar): MovementKey[] {
   return MOVEMENT_KEYS.filter(key => motions.get(avatar)?.keys.has(key))
