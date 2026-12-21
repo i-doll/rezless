@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AGENT_ALWAYS_RUN, AGENT_CROUCHING, AGENT_FLYING, AGENT_IN_AIR, AGENT_WALKING, CONTROL_BACK, CONTROL_DOWN, CONTROL_FWD,
-  CONTROL_LEFT, CONTROL_RIGHT, CONTROL_ROT_LEFT, CONTROL_ROT_RIGHT, CONTROL_UP, NULL_KEY, loadLinkset, loadRlvPair, World,
+  CONTROL_LEFT, CONTROL_RIGHT, CONTROL_ROT_LEFT, CONTROL_ROT_RIGHT, CONTROL_UP, NULL_KEY, STATUS_PHANTOM, loadLinkset, loadRlvPair, World,
 } from '../src/index.js'
 import type { MovementKey, Script, Vector } from '../src/index.js'
 
@@ -1016,6 +1016,71 @@ describe('held keys and other inputs', () => {
     f.world.setFlying(f.avatar, true)
     f.after(100)
     expect(f.avatar.info & AGENT_FLYING).toBe(AGENT_FLYING)
+  })
+})
+
+describe('landing on objects', () => {
+  // In-world: a 10 × 10 × 0.5 m box with its top 13 m above the terrain, a 1 cm thick one and
+  // one near 1994 m. The avatar stood 0.92-0.95 m above each top, as above the terrain. A jump
+  // landed back on the top; flight stopped 9 m above it fell to it reading "Soft Landing"; down
+  // held while hovering over it landed on it 0.62 s after the press ("Landing"). The same box
+  // made phantom let the avatar fall through to the terrain ("Standing Up" after 15 m).
+  const TOP = 35.25
+  const ON = TOP + 0.975
+  async function onBox(opts: { phantom?: boolean, volumeDetect?: boolean, height?: number } = {}) {
+    const f = await fixture({ position: v(100, 100, ON + (opts.height ?? 0)) })
+    const { linkset } = await loadLinkset({ world: f.world, region: 'home', position: v(100, 100, 35), prims: [{ size: v(10, 10, 0.5) }] })
+    if (opts.phantom) linkset.prims[0]!.statusFlags |= STATUS_PHANTOM
+    if (opts.volumeDetect) linkset.prims[0]!.volumeDetect = true
+    return f
+  }
+
+  it('lands a jump on the object it jumped from', async () => {
+    const f = await onBox()
+    f.hold('up')
+    f.after(100)
+    f.release()
+    f.after(2600)
+    const r = f.read()
+    expect(r.anim).toBe('Landing')
+    expect(r.pos.z).toBeCloseTo(ON, 5)
+  })
+
+  it('falls onto a solid object when flight stops above it', async () => {
+    const f = await onBox({ height: 10 - 2.65 })
+    f.world.setFlying(f.avatar, true)
+    f.after(2000)
+    f.world.setFlying(f.avatar, false)
+    f.after(Math.sqrt(2 * 10 / 9.8) * 1000 + 50)
+    const r = f.read()
+    expect(r.anim).toBe('Soft Landing')
+    expect(r.pos.z).toBeCloseTo(ON, 5)
+  })
+
+  it('lands on a solid object when down is held over it', async () => {
+    const f = await onBox()
+    f.world.setFlying(f.avatar, true)
+    f.after(1500)
+    f.hold('down')
+    f.after(800)
+    const r = f.read()
+    expect(r.anim).toBe('Landing')
+    expect(r.info & AGENT_FLYING).toBe(0)
+    expect(r.pos.z).toBeCloseTo(ON, 5)
+  })
+
+  it('falls through a phantom or volume detect object to the terrain', async () => {
+    for (const opts of [{ phantom: true }, { volumeDetect: true }]) {
+      const f = await onBox({ ...opts, height: 3 })
+      f.world.attemptAvatarMovement(f.avatar, 'fly')
+      f.hold('forward')
+      f.release()
+      f.world.setFlying(f.avatar, false)
+      f.after(3000)
+      const r = f.read()
+      expect(r.anim).toBe('Standing Up')
+      expect(r.pos.z).toBeCloseTo(GROUND, 5)
+    }
   })
 })
 

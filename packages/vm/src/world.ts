@@ -308,13 +308,16 @@ export function terrainHeights(settings: TerrainSource): (x: number, y: number) 
 }
 
 /** Where an avatar standing on the terrain at `position` has its centre: 0.975 m above the ground there. */
+/** How far above the surface it stands on a standing avatar has its centre, on the terrain or on an object. */
+const STANDING_OFFSET = 0.975
+
 export function standingHeight(settings: TerrainSource, position: Vector): number {
   const height = terrainHeights(settings)
   const x = Math.floor(position.x), y = Math.floor(position.y)
   const u = position.x - x, v = position.y - y
   const south = height(x, y) * (1 - u) + height(x + 1, y) * u
   const north = height(x, y + 1) * (1 - u) + height(x + 1, y + 1) * u
-  return south * (1 - v) + north * v + 0.975
+  return south * (1 - v) + north * v + STANDING_OFFSET
 }
 
 /** Region coordinates, inclusive minimum and exclusive maximum. */
@@ -755,6 +758,20 @@ export class World {
   /** @internal Where an avatar standing on the terrain of `region` at `position` has its centre. */
   standingHeight(region: string, position: Vector): number {
     return standingHeight(this.region(region), position)
+  }
+
+  /**
+   * @internal Where an avatar at `position` stands on the highest solid surface under its feet:
+   * the terrain or the top of an object that is neither phantom nor volume detect.
+   */
+  floorHeight(region: string, position: Vector): number {
+    const terrain = this.standingHeight(region, position)
+    const feet = position.z - STANDING_OFFSET + 0.1
+    const below = terrain - STANDING_OFFSET
+    if (feet <= below) return terrain
+    const [hit] = castRayBoxes(this.linksets.filter(l => l.region === region), this.objects.filter(o => o.region === region),
+      { x: position.x, y: position.y, z: feet }, { x: position.x, y: position.y, z: below }, { rejectTypes: 1, detectPhantom: false })
+    return hit ? Math.max(terrain, hit.position.z + STANDING_OFFSET) : terrain
   }
 
   /** @internal The avatar's llGetAnimation state in its region, if one is recorded. */

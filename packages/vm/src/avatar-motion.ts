@@ -401,8 +401,8 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
       return
     }
     enter(world, motion, 'jump')
-    // A jump from the terrain lands on the terrain; one from anything else lands back at its height.
-    motion.floor = onTerrain(world, avatar) ? null : avatar.position.z
+    // A jump from the terrain or a solid object lands on what is under it; one from anything else lands back at its height.
+    motion.floor = Math.abs(avatar.position.z - world.floorHeight(avatar.region, avatar.position)) < 0.05 ? null : avatar.position.z
     motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: JUMP_SPEED }
     setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
     setState(world, avatar, 'Jumping')
@@ -491,7 +491,7 @@ function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector
     : motion.velocity
   const vz = v.z - GRAVITY * dt
   const p = avatar.position
-  const floor = motion.floor ?? world.standingHeight(avatar.region, { x: p.x + v.x * dt, y: p.y + v.y * dt, z: p.z })
+  const floor = motion.floor ?? world.floorHeight(avatar.region, { x: p.x + v.x * dt, y: p.y + v.y * dt, z: p.z })
   const z = p.z + (v.z + vz) / 2 * dt
   motion.velocity = { x: v.x, y: v.y, z: vz }
   if (z > floor || vz > 0) {
@@ -535,7 +535,7 @@ function fly(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Moveme
   if (!steering && Math.hypot(vx, vy) < REST_SPEED) { vx = 0; vy = 0 }
   let vz: number
   let dz: number
-  const ground = world.standingHeight(avatar.region, avatar.position)
+  const ground = world.floorHeight(avatar.region, avatar.position)
   if (motion.phase === 'takeOff' && !up && !down) {
     const base = motion.floor ?? avatar.position.z
     const t = elapsed(world, motion) / 1000
