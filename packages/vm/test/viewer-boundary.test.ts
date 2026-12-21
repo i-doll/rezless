@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from '@typescript/typescript6'
 import { describe, expect, it } from 'vitest'
 
 const src = fileURLToPath(new URL('../src/', import.meta.url))
@@ -14,14 +15,21 @@ function sourceFiles(dir: string): string[] {
   })
 }
 
-// verbatimModuleSyntax keeps `import { type X }` as a runtime import, so only the keyword form is type-only.
+// Under verbatimModuleSyntax the compiler erases only `import type` and `export type`.
 function runtimeSpecifiers(source: string) {
-  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"\w])\/\/.*$/gm, '$1')
   const found: string[] = []
-  const statements = /^\s*(?:import(?!\s*\()|export)(\s+type\b)?[^;'"]*?(?:from\s*)?['"]([^'"]+)['"]/gm
-  for (const [, type, specifier] of code.matchAll(statements)) if (!type) found.push(specifier!)
-  const dynamic = /\bimport\(\s*['"]([^'"]+)['"]\s*\)(?!\s*\.\s*(?!then\b|catch\b|finally\b)\w)/g
-  for (const [, specifier] of code.matchAll(dynamic)) found.push(specifier!)
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly && ts.isStringLiteral(node.moduleSpecifier)) {
+      found.push(node.moduleSpecifier.text)
+    } else if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      found.push(node.moduleSpecifier.text)
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const [specifier] = node.arguments
+      if (specifier && ts.isStringLiteralLike(specifier)) found.push(specifier.text)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest, true))
   return found
 }
 
@@ -40,19 +48,21 @@ describe('viewer boundary', () => {
     expect(offenders).toEqual([])
   })
 
-  it('finds runtime imports the way the compiler emits them', () => {
-    expect(runtimeSpecifiers(`import type { A } from './a.js'
-export type { B } from './b.js'
-import { type C } from './c.js'
-export { type D } from './d.js'
+  it('counts the imports the compiler keeps and skips the ones it erases', () => {
+    expect(runtimeSpecifiers(`import type { A } from './rlv/a.js'
+export type { B } from './rlv/b.js'
+export interface Options { readonly c: import('./rlv/c.js').C }
+export type Id = string
+import { type D } from './rlv/d.js'
+export { type E } from './rlv/e.js'
+const glob = '/*'
 import {
-  e, // don't route it
-} from './e.js'
-import './f.js'
-export * from './g.js'
-type H = import('./h.js').H
-const i = await import('./i.js')
-import('./j.js').then(() => {})`)).toEqual(['./c.js', './d.js', './e.js', './f.js', './g.js', './i.js', './j.js'])
+  f, // don't route it
+} from './rlv/f.js'
+import './rlv/g.js'
+export * from './rlv/h.js'
+export const i = () => import(\`./rlv/i.js\`)
+f()`)).toEqual(['./rlv/d.js', './rlv/e.js', './rlv/f.js', './rlv/g.js', './rlv/h.js', './rlv/i.js'])
   })
 
   it('connects the RLV viewer when the package loads', () => {
