@@ -244,8 +244,12 @@ describe('one-shot built-in animations', () => {
   it('end while the locomotion state that plays them lasts', async () => {
     const { s, say } = await load()
     s.setAnimationState(AGENT, 'Landing')
+    const end = s.now + ONE_SHOT_FRAMES.land! * SIM_FRAME_MS
     expect(say('read')).toContain(LAND)
-    s.advanceTime(ONE_SHOT_FRAMES.land! * SIM_FRAME_MS)
+    s.advanceTime(end - 1 - s.now)
+    s.setAnimationState(AGENT, 'Landing')
+    expect(say('read')).toContain(LAND)
+    s.advanceTime(end - s.now)
     expect(say('read')).not.toContain(LAND)
     expect(say('state')).toEqual(['Landing'])
   })
@@ -284,7 +288,10 @@ describe('one-shot built-in animations', () => {
   it('end when an override plays them', async () => {
     const { s, say } = await load()
     expect(say('override clap')).toContain(CLAP)
-    s.advanceTime(ONE_SHOT_FRAMES.clap! * SIM_FRAME_MS)
+    const end = s.now + ONE_SHOT_FRAMES.clap! * SIM_FRAME_MS
+    s.advanceTime(end - 1 - s.now)
+    expect(say('override clap')).toContain(CLAP)
+    s.advanceTime(end - s.now)
     expect(say('read')).not.toContain(CLAP)
     expect(say('state')).toEqual(['Standing'])
   })

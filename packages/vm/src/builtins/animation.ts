@@ -230,9 +230,15 @@ function avatarFor(avatars: Map<string, AvatarAnimations>, agent: string): Avata
 export function setAnimationState(avatars: Map<string, AvatarAnimations>, agent: string, state: AnimationState): void {
   if (!Object.hasOwn(DEFAULT_ANIMATIONS, state)) throw new Error(`Unknown animation state '${state}'`)
   const avatar = avatarFor(avatars, agent)
-  avatar.playing.delete(defaultAnimation(avatar))
+  const previous = defaultAnimation(avatar)
   avatar.state = state
-  startAnimation(avatars, avatar, defaultAnimation(avatar))
+  replaceDefault(avatars, avatar, previous)
+}
+
+function replaceDefault(avatars: Map<string, AvatarAnimations>, avatar: AvatarAnimations, previous: string): void {
+  const next = defaultAnimation(avatar)
+  if (next !== previous) avatar.playing.delete(previous)
+  startAnimation(avatars, avatar, next)
 }
 
 /** Drop one-shots whose length has passed, including one that locomotion or an override plays. */
@@ -354,10 +360,7 @@ export const llSetAnimationOverride: BuiltinImpl = (ctx, args) => {
   const avatar = permissionAvatar(ctx)
   const previous = defaultAnimation(avatar)
   avatar.overrides.set(state, key)
-  if (state === avatar.state) {
-    avatar.playing.delete(previous)
-    startAnimation(ctx.state.animations, avatar, key)
-  }
+  if (state === avatar.state) replaceDefault(ctx.state.animations, avatar, previous)
   return undefined
 }
 
@@ -370,9 +373,6 @@ export const llResetAnimationOverride: BuiltinImpl = (ctx, args) => {
   const changesCurrent = avatar.overrides.has(avatar.state) && (state === 'ALL' || state === avatar.state)
   if (state === 'ALL') avatar.overrides.clear()
   else avatar.overrides.delete(state as AnimationState)
-  if (changesCurrent) {
-    avatar.playing.delete(previous)
-    startAnimation(ctx.state.animations, avatar, defaultAnimation(avatar))
-  }
+  if (changesCurrent) replaceDefault(ctx.state.animations, avatar, previous)
   return undefined
 }
