@@ -17,7 +17,6 @@ export interface CopyHow {
  * Every step is listed: a feature that leaves a step alone says so with {@link nothing}.
  */
 export interface ScriptFeature {
-  readonly name: string
   /**
    * In Script.copyTo, for a copy that carries on (a take, or a rez of a saved object): once the copy
    * has its handler, globals and settings, before its waiting events and before a stopped copy
@@ -26,7 +25,10 @@ export interface ScriptFeature {
   readonly copy: (from: Script, to: Script, how: CopyHow) => void
   /** In Linkset.copy, once Script.copyTo has returned the copy, so after a stopped copy's reset. */
   readonly copied: (from: Script, to: Script) => void
-  /** The script starts from the top: its first start, and its first start after each reset. */
+  /**
+   * The script starts from the top: it boots, queues its first state_entry, has its first start
+   * at a rez, or releases a state_entry parked while it was stopped. One start can run it twice.
+   */
   readonly begin: (script: Script) => void
   /** A reset, before the script starts again. */
   readonly reset: (script: Script) => void
@@ -45,10 +47,9 @@ export interface ScriptFeature {
 }
 
 /** A lifecycle step a feature leaves alone. */
-export const nothing = (): void => {}
+const nothing = () => {}
 
 const touch: ScriptFeature = {
-  name: 'touch',
   copy: (from, to, { taken, spun }) => copyTouches(from, to, taken, spun),
   copied: nothing,
   begin: nothing,
@@ -63,7 +64,6 @@ const touch: ScriptFeature = {
 }
 
 const sensors: ScriptFeature = {
-  name: 'sensors',
   copy: (from, to) => copySensors(from, to),
   copied: nothing,
   begin: nothing,
@@ -77,7 +77,6 @@ const sensors: ScriptFeature = {
 }
 
 const targets: ScriptFeature = {
-  name: 'targets',
   copy: (from, to) => copyTargets(from, to),
   copied: nothing,
   begin: nothing,
@@ -92,7 +91,6 @@ const targets: ScriptFeature = {
 }
 
 const moving: ScriptFeature = {
-  name: 'moving events',
   // Copied once Script.copyTo returns, so a stopped copy keeps what its original was told past its reset.
   copy: nothing,
   copied: (from, to) => copyMovingState(from, to),

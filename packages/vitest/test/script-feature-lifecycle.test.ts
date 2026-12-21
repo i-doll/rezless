@@ -19,10 +19,9 @@ const SOURCE = `
 
 type Call = { step: string; script: Script; to?: Script; how?: CopyHow; ms?: number }
 
-function fake(name: string, calls: Call[]): ScriptFeature {
+function fake(calls: Call[]): ScriptFeature {
   const at = (step: string) => (script: Script) => { calls.push({ step, script }) }
   return {
-    name,
     copy: (script, to, how) => { calls.push({ step: 'copy', script, to, how }) },
     copied: (script, to) => { calls.push({ step: 'copied', script, to }) },
     begin: at('begin'),
@@ -47,17 +46,17 @@ afterEach(() => {
   for (const feature of added.splice(0)) scriptFeatures.splice(scriptFeatures.indexOf(feature), 1)
 })
 
-async function fixture() {
+async function fixture({ start = true } = {}) {
   const world = new World()
   world.addRegion('West', { x: 0, y: 0 })
   world.addRegion('East', { x: 256, y: 0 })
   world.addAvatar({ region: 'West', key: OWNER, username: 'owner.resident', position: { x: 100, y: 100, z: 23 } })
   const calls: Call[] = []
-  register(fake('fake', calls))
+  register(fake(calls))
   const { linkset, scripts } = await loadLinkset({ world, region: 'West', owner: OWNER, position: { x: 100, y: 100, z: 25 },
     prims: [{ scripts: [{ name: 'main', source: { source: SOURCE } }] }] })
   const script = scripts['main']!
-  script.start()
+  if (start) script.start()
   linkset.advanceTime(100)
   /** The steps that reached `of` since the last read. */
   const steps = (of: Script = script) => calls.splice(0).filter((c) => c.script === of).map((c) => c.step)
@@ -68,6 +67,25 @@ describe('script feature lifecycle', () => {
   it('starts each feature from the top when the script first starts', async () => {
     const { steps } = await fixture()
     expect(steps()).toEqual(['begin'])
+  })
+
+  it('starts each feature from the top when a script loaded stopped is started', async () => {
+    const { linkset, script, steps } = await fixture({ start: false })
+    script.running = false
+    steps()
+    script.start()
+    script.running = true
+    linkset.advanceTime(100)
+    expect(steps()).toContain('begin')
+  })
+
+  it('starts each feature from the top when a script that never started is worn again from inventory', async () => {
+    const { linkset, steps } = await fixture({ start: false })
+    linkset.attachToAvatar(OWNER, 5)
+    linkset.detachFromAvatar()
+    steps()
+    linkset.attachToAvatar(OWNER, 5)
+    expect(steps()).toEqual(['begin', 'wear', 'worn'])
   })
 
   it('reaches a feature at a reset, and again as the script starts from the top', async () => {
@@ -148,8 +166,8 @@ describe('script feature lifecycle', () => {
   it('runs the features of a step in list order', async () => {
     const { script, calls } = await fixture()
     const order: string[] = []
-    register({ ...fake('first', []), remove: () => { order.push('first') } })
-    register({ ...fake('second', []), remove: () => { order.push('second') } })
+    register({ ...fake([]), remove: () => { order.push('first') } })
+    register({ ...fake([]), remove: () => { order.push('second') } })
     calls.length = 0
     script.linkset.remove()
     expect(order).toEqual(['first', 'second'])
