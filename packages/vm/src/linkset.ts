@@ -1,5 +1,4 @@
 import { viewer } from './viewer.js'
-import { pauseTargets, resumeTargets } from './builtins/targets.js'
 import { flushDamageEvents } from './builtins/damage.js'
 import { playCollisionSounds, playLandSound } from './builtins/collision.js'
 import { copyMovingState, copyPhysicalMotion, duplicatedPhysical, queueMoving, SELECTION_MS, selectMotion, selectPhysical, setVelocity } from './builtins/motion.js'
@@ -326,7 +325,6 @@ export class Linkset {
       // Viewer recovery may already have queued this inventory rez.
       if (fromInventory && !script.rezQueued) script.queueRez()
       for (const feature of scriptFeatures) feature.wear(script)
-      resumeTargets(script)
     }
     this.broadcastAttach(avatar, this.allScripts().filter(script => script.quietAttach))
     for (const script of this.allScripts()) {
@@ -372,7 +370,6 @@ export class Linkset {
       script.clockView.pauseForInventory()
       script.detached()
       for (const feature of scriptFeatures) feature.detach(script)
-      pauseTargets(script)
       // Chat waiting on an interrupted handler replays on re-wear; asleep scripts drop waiting game_control.
       if (script.handling) script.detachedInHandler = true
       else if (script.wakeAt === undefined) this.clock.purgeTarget(script)
