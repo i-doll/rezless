@@ -343,7 +343,9 @@ function lateIn(events: ReadonlyArray<QueuedEvent>): (e: QueuedEvent) => boolean
 }
 
 /** The touch events `parts` merge into, made from `first`. */
-function touchGroup(parts: ReadonlyArray<TouchPart>, first: QueuedEvent): QueuedEvent[] {
+function touchGroup(parts: ReadonlyArray<TouchPart>, merged: QueuedEvent): QueuedEvent[] {
+  // Each merged event gets only touch marks: the first event's other marks went with its payload.
+  const { timer: _, land: __, damage: ___, ...first } = merged
   type Clicks = Map<string, Partial<Record<TouchKind, TouchPart>>>
   const clicks: Clicks = new Map()
   // Clicks pressed while a touch_start runs for a click that ended before it began wait as one
