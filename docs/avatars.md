@@ -329,6 +329,16 @@ Scripts holding `PERMISSION_TAKE_CONTROLS` from the avatar get `control` events 
 
 Double-tapping a direction key runs only when a viewer setting allows it, and then runs as always-run does, so a test turns on always-run instead.
 
+### Moves by goal
+
+`world.walkAvatar(avatar, to, { run? })`, `world.flyAvatar(avatar, to)` and `world.jumpAvatar(avatar)` play out a whole move by pressing and releasing the keys above at the right times, so scripts see the same states, flags, position, velocity and `control` events as when a test holds those keys itself. `to` is a position in the avatar's region. Each returns a promise that resolves once the move is over. Nothing moves until the clock does, so advance the clock past the move, then `await` it.
+
+- **`walkAvatar`** stops flying first if the avatar flies and waits until it stands. It holds a turning key until the avatar faces `to`, then holds forward and lets go so the avatar comes to rest on `to`, within a few centimetres. With `run` it turns always-run on for the walk and off again after it, unless it was already on. A target closer than the 0.67 m a walker slows over is left alone. Only the horizontal position counts; the avatar follows the terrain.
+- **`flyAvatar`** presses the Fly button if the avatar walks and waits until the take-off ends. It turns to face `to`, then holds forward and up or down together, letting go of each so the avatar coasts to a hover at `to`. Keys take effect frame by frame, so the avatar stops within about 0.2 m of `to`. It never aims below the ground or a solid object under `to`.
+- **`jumpAvatar`** waits until the avatar stands still, then taps up for 0.1 s, short of the hold that flies, and resolves once the avatar stands again.
+
+A helper throws at once if the avatar isn't in the world, sits, or holds keys already. Its promise rejects if the avatar can't fly or jump, for example under an RLV `@fly` or `@jump` restriction or, for a jump, while it flies. It also rejects if the avatar logs off during the move.
+
 ## Avatar animations
 
 Use `s.setAnimationState(avatar, "Standing")` to register an avatar and choose its locomotion state. `s.getPlayingAnimations(avatar)` returns the same UUIDs as `llGetAnimationList`. Scripts in the same region of a `World` share animation state, or scripts in the same linkset when the test supplies no world. Animation state survives script reset and removal. Permission-granted animation calls also register their target avatar, initially standing.

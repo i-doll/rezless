@@ -1,0 +1,322 @@
+import { describe, expect, it } from 'vitest'
+import {
+  AGENT_ALWAYS_RUN, AGENT_FLYING, CONTROL_BACK, CONTROL_DOWN, CONTROL_FWD, CONTROL_LEFT, CONTROL_RIGHT, CONTROL_ROT_LEFT,
+  CONTROL_ROT_RIGHT, CONTROL_UP, NULL_KEY, loadLinkset, loadRlvPair, World,
+} from '../src/index.js'
+import type { Vector } from '../src/index.js'
+
+// The helpers press the movement keys world.holdKeys models, so every state, flag, speed and
+// timing here comes from the held-key model and its in-world measurements; these tests check the
+// helpers press keys a person could, and that the result equals pressing the same keys by hand.
+// https://wiki.secondlife.com/wiki/LlGetAnimation
+// https://wiki.secondlife.com/wiki/LlGetAgentInfo
+// https://wiki.secondlife.com/wiki/Control
+
+const OWNER = '00000000-0000-4000-8000-000000000973'
+const GROUND = 22.975
+const v = (x: number, y: number, z: number) => ({ x, y, z })
+/** Facing north. */
+const NORTH = { x: 0, y: 0, z: Math.SQRT1_2, s: Math.SQRT1_2 }
+
+const READER = `
+list snap;
+list got;
+default {
+  state_entry() { llRequestPermissions(llGetOwner(), PERMISSION_TAKE_CONTROLS); }
+  run_time_permissions(integer p) {
+    if (p & PERMISSION_TAKE_CONTROLS) llTakeControls(${CONTROL_FWD | CONTROL_BACK | CONTROL_LEFT | CONTROL_RIGHT | CONTROL_ROT_LEFT | CONTROL_ROT_RIGHT | CONTROL_UP | CONTROL_DOWN}, TRUE, TRUE);
+  }
+  link_message(integer s, integer n, string m, key id) {
+    key o = llGetOwner();
+    snap = [llGetAnimation(o), llGetAgentInfo(o), llGetPos(), llGetRot(), llGetVel()];
+  }
+  control(key id, integer level, integer edge) { got += [llGetTime(), level, edge]; }
+}
+`
+
+type Call = { at: number, method: 'holdKeys' | 'releaseKeys' | 'setFlying' | 'attemptAvatarMovement', args: unknown[] }
+const DRIVEN = ['holdKeys', 'releaseKeys', 'setFlying', 'attemptAvatarMovement'] as const
+
+async function fixture(opts: { rotation?: typeof NORTH } = {}) {
+  const world = new World()
+  world.addRegion('home', { x: 0, y: 0 }, { ground: 22, water: 20 })
+  const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'mover', position: v(100, 100, GROUND) })
+  if (opts.rotation) avatar.rotation = opts.rotation
+  const { linkset, scripts } = await loadLinkset({
+    world, region: 'home', owner: OWNER, position: v(100, 101, GROUND),
+    prims: [{ scripts: [{ name: 'reader', source: { source: READER } }] }],
+  })
+  linkset.attachToAvatar(OWNER, 1)
+  const script = scripts.reader!
+  script.start()
+  linkset.advanceTime(100)
+  script.setGlobal('got', [])
+  const read = () => {
+    script.fire('link_message', { sender_num: 1, num: 0, str: '', id: NULL_KEY })
+    linkset.settle([script])
+    return script.global('snap')
+  }
+  /** Every key press, release and button the test or a helper gives the avatar's viewer, with its time. */
+  const calls: Call[] = []
+  let depth = 0
+  for (const method of DRIVEN) {
+    const original = (world[method] as (...args: unknown[]) => unknown).bind(world)
+    ;(world as unknown as Record<string, unknown>)[method] = (...args: unknown[]) => {
+      // Only the viewer's own inputs: the model's own checks happen inside them.
+      if (!depth) calls.push({ at: world.clock.now, method, args: args.slice(1) })
+      depth++
+      try { return original(...args) } finally { depth-- }
+    }
+  }
+  /** Read the avatar every 50 ms for `ms`. */
+  const trace = (ms: number) => {
+    const out: unknown[] = []
+    for (let t = 0; t < ms; t += 50) {
+      linkset.advanceTime(50)
+      out.push([world.clock.now, read()])
+    }
+    return { samples: out, controls: script.global('got') }
+  }
+  return { world, avatar, linkset, script, read, calls, trace }
+}
+
+type Fixture = Awaited<ReturnType<typeof fixture>>
+
+/**
+ * Play a move with a helper and read the avatar through it, then press the same keys at the same
+ * times by hand in a fresh world and check every read and `control` event is the same. `drive`
+ * may play earlier moves first; it returns the move to trace.
+ */
+async function sameAsByHand(drive: (f: Fixture) => Promise<{ move: Promise<void> }> | { move: Promise<void> }, ms: number, opts: { rotation?: typeof NORTH } = {}) {
+  const helper = await fixture(opts)
+  let ended: number | undefined
+  const { move } = await drive(helper)
+  void move.then(() => { ended = helper.world.clock.now })
+  const from = helper.world.clock.now
+  const played = helper.trace(ms)
+  await Promise.resolve()
+  expect(ended).toBeDefined()
+  expect(helper.world.heldKeys(helper.avatar)).toEqual([])
+
+  const hand = await fixture(opts)
+  expect(hand.world.clock.now).toBe(helper.calls[0]!.at)
+  const world = hand.world as unknown as Record<string, (...args: unknown[]) => unknown>
+  for (const call of helper.calls) {
+    hand.world.clock.scheduleTask({ dead: false }, call.at, () => world[call.method]!(hand.avatar, ...call.args))
+  }
+  hand.linkset.advanceTime(from - hand.world.clock.now)
+  expect(hand.trace(ms)).toEqual(played)
+  return { helper, ended: ended!, played }
+}
+
+const flat = (a: Vector, b: Vector) => Math.hypot(a.x - b.x, a.y - b.y)
+const keysPressed = (calls: Call[]) => calls.filter(c => c.method === 'holdKeys').flatMap(c => c.args[0] as string[])
+
+describe('world.walkAvatar', () => {
+  it('turns to face the target, walks there and stops, as the same keys by hand do', async () => {
+    const to = v(108, 104, 0)
+    const { helper, played } = await sameAsByHand(f => ({ move: f.world.walkAvatar(f.avatar, to) }), 6000, { rotation: NORTH })
+    const { avatar, calls } = helper
+    expect(keysPressed(calls)).toEqual(['turnRight', 'forward'])
+    expect(flat(avatar.position, to)).toBeLessThan(0.02)
+    expect(avatar.position.z).toBeCloseTo(GROUND, 5)
+    expect(Math.atan2(2 * avatar.rotation.z * avatar.rotation.s, 1 - 2 * avatar.rotation.z ** 2)).toBeCloseTo(Math.atan2(4, 8), 3)
+    const states = new Set(played.samples.map(s => (s as [number, unknown[]])[1][0]))
+    expect([...states]).toEqual(['Standing', 'Turning Right', 'Walking'])
+    const controls = played.controls as number[]
+    expect(controls.filter((_, i) => i % 3 === 1).some(level => level === CONTROL_FWD)).toBe(true)
+    expect(controls.filter((_, i) => i % 3 === 1).some(level => level === CONTROL_ROT_RIGHT)).toBe(true)
+  })
+
+  it('turns left when the target is to its left', async () => {
+    const f = await fixture({ rotation: NORTH })
+    const done = f.world.walkAvatar(f.avatar, v(95, 103, 0))
+    f.linkset.advanceTime(8000)
+    await done
+    expect(keysPressed(f.calls)).toEqual(['turnLeft', 'forward'])
+    expect(flat(f.avatar.position, v(95, 103, 0))).toBeLessThan(0.02)
+  })
+
+  it('runs with always-run on and turns it off again', async () => {
+    const to = v(112, 100, 0)
+    const { helper, played } = await sameAsByHand(f => ({ move: f.world.walkAvatar(f.avatar, to, { run: true }) }), 4000)
+    expect(keysPressed(helper.calls)).toEqual(['forward'])
+    expect(helper.calls.filter(c => c.method === 'attemptAvatarMovement').map(c => c.args[0])).toEqual(['alwaysrun', 'walk'])
+    expect(played.samples.some(s => (s as [number, unknown[]])[1][0] === 'Running')).toBe(true)
+    expect(flat(helper.avatar.position, to)).toBeLessThan(0.02)
+    expect(helper.avatar.info & AGENT_ALWAYS_RUN).toBe(0)
+  })
+
+  it('leaves always-run on when it was on before', async () => {
+    const f = await fixture()
+    f.world.attemptAvatarMovement(f.avatar, 'alwaysrun')
+    const done = f.world.walkAvatar(f.avatar, v(110, 100, 0), { run: true })
+    f.linkset.advanceTime(4000)
+    await done
+    expect(f.avatar.info & AGENT_ALWAYS_RUN).toBe(AGENT_ALWAYS_RUN)
+  })
+
+  it('presses nothing for a target closer than the walk would coast', async () => {
+    const f = await fixture()
+    const done = f.world.walkAvatar(f.avatar, v(100.3, 100, 0))
+    f.linkset.advanceTime(50)
+    await done
+    expect(f.calls.slice(-1)).toEqual([])
+  })
+
+  it('stops flying first and walks once it has landed', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    f.linkset.advanceTime(2000)
+    const done = f.world.walkAvatar(f.avatar, v(106, 100, 0))
+    f.linkset.advanceTime(8000)
+    await done
+    expect(f.avatar.info & AGENT_FLYING).toBe(0)
+    expect(flat(f.avatar.position, v(106, 100, 0))).toBeLessThan(0.02)
+  })
+
+  it('resolves only once the clock has played the walk out', async () => {
+    const f = await fixture()
+    let ended = false
+    void f.world.walkAvatar(f.avatar, v(110, 100, 0)).then(() => { ended = true })
+    f.linkset.advanceTime(1000)
+    await Promise.resolve()
+    expect(ended).toBe(false)
+    f.linkset.advanceTime(4000)
+    await Promise.resolve()
+    expect(ended).toBe(true)
+  })
+})
+
+describe('world.flyAvatar', () => {
+  it('takes off, flies to the target and hovers there, as the same keys by hand do', async () => {
+    const to = v(100, 130, 40)
+    const { helper, played } = await sameAsByHand(f => ({ move: f.world.flyAvatar(f.avatar, to) }), 7000)
+    const { avatar, calls } = helper
+    expect(calls[0]).toMatchObject({ method: 'setFlying', args: [true] })
+    expect(keysPressed(calls)).toEqual(['turnLeft', 'forward', 'up'])
+    expect(flat(avatar.position, to)).toBeLessThan(0.25)
+    expect(Math.abs(avatar.position.z - to.z)).toBeLessThan(0.25)
+    expect(avatar.info & AGENT_FLYING).toBe(AGENT_FLYING)
+    expect(helper.read()[0]).toBe('Hovering')
+    const states = new Set(played.samples.map(s => (s as [number, unknown[]])[1][0]))
+    expect(states).toContain('Flying')
+  })
+
+  it('flies down without landing when the target is above the ground', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    f.world.holdKeys(f.avatar, ['up'])
+    f.linkset.advanceTime(2000)
+    f.world.releaseKeys(f.avatar)
+    f.linkset.advanceTime(2000)
+    const to = v(100, 100, 30)
+    const done = f.world.flyAvatar(f.avatar, to)
+    f.linkset.advanceTime(6000)
+    await done
+    expect(keysPressed(f.calls).slice(-1)).toEqual(['down'])
+    expect(Math.abs(f.avatar.position.z - 30)).toBeLessThan(0.25)
+    expect(f.avatar.info & AGENT_FLYING).toBe(AGENT_FLYING)
+  })
+
+  it('plays out a descent by hand the same way', async () => {
+    const to = v(90, 100, 26)
+    const { helper } = await sameAsByHand(async f => {
+      const up = f.world.flyAvatar(f.avatar, v(100, 100, 60))
+      f.linkset.advanceTime(6000)
+      await up
+      return { move: f.world.flyAvatar(f.avatar, to) }
+    }, 6000)
+    expect(keysPressed(helper.calls).slice(-3)).toEqual(['turnLeft', 'forward', 'down'])
+    expect(flat(helper.avatar.position, to)).toBeLessThan(0.25)
+    expect(Math.abs(helper.avatar.position.z - to.z)).toBeLessThan(0.25)
+    expect(helper.avatar.info & AGENT_FLYING).toBe(AGENT_FLYING)
+  })
+
+  it('presses nothing when it already hovers at the target', async () => {
+    const f = await fixture()
+    const up = f.world.flyAvatar(f.avatar, v(100, 100, 40))
+    f.linkset.advanceTime(5000)
+    await up
+    const pressed = f.calls.length
+    const done = f.world.flyAvatar(f.avatar, { ...f.avatar.position })
+    f.linkset.advanceTime(50)
+    await done
+    expect(f.calls.length).toBe(pressed)
+  })
+
+  it('refuses under an RLV fly restriction', async () => {
+    const source = 'default { link_message(integer s, integer n, string m, key id) { llOwnerSay(m); } }'
+    const { rlva: { world, avatar, script } } = await loadRlvPair({ source })
+    script.start()
+    script.fire('link_message', { sender_num: 1, num: 0, str: '@fly=n', id: NULL_KEY })
+    await expect(world.flyAvatar(avatar, v(100, 100, 60))).rejects.toThrow(/cannot fly/)
+    expect(world.heldKeys(avatar)).toEqual([])
+  })
+})
+
+describe('world.jumpAvatar', () => {
+  it('jumps once and lands, as a tap of up by hand does', async () => {
+    const { helper, played } = await sameAsByHand(f => ({ move: f.world.jumpAvatar(f.avatar) }), 3500)
+    expect(keysPressed(helper.calls)).toEqual(['up'])
+    const states = played.samples.map(s => (s as [number, unknown[]])[1][0])
+    expect([...new Set(states)]).toEqual(['PreJumping', 'Jumping', 'Landing', 'Standing'])
+    expect(helper.avatar.position).toEqual(v(100, 100, GROUND))
+    expect(helper.avatar.info & AGENT_FLYING).toBe(0)
+    const controls = played.controls as number[]
+    expect(controls.filter((_, i) => i % 3 === 1)).toContain(CONTROL_UP)
+  })
+
+  it('waits for the avatar to come to rest before it jumps', async () => {
+    const f = await fixture()
+    f.world.holdKeys(f.avatar, ['forward'])
+    f.linkset.advanceTime(1000)
+    f.world.releaseKeys(f.avatar)
+    const done = f.world.jumpAvatar(f.avatar)
+    expect(f.world.heldKeys(f.avatar)).toEqual([])
+    f.linkset.advanceTime(400)
+    expect(f.read()[0]).toBe('Walking')
+    f.linkset.advanceTime(100)
+    expect(f.read()[0]).toBe('PreJumping')
+    f.linkset.advanceTime(3500)
+    await done
+    expect(f.read()[0]).toBe('Standing')
+  })
+
+  it('refuses under an RLV jump restriction', async () => {
+    const source = 'default { link_message(integer s, integer n, string m, key id) { llOwnerSay(m); } }'
+    const { rlva: { world, avatar, script } } = await loadRlvPair({ source })
+    script.start()
+    script.fire('link_message', { sender_num: 1, num: 0, str: '@jump=n', id: NULL_KEY })
+    await expect(world.jumpAvatar(avatar)).rejects.toThrow(/cannot jump/)
+    expect(world.heldKeys(avatar)).toEqual([])
+  })
+
+  it('refuses while flying', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    await expect(f.world.jumpAvatar(f.avatar)).rejects.toThrow(/flying/)
+  })
+})
+
+describe('move helpers and the avatar', () => {
+  it('refuse while keys are held or the avatar sits', async () => {
+    const f = await fixture()
+    f.world.holdKeys(f.avatar, ['left'])
+    expect(() => f.world.walkAvatar(f.avatar, v(110, 100, 0))).toThrow(/release the held keys first \(left\)/)
+    f.world.releaseKeys(f.avatar)
+    f.world.sitAvatarOnGround(f.avatar)
+    expect(() => f.world.jumpAvatar(f.avatar)).toThrow(/sitting/)
+    expect(f.world.logOffAvatar(f.avatar)).toBe(true)
+    expect(() => f.world.flyAvatar(f.avatar, v(100, 100, 40))).toThrow(/not in the world/)
+  })
+
+  it('reject when the avatar logs off during the move', async () => {
+    const f = await fixture()
+    const done = f.world.walkAvatar(f.avatar, v(120, 100, 0))
+    f.linkset.advanceTime(1000)
+    expect(f.world.logOffAvatar(f.avatar)).toBe(true)
+    f.linkset.advanceTime(100)
+    await expect(done).rejects.toThrow(/left the world/)
+  })
+})
