@@ -1,9 +1,8 @@
-import { clearTargetMotion, forgetMoving, resetTargetMotion, slackenTargetMotion } from './builtins/motion.js'
+import { clearTargetMotion, resetTargetMotion, slackenTargetMotion } from './builtins/motion.js'
 import { gameControlAvatars, receiveGameControl, sameGameControl, type GameControlInput, type GameControlSnapshot } from './builtins/game-control.js'
 import { CHANGED_LINK, CHANGED_OWNER, PERMISSION_GAME_CONTROL, PROFILE_SCRIPT_MEMORY } from './generated/constants.js'
-import { clearTargets, copyTargets } from './builtins/targets.js'
 import { withCollisionFilter } from './builtins/collision.js'
-import { copySensors, holdOwedSensor, runMissedSensor, stopSensors } from './builtins/sensor.js'
+import { holdOwedSensor, runMissedSensor } from './builtins/sensor.js'
 import {
   enterDamageEvent,
   leaveDamageEvent,
@@ -56,7 +55,9 @@ import { defaultEvalFor, rot, toFloat32Value, vec } from './values/types.js'
 import { Env } from './env.js'
 import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, cameUp, marksOf, toMicroseconds, type DamageDelivery, type EventMarks } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
-import { Linkset, forgetHeldTouches, losesNewClickTouch, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, carrySpin, type HeldTouch } from './linkset.js'
+import { Linkset } from './linkset.js'
+import { losesNewClickTouch, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, type HeldTouch } from './touch.js'
+import { scriptFeatures } from './script-features.js'
 import { Prim } from './prim.js'
 import { EVENT_SPECS } from './generated/events.js'
 import type { EventSpec } from './generated/events.js'
@@ -1243,7 +1244,7 @@ export class Script {
     if (this.started || this.dead) return
     this.started = true
     this.waiting = false
-    forgetMoving(this)
+    for (const feature of scriptFeatures) feature.begin(this)
     // A script loaded stopped keeps its first event until it is started.
     if (this.running) this.clockView.schedule(this.now, 'state_entry')
     else this.parkedEvents.push({ at: this.now, event: 'state_entry', payload: {} })
@@ -1267,13 +1268,7 @@ export class Script {
     copy.detachedInHandler = this.detachedInHandler
     copy.resetPastWear = this.resetPastWear
     copy.pastWearChanges.push(...this.pastWearChanges)
-    // Held clicks remain stuck across take/rez (face -1, no touch_start for another click from same avatar).
-    for (const [by, click] of this.heldClicks) {
-      const { lastTouch: _, ...kept } = click
-      copy.heldClicks.set(by, { ...kept, detected: touchThroughInventory(click.detected), released: true })
-    }
     copy.running = this.running && !this.dead
-    resumeHeldTouches(copy)
     if (this.slua) {
       // SLua scripts resume out of inventory with their exact Lua VM state intact.
       const carryOn = copy.slua!.adopt(this.slua)
@@ -1302,7 +1297,6 @@ export class Script {
     copy.started = this.started
     // A take keeps a touch_start's spin, as a detach does.
     const task = opts.taken ? this.carriedTask() : this.task
-    carrySpin(this, copy, !!opts.taken, task?.spunUntil !== undefined)
     // A take carries the click a touch_start that only slept runs for, as a detach does.
     const ownClick = task !== this.task && task ? heldAsBegan(this, task.startedAt) : undefined
     // A saved object keeps the mark for every rez. A rezzed one has used it up.
@@ -1340,8 +1334,8 @@ export class Script {
     copy.clockView.timerFramesFromMs = this.running && left < 0 ? copy.now : this.clockView.timerFramesFromMs + copy.now - this.clockView.stoppedAt
     copy.clockView.timeReferenceMs = copy.now - (this.clockView.stoppedAt - this.clockView.timeReferenceMs)
     copy.clockView.minEventDelayMs = this.clockView.minEventDelayMs
-    copySensors(this, copy)
-    copyTargets(this, copy)
+    const how = { taken: !!opts.taken, spun: task?.spunUntil !== undefined }
+    for (const feature of scriptFeatures) feature.copy(this, copy, how)
     for (const kind of ['move', 'look'] as const) {
       const request = host.linkset!.prims[0]!.targetMotion[kind]
       if (request?.owner.prim === this.host.key && request.owner.script === this.instanceId) request.owner = { prim: host.key, script: copy.instanceId }
@@ -1432,7 +1426,7 @@ export class Script {
     for (const e of waiting) if (e.event === 'state_entry') clock.schedule(this, this.now, e.event, e.payload)
     if (!this.started) {
       this.started = true
-      forgetMoving(this)
+      for (const feature of scriptFeatures) feature.begin(this)
       this.clockView.schedule(this.now, 'state_entry')
     }
     // Re-rezzes inside an earlier sleep preserve the original on_rez order ahead of the new on_rez.
@@ -1509,7 +1503,7 @@ export class Script {
   private boot(runEntry = true): boolean {
     this.started = true
     this.waiting = false
-    forgetMoving(this)
+    for (const feature of scriptFeatures) feature.begin(this)
     if (this.slua) {
       this.beginSluaMain()
       return true
@@ -1618,7 +1612,6 @@ export class Script {
       if (e instanceof RuntimeError) this.crash(e)
       throw e
     }
-    forgetHeldTouches(this, true)
     this.state.currentState = 'default'
     this.state.lifecycle.dead = false
     this.state.lifecycle.dying = false
@@ -1631,8 +1624,7 @@ export class Script {
     this.state.permissions.waiting = false
     for (const r of this.state.experienceRequests) r.answered = true
     this.state.controls.taken = null
-    stopSensors(this)
-    clearTargets(this)
+    for (const feature of scriptFeatures) feature.reset(this)
     resetTargetMotion(this)
     this.clockView.resetTimer()
     this.clockView.setMinEventDelay(0)
@@ -2008,7 +2000,7 @@ export class Script {
         if (!this.handlersByState.has(target)) {
           throw new Error(`unknown state '${target}' in state change`)
         }
-        stopSensors(this)
+        for (const feature of scriptFeatures) feature.stateChange(this)
         this.state.listens.length = 0
         // Waiting game_control input carried across state changes runs after the target state's state_entry;
         // input waiting behind other handlers (e.g. listen) is dropped on state change.
@@ -2016,7 +2008,6 @@ export class Script {
         if (input) this.waitingGameControl = input
         this.linkset.clock.landContactRestarted(this, false)
         this.linkset.clock.purgeTarget(this, this.now, ['__reset', '__running', '__scriptState'])
-        forgetHeldTouches(this, false)
         this.state.currentState = target
         const waiting = this.waitingGameControl
         if (waiting && this.handlersByState.get(target)?.has('game_control')) {
@@ -2286,8 +2277,7 @@ export class Script {
   markDead(): void {
     this.state.lifecycle.dead = true
     this.state.urls.length = 0
-    stopSensors(this)
-    clearTargets(this)
+    for (const feature of scriptFeatures) feature.remove(this)
     clearTargetMotion(this)
     this.clockView.cancelTimer()
     this.abandon()
@@ -2305,7 +2295,7 @@ export class Script {
     if (!this.running) return
     if (this.parkedEvents.length === 0) return
     const events = this.parkedEvents.splice(0, this.parkedEvents.length)
-    if (events.some(e => e.event === 'state_entry')) forgetMoving(this)
+    if (events.some(e => e.event === 'state_entry')) for (const feature of scriptFeatures) feature.begin(this)
     this.linkset.clock.scheduleWaiting(this, events)
   }
 }
