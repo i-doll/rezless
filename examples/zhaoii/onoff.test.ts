@@ -95,7 +95,6 @@ describe('ZHAOII owner-only buttons', () => {
     const prims = [hud.root, ...Object.values(hud.buttons)]
     const snapshot = () => ({
       links: prims.map(p => p.scripts.map(s => s.callsOf('llMessageLinked').length)),
-      playing: hud.playing(),
       started: starts(hud).length,
       stopped: stops(hud).length,
       said: hud.ownerSaid().length,

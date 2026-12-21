@@ -258,7 +258,7 @@ describe('ZHAOII locomotion overrides', () => {
     // In-world: ZHAOII run on Aditi 2026-12-21 (Stop flying at about 3 m): Landing went by before the AO's 0.1 s poll saw it, so no yoga_float played and the stand returned at once.
     // In-world: ZHAOII run on Aditi 2026-12-21 (Flying, detach and re-wear while hovering): a fall of about the same height read Landing long enough for yoga_float, which stayed into Standing until the 1.5 s auto-stop, then clap.
     // rezless models Landing as 0.65 s (measured in #974, held-movement-keys.test.ts, "lands \"Landing\", \"Soft Landing\" or \"Standing Up\" by its speed"); how long it reads varies with sim load.
-    it('at 3 m: Landing, yoga_float for 0.65 s', async () => {
+    it('at 3 m: Landing, yoga_float until the auto-stop', async () => {
       const hud = await dropFrom(3)
       overrides(hud, 'stretch', 'yoga_float', 5_000)
       expect(state(hud)).toBe('Landing')
@@ -272,7 +272,7 @@ describe('ZHAOII locomotion overrides', () => {
       hud.until(() => starts(hud).slice(startedAtLanding).includes('clap'), POLL)
     })
 
-    it('at 12 m: Soft Landing, yoga_float again for 1.4 s', async () => {
+    it('at 12 m: Soft Landing, yoga_float again until the auto-stop', async () => {
       const hud = await dropFrom(12)
       // In-world: ZHAOII run on Aditi 2026-12-21 (Stop flying at about 13 m): Soft Landing played yoga_float, which stayed into Standing until the auto-stop, then the stand override started.
       overrides(hud, 'stretch', 'yoga_float', 5_000)
@@ -287,7 +287,7 @@ describe('ZHAOII locomotion overrides', () => {
       hud.until(() => starts(hud).slice(startedAtLanding).includes('clap'), POLL)
     })
 
-    it('at 30 m: Standing Up, whistle for 2.8 s', async () => {
+    it('at 30 m: Standing Up, whistle until the auto-stop', async () => {
       const hud = await dropFrom(30)
       // In-world: ZHAOII run on Aditi 2026-12-21 (Stop flying at about 34 m): Standing Up played whistle; the auto-stop ended it while Standing Up went on, nothing played until Standing, then the stand override.
       overrides(hud, 'stretch', 'whistle', 5_000)

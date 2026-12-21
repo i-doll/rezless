@@ -111,8 +111,10 @@ describe('the ZHAOII HUD', () => {
     hud.after(500)
     const started = hud.main.callsOf('llStartAnimation').length
     hud.wear()
+    hud.until(() => hud.playing().length === 0, 2_000)
     // In-world: ZHAOII run on Aditi 2026-12-21 (Rewear 1: detach and re-wear while standing): after the attach the list was empty and no stand animation of any kind played while the avatar kept standing.
     hud.after(8_000)
     expect(hud.main.callsOf('llStartAnimation').slice(started)).toEqual([])
+    expect(hud.playing()).toEqual([])
   })
 })

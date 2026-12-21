@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { FILLED, animKey, filledCard, loadHud } from './hud.js'
 import type { Hud } from './hud.js'
 
+const started = (hud: Hud) => hud.main.callsOf('llStartAnimation').map(c => c.args[0])
 const stopped = (hud: Hud) => hud.main.callsOf('llStopAnimation').map(c => c.args[0])
 const lineReads = (hud: Hud) => hud.main.callsOf('llGetNotecardLine').length
 
@@ -24,7 +25,7 @@ describe('loading a ZHAOII notecard', () => {
   it('loading a card reads it and caches it', async () => {
     const hud = await loadHud()
     hud.loadCard('Default')
-    // In-world: ZHAOII run on Aditi 2026-12-21 (Setup: wear and load Default): Loading, then Finished reading (147% free), then Cached (365% of cache available), about 6.5 s.
+    // In-world: ZHAOII run on Aditi 2026-12-21 (Setup: wear and load Default): Loading, then Finished reading (147% free), then Cached (365% of cache available).
     const said = hud.ownerSaid()
     const start = said.indexOf("Loading notecard 'Default'...")
     expect(start).toBeGreaterThanOrEqual(0)
@@ -170,8 +171,9 @@ describe('loading a ZHAOII notecard', () => {
       hud.loadCard('Comma')
       hud.loadCard('Comma')
       walkThenStop(hud)
-      hud.until(() => hud.playing().includes(animKey('yoga_float')), 3_000)
-      expect(hud.playing()).not.toContain(animKey('clap'))
+      const before = started(hud).length
+      hud.until(() => started(hud).length > before, 3_000)
+      expect(started(hud).slice(before)).toEqual(['yoga_float'])
     })
   })
 })
