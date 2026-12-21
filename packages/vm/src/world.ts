@@ -1,6 +1,6 @@
 import { attemptAvatarPay, attemptAvatarBuy, setObjectSale, type ObjectSale, type AvatarPayAction, type AvatarPayOptions, type AvatarBuyAction } from './rlv/pay.js'
 import { userChangeAvatarGroup, type AvatarGroup } from './rlv/group.js'
-import { flyingChanged, heldKeys, holdKeys, releaseKeys, stopMotion, type MovementKey } from './avatar-motion.js'
+import { flyingChanged, forgetMotion, heldKeys, holdKeys, releaseKeys, stopMotion, type MovementKey } from './avatar-motion.js'
 import { attemptAvatarMovement, type AvatarMovement, type AvatarMovementAction, type AvatarMovementState } from './rlv/movement.js'
 import { attemptAvatarDrop, attemptAvatarDuplicate, attemptAvatarEdit, attemptAvatarRez, attemptAvatarTake, type AvatarDropAction, type AvatarDuplicateAction, type AvatarEditAction, type AvatarRezAction, type AvatarTakeAction, type AvatarTakeOptions } from './rlv/edit.js'
 import { requestTeleport, respondTeleportRequest, type AvatarTeleportRequest, offerTeleport, respondTeleportOffer, type TeleportOffer, type TeleportOfferDecision } from './rlv/tpoffers.js'
@@ -583,10 +583,12 @@ export class World {
       size: { ...(opts.size ?? { x: 0.45, y: 0.6, z: 1.9 }) },
       get info() { clearRemovedSeat(); return info },
       set info(value) {
-        const flyingSit = (value ^ info) & AGENT_FLYING ? world.flyingSits.get(avatar) : undefined
+        const flew = (value ^ info) & AGENT_FLYING
+        const flyingSit = flew ? world.flyingSits.get(avatar) : undefined
         if (flyingSit) world.flyingSits.delete(avatar)
         info = value & AGENT_MOUSELOOK && !canRlvEnterMouselook(avatar) ? value & ~AGENT_MOUSELOOK : value
         if (flyingSit && !(value & AGENT_FLYING)) world.endFlyingSit(avatar, flyingSit)
+        if (flew && !(value & AGENT_FLYING)) flyingChanged(world, avatar, false)
       },
       get position() { clearRemovedSeat(); return seat ? world.seatPosition(seat, seatOffset) : position },
       set position(value) {
@@ -746,7 +748,7 @@ export class World {
   setFlying(avatar: WorldAvatar, flying: boolean): AvatarMovementAction {
     const was = !!(avatar.info & AGENT_FLYING)
     const action = attemptAvatarMovement(this, avatar, flying ? 'fly' : 'land')
-    if (action.allowed && was !== flying) flyingChanged(this, avatar, flying)
+    if (action.allowed && flying && !was) flyingChanged(this, avatar, true)
     return action
   }
 
@@ -1169,6 +1171,7 @@ export class World {
     const arrival = this.arrivals.get(avatar)
     if (arrival) avatar.info |= arrival.bits
     for (const state of [this.arrivals, this.landings, this.flyingSits, this.departures, this.lingering, this.avatarCameras]) state.delete(avatar)
+    forgetMotion(avatar)
     const worn = this.linksets.filter(l => !l.dead && l.attachment?.avatar.toLowerCase() === avatar.key.toLowerCase())
     for (const linkset of worn) linkset.detachFromAvatar(true, avatar.region)
     const outfit = (this.outfits.get(avatar) ?? []).concat(worn.filter(l => !l.dead).map(linkset => ({ linkset, point: linkset.savedAttachmentPoint })))

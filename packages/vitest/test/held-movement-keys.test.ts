@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AGENT_CROUCHING, AGENT_FLYING, AGENT_IN_AIR, AGENT_WALKING, CONTROL_BACK, CONTROL_DOWN, CONTROL_FWD,
-  CONTROL_LEFT, CONTROL_RIGHT, CONTROL_ROT_LEFT, CONTROL_ROT_RIGHT, CONTROL_UP, NULL_KEY, loadLinkset, World,
+  CONTROL_LEFT, CONTROL_RIGHT, CONTROL_ROT_LEFT, CONTROL_ROT_RIGHT, CONTROL_UP, NULL_KEY, loadLinkset, loadRlvPair, World,
 } from '../src/index.js'
 import type { MovementKey, Script, Vector } from '../src/index.js'
 
@@ -42,7 +42,7 @@ default {
 }
 `
 
-async function fixture(opts: { passOn?: boolean, ground?: number, water?: number, position?: Vector } = {}) {
+async function fixture(opts: { passOn?: boolean, ground?: number | ((x: number, y: number) => number), water?: number, position?: Vector } = {}) {
   const world = new World()
   world.addRegion('home', { x: 0, y: 0 }, { ground: opts.ground ?? 22, water: opts.water ?? 20 })
   const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'walker', position: opts.position ?? v(100, 100, GROUND) })
@@ -149,6 +149,12 @@ describe('walking by held keys', () => {
     expect(r.accel).toEqual(v(0, 0, 0))
   })
 
+  it('gives a worn object a still wearer\'s zero velocity, whatever its own physics says', async () => {
+    const f = await fixture()
+    f.linkset.prims[0]!.physics.velocity = v(1, 2, 3)
+    expect(f.read().vel).toEqual(v(0, 0, 0))
+  })
+
   it('follows the ground it walks over', async () => {
     const world = new World()
     world.addRegion('home', { x: 0, y: 0 }, { ground: (x: number) => 22 + x / 10 })
@@ -220,6 +226,24 @@ describe('crouching', () => {
     expect(r.info & (AGENT_CROUCHING | AGENT_WALKING)).toBe(AGENT_WALKING)
     f.at(1300)
     expect(f.read().anim).toBe('Standing')
+  })
+})
+
+describe('crouch-walking', () => {
+  it('slows to a stop reading "Walking" when down and the direction key come up', async () => {
+    const f = await fixture()
+    f.hold('down', 'forward')
+    f.after(1000)
+    expect(f.read().anim).toBe('CrouchWalking')
+    f.release()
+    f.after(50)
+    let r = f.read()
+    expect(r.anim).toBe('Walking')
+    expect(r.info & AGENT_CROUCHING).toBe(0)
+    f.after(500)
+    r = f.read()
+    expect(r.anim).toBe('Standing')
+    expect(r.vel).toEqual(v(0, 0, 0))
   })
 })
 
@@ -431,6 +455,19 @@ describe('flying', () => {
     expect(f.read().anim).toBe('Standing')
   })
 
+  // In-world: a jump's 8.6 m/s landing read "Landing" for 0.64-0.69 s; the 2.65 m fall from a
+  // fresh take-off lands slower still.
+  it('lands softly from a low fall', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    f.at(1500)
+    f.world.setFlying(f.avatar, false)
+    f.at(2300)
+    expect(f.read().anim).toBe('Landing')
+    f.at(3100)
+    expect(f.read().anim).toBe('Standing')
+  })
+
   it('walks again once it has landed', async () => {
     const f = await fixture()
     f.world.setFlying(f.avatar, true)
@@ -538,6 +575,150 @@ describe('held keys and the rest of the avatar', () => {
     f.release('left')
     expect(f.world.heldKeys(f.avatar)).toEqual(['forward'])
     expect(() => f.world.holdKeys(f.avatar, ['jump' as MovementKey])).toThrow(/Unknown movement key/)
+  })
+})
+
+describe('held keys through sits, teleports and logons', () => {
+  it('lands after a flying teleport when flying stops', async () => {
+    const f = await fixture()
+    f.world.attemptAvatarMovement(f.avatar, 'fly')
+    f.world.relocateAvatar(f.avatar, 'home', v(50, 50, 40))
+    f.after(100)
+    expect(f.read().anim).toBe('Hovering')
+    expect(f.world.setFlying(f.avatar, false).allowed).toBe(true)
+    f.after(3000)
+    const r = f.read()
+    expect(r.anim).toBe('Standing')
+    expect(r.info & (AGENT_FLYING | AGENT_IN_AIR)).toBe(0)
+  })
+
+  it('falls when flying ends by other means while it flies by keys', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    f.at(1500)
+    f.hold('up')
+    f.at(2000)
+    f.release()
+    f.at(3500)
+    expect(f.world.attemptAvatarMovement(f.avatar, 'land').allowed).toBe(true)
+    f.after(20)
+    expect(f.read().anim).toBe('Falling Down')
+    f.after(6000)
+    const r = f.read()
+    expect(r.anim).toBe('Standing')
+    expect(r.info & AGENT_IN_AIR).toBe(0)
+    expect(r.pos.z).toBeCloseTo(GROUND, 5)
+  })
+
+  it('falls when an RLV restriction stops the flight, and refuses to fly again', async () => {
+    const source = 'default { link_message(integer s, integer n, string m, key id) { llOwnerSay(m); } }'
+    for (const { world, avatar, script } of Object.values(await loadRlvPair({ source }))) {
+      script.start()
+      const linkset = script.linkset
+      world.setFlying(avatar, true)
+      world.holdKeys(avatar, ['up'])
+      linkset.advanceTime(1000)
+      world.releaseKeys(avatar)
+      linkset.advanceTime(1500)
+      const top = avatar.position.z
+      script.fire('link_message', { sender_num: 1, num: 0, str: '@fly=n', id: NULL_KEY })
+      linkset.advanceTime(200)
+      expect(avatar.position.z).toBeLessThan(top)
+      expect(avatar.info & AGENT_FLYING).toBe(0)
+      const refused = world.setFlying(avatar, true)
+      expect(refused.allowed).toBe(false)
+      expect(refused.reason).toBe('restriction')
+      linkset.advanceTime(100)
+      expect(avatar.info & AGENT_FLYING).toBe(0)
+      expect(avatar.position.z).toBeLessThan(top)
+    }
+  })
+
+  it('stands the avatar on its feet when it walks out of a teleport landing', async () => {
+    const f = await fixture()
+    f.world.relocateAvatar(f.avatar, 'home', v(120, 100, GROUND))
+    f.after(100)
+    f.hold('forward')
+    f.after(300)
+    f.release()
+    f.after(2000)
+    const r = f.read()
+    expect(r.anim).toBe('Standing')
+    expect(r.info & (AGENT_IN_AIR | AGENT_WALKING)).toBe(0)
+  })
+
+  it('stops crouching at a teleport', async () => {
+    const f = await fixture()
+    f.hold('down')
+    f.after(300)
+    f.world.relocateAvatar(f.avatar, 'home', v(120, 100, GROUND))
+    f.release('down')
+    f.after(3000)
+    const r = f.read()
+    expect(r.anim).toBe('Standing')
+    expect(r.info & AGENT_CROUCHING).toBe(0)
+  })
+
+  it('walks on when the avatar stands with a key held', async () => {
+    const f = await fixture()
+    f.world.sitAvatarOnGround(f.avatar)
+    f.hold('forward')
+    f.after(500)
+    expect(f.avatar.position.x).toBe(100)
+    f.world.standAvatar(f.avatar)
+    f.after(1000)
+    const r = f.read()
+    expect(r.anim).toBe('Walking')
+    expect(r.pos.x).toBeGreaterThan(102)
+  })
+
+  it('walks on after a teleport with a key held', async () => {
+    const f = await fixture()
+    f.hold('forward')
+    f.after(300)
+    f.world.relocateAvatar(f.avatar, 'home', v(50, 100, GROUND))
+    f.after(1000)
+    expect(f.read().anim).toBe('Walking')
+    expect(f.avatar.position.x).toBeGreaterThan(52)
+  })
+
+  it('lets go of every key when the avatar logs off', async () => {
+    const f = await fixture()
+    f.hold('forward')
+    f.after(300)
+    expect(f.world.logOffAvatar(f.avatar)).toBe(true)
+    expect(f.world.heldKeys(f.avatar)).toEqual([])
+    f.hold('left')
+    expect(f.world.heldKeys(f.avatar)).toEqual([])
+    f.after(30000)
+    const { x, y } = f.avatar.position
+    expect(f.world.logOnAvatar(f.avatar)).toBe(true)
+    f.hold('left')
+    f.after(100)
+    expect(Math.hypot(f.avatar.position.x - x, f.avatar.position.y - y)).toBeLessThan(0.5)
+    expect(f.world.locomotion(f.avatar)).toBe('Walking')
+  })
+
+  it('jumps from sloped ground and lands on the ground', async () => {
+    const f = await fixture({ ground: (x: number) => 22 + x / 10, position: v(100, 100, 32.975) })
+    f.hold('forward')
+    f.after(100)
+    f.hold('up')
+    f.after(3000)
+    const r = f.read()
+    expect(r.anim).toBe('Walking')
+    expect(r.pos.z).toBeCloseTo(22 + r.pos.x / 10 + 0.975, 2)
+    f.after(1000)
+    expect(f.avatar.position.z).toBeCloseTo(22 + f.avatar.position.x / 10 + 0.975, 2)
+  })
+
+  it('stops at the region edge', async () => {
+    const f = await fixture({ position: v(254, 100, GROUND) })
+    f.hold('forward')
+    f.after(2000)
+    const r = f.read()
+    expect(r.pos.x).toBeCloseTo(256, 1)
+    expect(r.vel).toEqual(v(0, 0, 0))
   })
 })
 

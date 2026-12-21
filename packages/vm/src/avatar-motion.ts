@@ -108,6 +108,7 @@ function checkKeys(keys: readonly MovementKey[]): void {
 
 export function holdKeys(world: World, avatar: WorldAvatar, keys: readonly MovementKey[]): void {
   checkKeys(keys)
+  if (!world.avatars.includes(avatar)) return
   const motion = motionOf(avatar, world.clock.now)
   const before = controlLevel(motion)
   for (const key of keys) {
@@ -119,6 +120,7 @@ export function holdKeys(world: World, avatar: WorldAvatar, keys: readonly Movem
 
 export function releaseKeys(world: World, avatar: WorldAvatar, keys: readonly MovementKey[] = MOVEMENT_KEYS): void {
   checkKeys(keys)
+  if (!world.avatars.includes(avatar)) return
   const motion = motionOf(avatar, world.clock.now)
   const before = controlLevel(motion)
   for (const key of keys) motion.keys.delete(key)
@@ -133,9 +135,12 @@ function controlLevel(motion: Motion): number {
 
 function keysChanged(world: World, avatar: WorldAvatar, motion: Motion, before: number): void {
   const level = controlLevel(motion)
-  if (level !== before) sendControls(world, avatar, level)
+  if (level !== before) {
+    sendControls(world, avatar, level)
+    motion.updating?.()
+    motion.updating = null
+  }
   if (level && !motion.updating) repeatControls(world, avatar, motion)
-  if (!level && motion.updating) { motion.updating(); motion.updating = null }
   startTicking(world, avatar, motion)
 }
 
@@ -198,7 +203,8 @@ function scheduleTick(world: World, avatar: WorldAvatar, motion: Motion): void {
 }
 
 function needsTicks(avatar: WorldAvatar, motion: Motion): boolean {
-  if (avatar.info & AGENT_SITTING) return false
+  // A sitter's held keys move it again once it stands.
+  if (avatar.info & AGENT_SITTING) return motion.keys.size > 0
   const { x, y, z } = motion.velocity
   return motion.phase !== 'idle' && motion.phase !== 'fly' || !!(x || y || z) || motion.keys.size > 0 || motion.pressed.size > 0
 }
@@ -230,6 +236,12 @@ function setFlags(avatar: WorldAvatar, on: number, off: number): void {
   if (info !== avatar.info) avatar.info = info
 }
 
+/** The keys take over from a sit, stand or teleport landing, which puts the avatar on its feet. */
+function takeOver(world: World, avatar: WorldAvatar): void {
+  world.cancelLanding(avatar)
+  setFlags(avatar, 0, AGENT_IN_AIR)
+}
+
 function enter(world: World, motion: Motion, phase: Phase): void {
   motion.phase = phase
   motion.since = world.clock.now
@@ -256,15 +268,21 @@ function elapsed(world: World, motion: Motion): number {
   return world.clock.now - motion.since
 }
 
-function move(world: World, avatar: WorldAvatar, delta: Vector, floor: number | null): void {
+function move(world: World, avatar: WorldAvatar, motion: Motion, delta: Vector, floor: number | null): void {
   if (!delta.x && !delta.y && !delta.z) return
   const p = avatar.position
   const x = Math.min(255.999, Math.max(0, p.x + delta.x)), y = Math.min(255.999, Math.max(0, p.y + delta.y))
+  // The region edge stops the avatar.
+  if (x !== p.x + delta.x) motion.velocity = { ...motion.velocity, x: 0 }
+  if (y !== p.y + delta.y) motion.velocity = { ...motion.velocity, y: 0 }
   let z = p.z + delta.z
   // An avatar on the ground keeps its height above it; one on something else keeps its height.
-  const ground = world.standingHeight(avatar.region, p)
-  if (floor === null && Math.abs(p.z - ground) < 0.05) z += world.standingHeight(avatar.region, { x, y, z }) - ground
+  if (floor === null && onTerrain(world, avatar)) z += world.standingHeight(avatar.region, { x, y, z }) - world.standingHeight(avatar.region, p)
   moveWearerQuietly(() => { avatar.position = { x, y, z } })
+}
+
+function onTerrain(world: World, avatar: WorldAvatar): boolean {
+  return Math.abs(avatar.position.z - world.standingHeight(avatar.region, avatar.position)) < 0.05
 }
 
 function scaled(v: Vector, by: number): Vector {
@@ -281,11 +299,12 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
     // Getting ready to jump, the avatar walks on with a direction key held, and keeps its speed without one.
     if (moving) motion.velocity = scaled(dir, WALK_SPEED)
     if (elapsed(world, motion) < PRE_JUMP_MS) {
-      move(world, avatar, scaled(motion.velocity, dt), null)
+      move(world, avatar, motion, scaled(motion.velocity, dt), null)
       return
     }
     enter(world, motion, 'jump')
-    motion.floor = avatar.position.z
+    // A jump from the terrain lands on the terrain; one from anything else lands back at its height.
+    motion.floor = onTerrain(world, avatar) ? null : avatar.position.z
     motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: JUMP_SPEED }
     setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
     setState(world, avatar, 'Jumping')
@@ -297,7 +316,7 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
     setState(world, avatar, 'Standing')
   }
   if (pressed.has('up')) {
-    world.cancelLanding(avatar)
+    takeOver(world, avatar)
     enter(world, motion, 'preJump')
     motion.velocity = moving ? scaled(dir, WALK_SPEED) : { x: motion.velocity.x, y: motion.velocity.y, z: 0 }
     setFlags(avatar, 0, AGENT_WALKING | AGENT_CROUCHING)
@@ -305,7 +324,7 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
     return
   }
   if (keys.has('down')) {
-    world.cancelLanding(avatar)
+    takeOver(world, avatar)
     if (motion.phase !== 'crouch') { enter(world, motion, 'crouch'); motion.crouchMoving = null }
     if (!moving) {
       motion.crouchMoving = null
@@ -325,16 +344,16 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
       setFlags(avatar, AGENT_CROUCHING | AGENT_WALKING, 0)
       setState(world, avatar, 'CrouchWalking')
     }
-    move(world, avatar, scaled(motion.velocity, dt), null)
+    move(world, avatar, motion, scaled(motion.velocity, dt), null)
     return
   }
   if (moving) {
-    world.cancelLanding(avatar)
+    takeOver(world, avatar)
     enter(world, motion, 'walk')
     motion.velocity = scaled(dir, WALK_SPEED)
     setFlags(avatar, AGENT_WALKING, AGENT_CROUCHING)
     setState(world, avatar, 'Walking')
-    move(world, avatar, scaled(motion.velocity, dt), null)
+    move(world, avatar, motion, scaled(motion.velocity, dt), null)
     return
   }
   if (motion.phase === 'walk' || motion.phase === 'crouch' && (motion.velocity.x || motion.velocity.y)) {
@@ -352,7 +371,7 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
     const t = elapsed(world, motion)
     // The walker slows evenly to rest.
     const before = Math.max(0, 1 - (t - dt * 1000) / STOP_MS), after = Math.max(0, 1 - t / STOP_MS)
-    move(world, avatar, scaled(motion.stopFrom, (before + after) / 2 * dt), null)
+    move(world, avatar, motion, scaled(motion.stopFrom, (before + after) / 2 * dt), null)
     if (t < STOP_MS) {
       motion.velocity = scaled(motion.stopFrom, after)
       return
@@ -371,14 +390,15 @@ function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector
     ? { x: approach(motion.velocity.x, dir.x * AIR_SPEED, dt, AIR_TAU), y: approach(motion.velocity.y, dir.y * AIR_SPEED, dt, AIR_TAU), z: motion.velocity.z }
     : motion.velocity
   const vz = v.z - GRAVITY * dt
-  const floor = motion.floor ?? world.standingHeight(avatar.region, avatar.position)
-  const z = avatar.position.z + (v.z + vz) / 2 * dt
+  const p = avatar.position
+  const floor = motion.floor ?? world.standingHeight(avatar.region, { x: p.x + v.x * dt, y: p.y + v.y * dt, z: p.z })
+  const z = p.z + (v.z + vz) / 2 * dt
   motion.velocity = { x: v.x, y: v.y, z: vz }
   if (z > floor || vz > 0) {
-    move(world, avatar, { x: v.x * dt, y: v.y * dt, z: z - avatar.position.z }, floor)
+    move(world, avatar, motion, { x: v.x * dt, y: v.y * dt, z: z - p.z }, floor)
     return
   }
-  move(world, avatar, { x: v.x * dt, y: v.y * dt, z: floor - avatar.position.z }, floor)
+  move(world, avatar, motion, { x: v.x * dt, y: v.y * dt, z: floor - p.z }, floor)
   const hard = -vz >= HARD_LANDING_SPEED
   if (!hard && steering) {
     // A jump that lands with a direction key held walks on at once.
@@ -402,7 +422,10 @@ function approach(from: number, to: number, dt: number, tau: number): number {
 
 function fly(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<MovementKey>, dt: number): void {
   const up = keys.has('up') && !keys.has('down'), down = keys.has('down') && !keys.has('up')
-  if (motion.phase !== 'fly' && motion.phase !== 'takeOff') enter(world, motion, 'fly')
+  if (motion.phase !== 'fly' && motion.phase !== 'takeOff') {
+    world.cancelLanding(avatar)
+    enter(world, motion, 'fly')
+  }
   const v = motion.velocity
   const dir = direction(avatar, keys)
   const steering = !!(dir.x || dir.y)
@@ -432,7 +455,7 @@ function fly(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Moveme
   const z = Math.max(ground, avatar.position.z + dz)
   if (z === ground && vz < 0) vz = 0
   motion.velocity = { x: vx, y: vy, z: vz }
-  move(world, avatar, { x: (v.x + vx) / 2 * dt, y: (v.y + vy) / 2 * dt, z: z - avatar.position.z }, z)
+  move(world, avatar, motion, { x: (v.x + vx) / 2 * dt, y: (v.y + vy) / 2 * dt, z: z - avatar.position.z }, z)
   const speed = Math.hypot(vx, vy)
   const current = world.locomotion(avatar)
   let state: AnimationState
@@ -467,11 +490,11 @@ function settle(world: World, avatar: WorldAvatar, motion: Motion): void {
  * takes off, and in the air without flying it falls.
  */
 export function flyingChanged(world: World, avatar: WorldAvatar, flying: boolean): void {
+  if (avatar.info & AGENT_SITTING || !world.avatars.includes(avatar)) return
   const motion = motionOf(avatar, world.clock.now)
-  if (avatar.info & AGENT_SITTING) return
-  world.cancelLanding(avatar)
   if (flying) {
     if (motion.phase === 'fly' || motion.phase === 'takeOff') return
+    world.cancelLanding(avatar)
     const grounded = motion.phase !== 'jump' && motion.phase !== 'fall'
     enter(world, motion, grounded ? 'takeOff' : 'fly')
     motion.floor = avatar.position.z
@@ -479,7 +502,9 @@ export function flyingChanged(world: World, avatar: WorldAvatar, flying: boolean
     setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
     setState(world, avatar, grounded ? 'Hovering Up' : 'Hovering')
   } else {
-    if (motion.phase !== 'fly' && motion.phase !== 'takeOff' && world.locomotion(avatar) !== 'Hovering') return
+    // An avatar hovering after a sit, stand or teleport falls the way the world plays it out.
+    if (motion.phase !== 'fly' && motion.phase !== 'takeOff') return
+    world.cancelLanding(avatar)
     enter(world, motion, 'fall')
     motion.floor = null
     motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: Math.min(0, motion.velocity.z) }
@@ -495,9 +520,22 @@ export function stopMotion(world: World, avatar: WorldAvatar): void {
   if (!motion) return
   motion.ticking?.()
   motion.ticking = null
+  motion.at = world.clock.now
   motion.velocity = { x: 0, y: 0, z: 0 }
   avatar.velocity = { x: 0, y: 0, z: 0 }
   motion.floor = null
-  motion.phase = avatar.info & AGENT_FLYING ? 'fly' : 'idle'
+  enter(world, motion, 'idle')
+  setFlags(avatar, 0, AGENT_CROUCHING | AGENT_WALKING)
   settle(world, avatar, motion)
+  scheduleTick(world, avatar, motion)
+}
+
+/** Forget a logged-off avatar's keys and movement. */
+export function forgetMotion(avatar: WorldAvatar): void {
+  const motion = motions.get(avatar)
+  if (!motion) return
+  motion.ticking?.()
+  motion.updating?.()
+  motion.movingTask?.()
+  motions.delete(avatar)
 }

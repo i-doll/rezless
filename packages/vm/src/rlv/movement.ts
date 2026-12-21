@@ -1,5 +1,6 @@
 import { AGENT_ALWAYS_RUN, AGENT_FLYING, AGENT_SITTING } from '../generated/constants.js'
 import type { World, WorldAvatar } from '../world.js'
+import { flyingChanged } from '../avatar-motion.js'
 import type { Prim } from '../prim.js'
 import { rlvIntegerPrefix, type RlvParsedCommand } from './parser.js'
 import type { ViewerProfile } from './profiles.js'
@@ -112,6 +113,8 @@ export function dispatchMovementCommand(avatar: WorldAvatar, prim: Prim, parsed:
     if (fly && avatar.info & AGENT_SITTING) return record('refused')
     const unchanged = !!(avatar.info & AGENT_FLYING) === fly
     avatar.info = fly ? avatar.info | AGENT_FLYING : avatar.info & ~AGENT_FLYING
+    const world = prim.linkset?.world
+    if (fly && !unchanged && world) flyingChanged(world, avatar, true)
     return record(unchanged ? 'unchanged' : 'applied')
   }
   const state = getAvatarMovementState(avatar)
