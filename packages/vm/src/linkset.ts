@@ -1,7 +1,7 @@
 import { viewer } from './viewer.js'
 import { flushDamageEvents } from './builtins/damage.js'
 import { playCollisionSounds, playLandSound } from './builtins/collision.js'
-import { copyMovingState, copyPhysicalMotion, duplicatedPhysical, queueMoving, SELECTION_MS, selectMotion, selectPhysical, setVelocity } from './builtins/motion.js'
+import { copyPhysicalMotion, duplicatedPhysical, queueMoving, SELECTION_MS, selectMotion, selectPhysical, setVelocity } from './builtins/motion.js'
 import { LinksetClock, SIM_FRAME_MS, cameUp, marksOf, type QueuedEvent } from './clock.js'
 import { Prim } from './prim.js'
 import { deterministicKey } from './keys.js'
@@ -423,7 +423,7 @@ export class Linkset {
     const taken = copy.saved && !this.saved
     this.fill(copy, (script, prim) => {
       const copied = script.copyTo(prim, { unseated, waiting, taken })
-      copyMovingState(script, copied)
+      for (const feature of scriptFeatures) feature.copied(script, copied)
       return copied
     })
     // A copy that joins a world or a rezzer's clock is rezzed or worn; any other is a snapshot.

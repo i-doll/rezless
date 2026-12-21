@@ -61,24 +61,26 @@ function raiseMoving(prim: Prim, event: MovingEvent, at: number, jump = false): 
   }
 }
 
-/** The moving event each script was last given, and the change it has not been given yet. */
-const given = new WeakMap<Script, MovingEvent>()
-const held = new WeakMap<Script, MovingEvent>()
+/** The moving event a script was last given, and the change it has not been given yet. */
+interface MovingState { given?: MovingEvent | undefined; held?: MovingEvent | undefined }
+const movingStates = new WeakMap<Script, MovingState>()
+const movingState = (script: Script) => getOrInit(movingStates, script, (): MovingState => ({}))
 
 function hold(script: Script, event: MovingEvent): void {
-  held.set(script, event)
+  const state = movingState(script)
+  state.held = event
   const clock = script.linkset.clock
   clock.holdMoving(script, (when) => {
-    const change = held.get(script)
-    held.delete(script)
-    if (change && change !== (given.get(script) ?? 'moving_end')) queueMoving(clock, script, change, when)
+    const change = state.held
+    state.held = undefined
+    if (change && change !== (state.given ?? 'moving_end')) queueMoving(clock, script, change, when)
   })
 }
 
 /** A copy of a script that carries on where it was (not one that starts from the top) knows what it knew. */
 export function copyMovingState(from: Script, to: Script): void {
-  const event = given.get(from), change = held.get(from)
-  if (event) given.set(to, event)
+  const { given: event, held: change } = movingState(from)
+  if (event) movingState(to).given = event
   if (change) hold(to, change)
 }
 
@@ -91,8 +93,8 @@ function moving(linkset: Linkset): boolean {
 
 /** Clear motion tracking on start/reset (including mid-handler resets or scripts added to a looping box); holds moving_start while moving. */
 export function forgetMoving(script: Script): void {
-  given.delete(script)
-  held.delete(script)
+  const state = movingState(script)
+  state.given = state.held = undefined
   if (!script.dead && moving(script.linkset)) hold(script, 'moving_start')
 }
 
@@ -114,8 +116,9 @@ function raiseFor(clock: LinksetClock, script: Script, event: MovingEvent, at: n
 export function queueMoving(clock: LinksetClock, script: Script, event: MovingEvent, at: number): void {
   if (script.dead || !script.hasStarted) return
   // A change queued now replaces one the script was still to be told of.
-  held.delete(script)
-  given.set(script, event)
+  const state = movingState(script)
+  state.held = undefined
+  state.given = event
   if (event === 'moving_start' && script.running) clock.purgeWhere((e) => e.target === script && e.event === 'moving_end')
   if (!clock.hasPending(script, event)) clock.schedule(script, at, event)
 }
@@ -427,7 +430,8 @@ function selection(motion: KeyframedMotion, prim: Prim) {
 export function stillCopy(copy: Linkset): void {
   for (const script of copy.allScripts()) {
     copy.clock.purgeWhere((e) => e.target === script && (e.event === 'moving_start' || e.event === 'moving_end'))
-    if (!held.has(script)) given.set(script, 'moving_end')
+    const state = movingState(script)
+    if (state.held === undefined) state.given = 'moving_end'
   }
 }
 

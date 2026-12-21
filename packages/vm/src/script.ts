@@ -1,4 +1,4 @@
-import { clearTargetMotion, forgetMoving, resetTargetMotion, slackenTargetMotion } from './builtins/motion.js'
+import { clearTargetMotion, resetTargetMotion, slackenTargetMotion } from './builtins/motion.js'
 import { gameControlAvatars, receiveGameControl, sameGameControl, type GameControlInput, type GameControlSnapshot } from './builtins/game-control.js'
 import { CHANGED_LINK, CHANGED_OWNER, PERMISSION_GAME_CONTROL, PROFILE_SCRIPT_MEMORY } from './generated/constants.js'
 import { withCollisionFilter } from './builtins/collision.js'
@@ -1244,7 +1244,7 @@ export class Script {
     if (this.started || this.dead) return
     this.started = true
     this.waiting = false
-    forgetMoving(this)
+    for (const feature of scriptFeatures) feature.begin(this)
     // A script loaded stopped keeps its first event until it is started.
     if (this.running) this.clockView.schedule(this.now, 'state_entry')
     else this.parkedEvents.push({ at: this.now, event: 'state_entry', payload: {} })
@@ -1426,7 +1426,7 @@ export class Script {
     for (const e of waiting) if (e.event === 'state_entry') clock.schedule(this, this.now, e.event, e.payload)
     if (!this.started) {
       this.started = true
-      forgetMoving(this)
+      for (const feature of scriptFeatures) feature.begin(this)
       this.clockView.schedule(this.now, 'state_entry')
     }
     // Re-rezzes inside an earlier sleep preserve the original on_rez order ahead of the new on_rez.
@@ -1503,7 +1503,7 @@ export class Script {
   private boot(runEntry = true): boolean {
     this.started = true
     this.waiting = false
-    forgetMoving(this)
+    for (const feature of scriptFeatures) feature.begin(this)
     if (this.slua) {
       this.beginSluaMain()
       return true
@@ -2295,7 +2295,7 @@ export class Script {
     if (!this.running) return
     if (this.parkedEvents.length === 0) return
     const events = this.parkedEvents.splice(0, this.parkedEvents.length)
-    if (events.some(e => e.event === 'state_entry')) forgetMoving(this)
+    if (events.some(e => e.event === 'state_entry')) for (const feature of scriptFeatures) feature.begin(this)
     this.linkset.clock.scheduleWaiting(this, events)
   }
 }

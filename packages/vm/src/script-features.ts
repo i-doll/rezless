@@ -2,6 +2,7 @@ import type { Script } from './script.js'
 import { copyTouches, detachTouches, forgetHeldTouches, resumeHeldTouches } from './touch.js'
 import { copySensors, delaySensors, pauseSensors, resumeSensors, stopSensors } from './builtins/sensor.js'
 import { clearTargets, copyTargets, pauseTargets, resumeTargets } from './builtins/targets.js'
+import { copyMovingState, forgetMoving } from './builtins/motion.js'
 
 /** How a copy that carries on where its script was came about. */
 export interface CopyHow {
@@ -90,8 +91,25 @@ const targets: ScriptFeature = {
   remove: (script) => clearTargets(script),
 }
 
+const moving: ScriptFeature = {
+  name: 'moving events',
+  // Copied once Script.copyTo returns, so a stopped copy keeps what its original was told past its reset.
+  copy: nothing,
+  copied: (from, to) => copyMovingState(from, to),
+  begin: (script) => forgetMoving(script),
+  // The reset's next start from the top forgets what the script was told.
+  reset: nothing,
+  stateChange: nothing,
+  detach: nothing,
+  wear: nothing,
+  worn: nothing,
+  cross: nothing,
+  // A dead script is told nothing more.
+  remove: nothing,
+}
+
 /**
  * The features each lifecycle step runs, in this order. Script and Linkset go through the list
  * rather than naming a feature.
  */
-export const scriptFeatures: ScriptFeature[] = [touch, sensors, targets]
+export const scriptFeatures: ScriptFeature[] = [touch, sensors, targets, moving]
