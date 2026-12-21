@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  AGENT_CROUCHING, AGENT_FLYING, AGENT_IN_AIR, AGENT_WALKING, CONTROL_BACK, CONTROL_DOWN, CONTROL_FWD,
+  AGENT_ALWAYS_RUN, AGENT_CROUCHING, AGENT_FLYING, AGENT_IN_AIR, AGENT_WALKING, CONTROL_BACK, CONTROL_DOWN, CONTROL_FWD,
   CONTROL_LEFT, CONTROL_RIGHT, CONTROL_ROT_LEFT, CONTROL_ROT_RIGHT, CONTROL_UP, NULL_KEY, loadLinkset, loadRlvPair, World,
 } from '../src/index.js'
 import type { MovementKey, Script, Vector } from '../src/index.js'
@@ -149,6 +149,73 @@ describe('walking by held keys', () => {
     expect(r.accel).toEqual(v(0, 0, 0))
   })
 
+  // In-world: always run on -> AGENT_ALWAYS_RUN at once; forward held 2 s -> "Walking" with
+  // AGENT_WALKING at 5.13 m/s, "Running" 0.24-0.26 s after the press; on release "Walking" while
+  // it slowed and "Standing" 0.40-0.42 s later.
+  it('runs at 5.13 m/s with always-run on', async () => {
+    const f = await fixture()
+    expect(f.world.attemptAvatarMovement(f.avatar, 'alwaysrun').allowed).toBe(true)
+    f.hold('forward')
+    f.at(100)
+    let r = f.read()
+    expect(r.anim).toBe('Walking')
+    expect(r.info & (AGENT_WALKING | AGENT_ALWAYS_RUN)).toBe(AGENT_WALKING | AGENT_ALWAYS_RUN)
+    expect(r.vel.x).toBeCloseTo(5.13, 4)
+    f.at(300)
+    expect(f.read().anim).toBe('Running')
+    f.at(2000)
+    f.release()
+    f.after(100)
+    expect(f.read().anim).toBe('Walking')
+    f.after(400)
+    expect(f.read().anim).toBe('Standing')
+  })
+
+  // In-world: turn left held 2 s -> the avatar's rotation began to change 0.6-0.65 s after the
+  // press, at about 90°/s, and stopped 0.5 s after the release, 170-171° on; "Turning Left" from
+  // 0.66-0.89 s after the press to 0.20-0.22 s after the release. Turn right held 1 s -> 80° the
+  // other way, "Turning Right" from 0.86-0.89 s to 0.24-0.27 s after the release.
+  it('turns at 90°/s, as scripts see it a little late', async () => {
+    const f = await fixture()
+    const heading = () => {
+      const q = f.avatar.rotation
+      return Math.atan2(2 * (q.s * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)) * 180 / Math.PI
+    }
+    f.hold('turnLeft')
+    f.at(550)
+    expect(heading()).toBe(0)
+    expect(f.read().anim).toBe('Standing')
+    f.at(800)
+    expect(f.read().anim).toBe('Turning Left')
+    f.at(2000)
+    f.release()
+    f.at(2150)
+    expect(f.read().anim).toBe('Turning Left')
+    f.at(2300)
+    expect(f.read().anim).toBe('Standing')
+    f.at(3000)
+    expect(heading()).toBeCloseTo(171, 0)
+    f.hold('turnRight')
+    f.at(4000)
+    f.release()
+    f.at(5000)
+    expect(heading()).toBeCloseTo(171 - 81, 0)
+    expect(f.read().anim).toBe('Standing')
+  })
+
+  it('walks the way it has turned', async () => {
+    const f = await fixture()
+    f.hold('turnLeft')
+    f.at(1100)
+    f.release()
+    f.at(2000)
+    f.hold('forward')
+    f.after(500)
+    const r = f.read()
+    expect(r.vel.x).toBeCloseTo(0, 1)
+    expect(r.vel.y).toBeCloseTo(3.2, 1)
+  })
+
   it('gives a worn object a still wearer\'s zero velocity, whatever its own physics says', async () => {
     const f = await fixture()
     f.linkset.prims[0]!.physics.velocity = v(1, 2, 3)
@@ -248,8 +315,7 @@ describe('crouch-walking', () => {
 })
 
 describe('jumping', () => {
-  // In-world: up pressed on the ground -> "PreJumping" for 0.58-0.78 s, held still, whether the key
-  // was held 0.4 s or 1.5 s; then "Jumping" with AGENT_IN_AIR, rising at 8.85 m/s to 3.93 m above
+  // In-world: up tapped on the ground -> "PreJumping" for 0.58-0.78 s, held still; then "Jumping" with AGENT_IN_AIR, rising at 8.85 m/s to 3.93 m above
   // where it stood and landing 1.78-1.80 s later at -8.59 m/s; "Landing" for 0.64-0.69 s; "Standing".
   it('plays the pre-jump, the jump and the landing', async () => {
     const f = await fixture()
@@ -321,11 +387,26 @@ describe('jumping', () => {
     expect(r.vel.x).toBeCloseTo(3.2, 5)
   })
 
-  it('jumps once for each press', async () => {
+  // In-world: up held 2.5 s on the ground -> "PreJumping", AGENT_FLYING 0.51-0.53 s after the
+  // press, "Hovering Up" with AGENT_IN_AIR a frame later, climbing to 16 m/s until the release.
+  it('flies when up stays held', async () => {
     const f = await fixture()
     f.hold('up')
-    f.at(4500)
-    expect(f.read().anim).toBe('Standing')
+    f.at(480)
+    let r = f.read()
+    expect(r.anim).toBe('PreJumping')
+    expect(r.info & AGENT_FLYING).toBe(0)
+    f.at(560)
+    r = f.read()
+    expect(r.anim).toBe('Hovering Up')
+    expect(r.info & (AGENT_FLYING | AGENT_IN_AIR)).toBe(AGENT_FLYING | AGENT_IN_AIR)
+    f.at(2500)
+    r = f.read()
+    expect(r.vel.z).toBeCloseTo(16, 1)
+    expect(r.pos.z).toBeGreaterThan(GROUND + 25)
+    f.release()
+    f.at(3000)
+    expect(f.read().anim).toBe('Hovering')
   })
 })
 
@@ -383,17 +464,40 @@ describe('flying', () => {
     expect(r.vel).toEqual(v(0, 0, 0))
   })
 
-  // In-world: down held at the ground while flying -> "Hovering Down" at the ground, still flying.
-  it('stays flying at the ground while down is held', async () => {
+  // In-world: down held while hovering 2.65 m up -> "Hovering Down", at the ground 0.38 s later,
+  // then "Landing" without AGENT_FLYING 0.62-0.80 s after the press, for 0.69-0.80 s; "Standing".
+  it('lands when down is held at the ground', async () => {
     const f = await fixture()
     f.world.setFlying(f.avatar, true)
     f.at(1500)
     f.hold('down')
-    f.at(4000)
-    const r = f.read()
-    expect(r.anim).toBe('Hovering Down')
+    f.at(1560)
+    expect(f.read().anim).toBe('Hovering Down')
+    f.at(2300)
+    let r = f.read()
+    expect(r.anim).toBe('Landing')
+    expect(r.info & (AGENT_FLYING | AGENT_IN_AIR)).toBe(0)
     expect(r.pos.z).toBeCloseTo(GROUND, 5)
+    f.at(3000)
+    r = f.read()
+    expect(r.anim).toBe('Crouching')
+    f.release()
+    f.after(50)
+    expect(f.read().anim).toBe('Standing')
+  })
+
+  it('keeps flying at the ground while it flies fast with down held', async () => {
+    const f = await fixture()
+    f.world.setFlying(f.avatar, true)
+    f.at(1500)
+    f.hold('forward')
+    f.at(3000)
+    f.hold('down')
+    f.at(5000)
+    const r = f.read()
+    expect(r.anim).toBe('Flying')
     expect(r.info & AGENT_FLYING).toBe(AGENT_FLYING)
+    expect(r.pos.z).toBeCloseTo(GROUND, 5)
   })
 
   // In-world: forward held 3 s while hovering -> "FlyingSlow", then "Flying" within 0.2 s as the
@@ -466,6 +570,27 @@ describe('flying', () => {
     expect(f.read().anim).toBe('Landing')
     f.at(3100)
     expect(f.read().anim).toBe('Standing')
+  })
+
+  // In-world: RLV fly off after climbing from the hover -> falls of 2.64 m and 5.55 m (about 7 and
+  // 10 m/s at the ground) read "Landing" for 0.64-0.69 s; 8.4-11.1 m (13-15 m/s) read
+  // "Soft Landing" for 1.35-1.53 s; 13.7 m (16.4 m/s) read "Soft Landing" once and "Standing Up"
+  // once; 18.4-18.8 m (19 m/s) read "Standing Up" for 2.66-2.73 s.
+  it('lands "Landing", "Soft Landing" or "Standing Up" by its speed', async () => {
+    for (const [height, state, ms] of [[5.5, 'Landing', 650], [10, 'Soft Landing', 1400], [18.5, 'Standing Up', 2800]] as const) {
+      const f = await fixture({ position: v(100, 100, GROUND + height) })
+      f.world.attemptAvatarMovement(f.avatar, 'fly')
+      f.world.holdKeys(f.avatar, ['forward'])
+      f.world.releaseKeys(f.avatar)
+      f.world.setFlying(f.avatar, false)
+      const fall = Math.sqrt(2 * height / 9.8) * 1000
+      f.after(fall + 50)
+      expect(f.read().anim).toBe(state)
+      f.after(ms - 100)
+      expect(f.read().anim).toBe(state)
+      f.after(150)
+      expect(f.read().anim).toBe('Standing')
+    }
   })
 
   it('walks again once it has landed', async () => {
@@ -704,7 +829,9 @@ describe('held keys through sits, teleports and logons', () => {
     f.hold('forward')
     f.after(100)
     f.hold('up')
-    f.after(3000)
+    f.after(100)
+    f.release('up')
+    f.after(2900)
     const r = f.read()
     expect(r.anim).toBe('Walking')
     expect(r.pos.z).toBeCloseTo(22 + r.pos.x / 10 + 0.975, 2)

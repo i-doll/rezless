@@ -1,11 +1,11 @@
 import {
-  AGENT_CROUCHING, AGENT_FLYING, AGENT_IN_AIR, AGENT_SITTING, AGENT_WALKING,
+  AGENT_ALWAYS_RUN, AGENT_CROUCHING, AGENT_FLYING, AGENT_IN_AIR, AGENT_SITTING, AGENT_WALKING,
   CONTROL_BACK, CONTROL_DOWN, CONTROL_FWD, CONTROL_LEFT, CONTROL_RIGHT, CONTROL_ROT_LEFT, CONTROL_ROT_RIGHT, CONTROL_UP,
 } from './generated/constants.js'
 import { moveWearerQuietly, tellWornMoving } from './builtins/motion.js'
 import type { AnimationState } from './builtins/animation.js'
-import { rotateVector } from './values/ops.js'
-import type { Vector } from './values/types.js'
+import { mulRotation, rotateVector } from './values/ops.js'
+import type { Rotation, Vector } from './values/types.js'
 import type { World, WorldAvatar } from './world.js'
 
 /** A movement key a viewer holds for its avatar. */
@@ -25,6 +25,19 @@ const FRAME_MS = 22
 /** The viewer sends one agent update, and a held key one control event, about every 42 ms. */
 const AGENT_UPDATE_MS = 42
 const WALK_SPEED = 3.2
+/** With always-run on the avatar sets off at 5.13 m/s, reading "Walking" for 0.25 s and then "Running". */
+const RUN_SPEED = 5.13
+const RUNNING_AFTER_MS = 250
+/**
+ * A turning key turns the avatar at 90°/s. Scripts see the turn start 0.6 s after the press and
+ * end 0.5 s after the release, and read "Turning Left" or "Turning Right" from 0.75 s after the
+ * press to 0.22 s after the release.
+ */
+const TURN_RATE = Math.PI / 2
+const TURN_FROM_MS = 600
+const TURN_UNTIL_MS = 500
+const TURN_STATE_FROM_MS = 750
+const TURN_STATE_UNTIL_MS = 220
 /** After the last key comes up a walker slows to rest and reads "Standing" 0.42 s later. */
 const STOP_MS = 420
 /** Crouched with a direction key, the avatar creeps "Crouching" for 0.71 s, then crouch-walks. */
@@ -32,15 +45,19 @@ const CROUCH_CREEP = 0.8
 const CROUCH_WALK_AFTER_MS = 710
 const CROUCH_WALK_SPEED = 2
 const PRE_JUMP_MS = 650
+/** Up held this long while getting ready to jump flies instead. */
+const HOLD_UP_TO_FLY_MS = 520
 const JUMP_SPEED = 8.82
 /** In the air a held direction key pushes the avatar toward 5 m/s; without one it keeps its speed. */
 const AIR_SPEED = 5
 const AIR_TAU = 0.53
 const GRAVITY = 9.8
+/** A fall lands "Landing" below 11.6 m/s, "Soft Landing" below 16.4 m/s and "Standing Up" from then on. */
 const LANDING_MS = 650
+const SOFT_LANDING_SPEED = 11.6
+const SOFT_LANDING_MS = 1400
+const HARD_LANDING_SPEED = 16.4
 const STAND_UP_MS = 2800
-/** Landing at or above this speed reads "Standing Up", below it "Landing". */
-const HARD_LANDING_SPEED = 13
 /** Taking off from the ground rises 2.65 m, reading "Hovering Up" for its first 0.36 s. */
 const TAKE_OFF_HEIGHT = 2.65
 const TAKE_OFF_TAU = 0.28
@@ -57,11 +74,21 @@ const FLYING_FAST = 9
 const FLYING_SLOWS = 4
 const HOVER_BELOW = 2
 const REST_SPEED = 1
+/** Down held at the ground while flying lands the avatar 0.3 s later, unless it flies faster than 4 m/s. */
+const AUTO_LAND_MS = 300
+const AUTO_LAND_BELOW = 4
 /** Worn objects hear moving_start 0.22 s after the avatar sets off and moving_end 0.12 s after it rests. */
 const MOVING_START_MS = 220
 const MOVING_END_MS = 120
 
-type Phase = 'idle' | 'walk' | 'stop' | 'crouch' | 'preJump' | 'jump' | 'fall' | 'land' | 'standUp' | 'takeOff' | 'fly'
+type Phase = 'idle' | 'walk' | 'stop' | 'crouch' | 'preJump' | 'jump' | 'fall' | 'land' | 'softLand' | 'standUp' | 'takeOff' | 'fly'
+
+interface Turn {
+  /** 1 turns left, -1 right. */
+  readonly sign: number
+  readonly pressed: number
+  released: number | null
+}
 
 interface Motion {
   readonly keys: Set<MovementKey>
@@ -81,6 +108,10 @@ interface Motion {
   announced: boolean
   movingTask: (() => void) | null
   at: number
+  turns: Turn[]
+  turnShown: boolean
+  /** When a flying avatar holding down reached the ground. */
+  grounded: number | null
 }
 
 const motions = new WeakMap<WorldAvatar, Motion>()
@@ -91,6 +122,7 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
     motion = {
       keys: new Set(), pressed: new Set(), phase: 'idle', since: now, velocity: { x: 0, y: 0, z: 0 }, floor: null,
       stopFrom: { x: 0, y: 0, z: 0 }, crouchMoving: null, ticking: null, updating: null, moving: false, announced: false, movingTask: null, at: now,
+      turns: [], turnShown: false, grounded: null,
     }
     motions.set(avatar, motion)
   }
@@ -133,8 +165,20 @@ function controlLevel(motion: Motion): number {
   return level
 }
 
+function turnSign(level: number): number {
+  return (level & CONTROL_ROT_LEFT ? 1 : 0) - (level & CONTROL_ROT_RIGHT ? 1 : 0)
+}
+
 function keysChanged(world: World, avatar: WorldAvatar, motion: Motion, before: number): void {
   const level = controlLevel(motion)
+  const blocked = blockedKeys(world, avatar)
+  const sign = turnSign(level & ~blocked)
+  const turn = motion.turns.at(-1)
+  const turning = turn && turn.released === null ? turn.sign : 0
+  if (sign !== turning) {
+    if (turn && turn.released === null) turn.released = world.clock.now
+    if (sign) motion.turns.push({ sign, pressed: world.clock.now, released: null })
+  }
   if (level !== before) {
     sendControls(world, avatar, level)
     motion.updating?.()
@@ -206,7 +250,33 @@ function needsTicks(avatar: WorldAvatar, motion: Motion): boolean {
   // A sitter's held keys move it again once it stands.
   if (avatar.info & AGENT_SITTING) return motion.keys.size > 0
   const { x, y, z } = motion.velocity
-  return motion.phase !== 'idle' && motion.phase !== 'fly' || !!(x || y || z) || motion.keys.size > 0 || motion.pressed.size > 0
+  return motion.phase !== 'idle' && motion.phase !== 'fly' || !!(x || y || z) || motion.keys.size > 0 || motion.pressed.size > 0 ||
+    motion.turns.length > 0 || motion.turnShown
+}
+
+/** Turn the avatar by the turning keys over the frame that just ended, and show the turn when it stands. */
+function turn(world: World, avatar: WorldAvatar, motion: Motion, dt: number): void {
+  const now = world.clock.now, from = now - dt * 1000
+  let angle = 0
+  for (const t of motion.turns) {
+    const start = t.pressed + TURN_FROM_MS, end = t.released === null ? Infinity : t.released + TURN_UNTIL_MS
+    angle += t.sign * TURN_RATE * Math.max(0, Math.min(now, end) - Math.max(from, start)) / 1000
+  }
+  if (angle) {
+    const half = angle / 2
+    const spin: Rotation = { x: 0, y: 0, z: Math.sin(half), s: Math.cos(half) }
+    moveWearerQuietly(() => { avatar.rotation = mulRotation(avatar.rotation, spin) })
+  }
+  const shown = motion.turns.find(t => now >= t.pressed + TURN_STATE_FROM_MS && (t.released === null || now < t.released + TURN_STATE_UNTIL_MS))
+  motion.turns = motion.turns.filter(t => t.released === null || now < t.released + Math.max(TURN_UNTIL_MS, TURN_STATE_UNTIL_MS))
+  const standing = motion.phase === 'idle' && !(avatar.info & (AGENT_FLYING | AGENT_IN_AIR | AGENT_CROUCHING))
+  if (shown && standing) {
+    setState(world, avatar, shown.sign > 0 ? 'Turning Left' : 'Turning Right')
+    motion.turnShown = true
+  } else if (motion.turnShown) {
+    motion.turnShown = false
+    if (standing) setState(world, avatar, 'Standing')
+  }
 }
 
 /** The direction the held keys point, in the region frame, before any speed. */
@@ -259,6 +329,7 @@ function step(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
   }
   if (avatar.info & AGENT_FLYING) fly(world, avatar, motion, keys, dt)
   else walk(world, avatar, motion, keys, pressed, dt)
+  turn(world, avatar, motion, dt)
   const v = motion.velocity
   avatar.velocity = { x: v.x, y: v.y, z: v.z }
   settle(world, avatar, motion)
@@ -298,6 +369,12 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
   if (phase === 'preJump') {
     // Getting ready to jump, the avatar walks on with a direction key held, and keeps its speed without one.
     if (moving) motion.velocity = scaled(dir, WALK_SPEED)
+    // Up held through the start of a jump flies, as the viewer's automatic flight does.
+    if (keys.has('up') && elapsed(world, motion) >= HOLD_UP_TO_FLY_MS && world.attemptAvatarMovement(avatar, 'fly').allowed) {
+      enter(world, motion, 'fly')
+      setState(world, avatar, 'Hovering Up')
+      return fly(world, avatar, motion, keys, dt)
+    }
     if (elapsed(world, motion) < PRE_JUMP_MS) {
       move(world, avatar, motion, scaled(motion.velocity, dt), null)
       return
@@ -310,8 +387,8 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
     setState(world, avatar, 'Jumping')
     return airborne(world, avatar, motion, dir, dt)
   }
-  if (phase === 'land' || phase === 'standUp') {
-    if (elapsed(world, motion) < (phase === 'land' ? LANDING_MS : STAND_UP_MS)) return
+  if (phase === 'land' || phase === 'softLand' || phase === 'standUp') {
+    if (elapsed(world, motion) < (phase === 'land' ? LANDING_MS : phase === 'softLand' ? SOFT_LANDING_MS : STAND_UP_MS)) return
     enter(world, motion, 'idle')
     setState(world, avatar, 'Standing')
   }
@@ -349,10 +426,11 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
   }
   if (moving) {
     takeOver(world, avatar)
-    enter(world, motion, 'walk')
-    motion.velocity = scaled(dir, WALK_SPEED)
+    if (motion.phase !== 'walk') enter(world, motion, 'walk')
+    const running = !!(avatar.info & AGENT_ALWAYS_RUN)
+    motion.velocity = scaled(dir, running ? RUN_SPEED : WALK_SPEED)
     setFlags(avatar, AGENT_WALKING, AGENT_CROUCHING)
-    setState(world, avatar, 'Walking')
+    setState(world, avatar, running && elapsed(world, motion) >= RUNNING_AFTER_MS ? 'Running' : 'Walking')
     move(world, avatar, motion, scaled(motion.velocity, dt), null)
     return
   }
@@ -399,8 +477,9 @@ function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector
     return
   }
   move(world, avatar, motion, { x: v.x * dt, y: v.y * dt, z: floor - p.z }, floor)
-  const hard = -vz >= HARD_LANDING_SPEED
-  if (!hard && steering) {
+  const speed = -vz
+  const hard = speed >= HARD_LANDING_SPEED, soft = !hard && speed >= SOFT_LANDING_SPEED
+  if (!hard && !soft && steering) {
     // A jump that lands with a direction key held walks on at once.
     enter(world, motion, 'walk')
     motion.floor = null
@@ -409,11 +488,11 @@ function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector
     setState(world, avatar, 'Walking')
     return
   }
-  enter(world, motion, hard ? 'standUp' : 'land')
+  enter(world, motion, hard ? 'standUp' : soft ? 'softLand' : 'land')
   motion.floor = null
   motion.velocity = { x: 0, y: 0, z: 0 }
   setFlags(avatar, 0, AGENT_IN_AIR | AGENT_WALKING)
-  setState(world, avatar, hard ? 'Standing Up' : 'Landing')
+  setState(world, avatar, hard ? 'Standing Up' : soft ? 'Soft Landing' : 'Landing')
 }
 
 function approach(from: number, to: number, dt: number, tau: number): number {
@@ -457,6 +536,15 @@ function fly(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Moveme
   motion.velocity = { x: vx, y: vy, z: vz }
   move(world, avatar, motion, { x: (v.x + vx) / 2 * dt, y: (v.y + vy) / 2 * dt, z: z - avatar.position.z }, z)
   const speed = Math.hypot(vx, vy)
+  motion.grounded = down && z === ground && speed < AUTO_LAND_BELOW ? motion.grounded ?? world.clock.now : null
+  if (motion.grounded !== null && world.clock.now - motion.grounded >= AUTO_LAND_MS) {
+    motion.grounded = null
+    enter(world, motion, 'land')
+    motion.velocity = { x: 0, y: 0, z: 0 }
+    setFlags(avatar, 0, AGENT_FLYING | AGENT_IN_AIR | AGENT_WALKING)
+    setState(world, avatar, 'Landing')
+    return
+  }
   const current = world.locomotion(avatar)
   let state: AnimationState
   if (motion.phase === 'takeOff') state = elapsed(world, motion) < TAKE_OFF_HOVER_UP_MS ? 'Hovering Up' : 'Hovering'
