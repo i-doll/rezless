@@ -1,0 +1,220 @@
+import { describe, expect, it } from 'vitest'
+import { loadLinkset, World } from '../src/index.js'
+import type { Script } from '../src/index.js'
+
+// https://wiki.secondlife.com/wiki/LlStartAnimation
+// https://wiki.secondlife.com/wiki/LlGetAnimationList
+// https://wiki.secondlife.com/wiki/LlDetachFromAvatar
+// In-world: a rezzed logger read llGetAnimationList(owner) every 0.05 s while worn or rezzed
+// probes, one script each in LSL Mono and in SLua, started the looped built-in sleep or the
+// one-shot dance1 on their owner, then detached with llDetachFromAvatar or with the viewer's
+// detach (`@detachme=force`), or were deleted with llDie or taken. Each probe said what
+// llGetAnimationList held in its attach(NULL_KEY). Two runs of each case (Aditi beta grid,
+// SLua Tideland, Firestorm RLVa 2.4.2, 2026-12-21).
+
+const OWNER = '00000000-0000-4000-8000-000000000981'
+const SLEEP = 'f2bed5f9-9d44-39af-b0cd-257b2a17fe40'
+const DANCE1 = 'b68a3d7c-de9e-fc87-eec8-543d787e5b0d'
+const STAND = '2408fe9e-df1d-1d7d-f4ff-1384fa7b350f'
+
+const LSL = `
+list got;
+default {
+  state_entry() { llRequestPermissions(llGetOwner(), PERMISSION_TRIGGER_ANIMATION | PERMISSION_ATTACH * (llGetAttached() != 0)); }
+  attach(key id) { if (id == NULL_KEY) got = llGetAnimationList(llGetOwner()); }
+  link_message(integer s, integer n, string m, key id) {
+    if (m == "detach") llDetachFromAvatar();
+    else if (m == "rlv") llOwnerSay("@detachme=force");
+    else if (m == "die") llDie();
+    else if (m == "stop") llStopAnimation("sleep");
+    else llStartAnimation(m);
+  }
+}`
+
+const SLUA = `
+got = {}
+ll.RequestPermissions(ll.GetOwner(), bit32.bor(PERMISSION_TRIGGER_ANIMATION, if ll.GetAttached() ~= 0 then PERMISSION_ATTACH else 0))
+LLEvents:on("attach", function(id)
+  if id == NULL_KEY then got = ll.GetAnimationList(ll.GetOwner()) end
+end)
+LLEvents:on("link_message", function(s, n, m, id)
+  if m == "detach" then ll.DetachFromAvatar() else ll.StartAnimation(m) end
+end)`
+
+async function fixture() {
+  const world = new World()
+  world.addRegion('home', { x: 0, y: 0 }, { ground: 22, water: 20 })
+  const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'wearer', position: { x: 100, y: 100, z: 23 } })
+  const logger = (await loadLinkset({ world, region: 'home', owner: OWNER, position: { x: 101, y: 100, z: 23 },
+    prims: [{ scripts: [{ name: 'logger', source: { source: 'default { state_entry() { } }' } }] }] })).scripts.logger!
+  logger.start()
+  /** An object with one animating script, worn at `point` or left rezzed. */
+  const object = async (opts: { point?: number, slua?: boolean } = {}) => {
+    const { linkset, scripts } = await loadLinkset({ world, region: 'home', owner: OWNER, position: { x: 102, y: 100, z: 23 },
+      prims: [{ scripts: [opts.slua ? { name: 'anim', language: 'slua', source: { source: SLUA } } : { name: 'anim', source: { source: LSL } }] }] })
+    if (opts.point !== undefined) linkset.attachToAvatar(OWNER, opts.point)
+    const script = scripts.anim!
+    script.start()
+    linkset.advanceTime(100)
+    if (opts.point === undefined) script.grantPermissions()
+    return { linkset, script }
+  }
+  const send = (script: Script, m: string) => script.fire('link_message', { sender_num: 0, num: 0, str: m, id: OWNER })
+  const playing = () => logger.getPlayingAnimations(OWNER)
+  const wait = (ms: number) => logger.linkset.advanceTime(ms)
+  return { world, avatar, object, send, playing, wait }
+}
+
+describe('animations a worn object started', () => {
+  // In-world: sleep and dance1 left the list 0.2-0.3 s after the detach, dance1 about 2 s before
+  // it would have ended by itself; the wearer's stand stayed (LSL and SLua, two runs each).
+  it('stop after the object detaches with llDetachFromAvatar', async () => {
+    const f = await fixture()
+    const { script } = await f.object({ point: 6 })
+    f.send(script, 'sleep')
+    f.send(script, 'dance1')
+    f.wait(100)
+    expect(f.playing()).toEqual([STAND, DANCE1, SLEEP].sort())
+    f.send(script, 'detach')
+    f.wait(1000)
+    expect(f.playing()).toEqual([STAND])
+  })
+
+  it('stop after an SLua object detaches', async () => {
+    const f = await fixture()
+    const { script } = await f.object({ point: 6, slua: true })
+    f.send(script, 'sleep')
+    f.wait(100)
+    expect(f.playing()).toContain(SLEEP)
+    f.send(script, 'detach')
+    f.wait(1000)
+    expect(f.playing()).toEqual([STAND])
+  })
+
+  // In-world: the stop came 0.2-0.3 s after attach(NULL_KEY); pinned at 250 ms.
+  it('still play for a moment after the detach', async () => {
+    const f = await fixture()
+    const { linkset, script } = await f.object({ point: 6 })
+    f.send(script, 'sleep')
+    f.wait(100)
+    linkset.detachFromAvatar()
+    f.wait(200)
+    expect(f.playing()).toContain(SLEEP)
+    f.wait(100)
+    expect(f.playing()).not.toContain(SLEEP)
+  })
+
+  // In-world: every probe's attach(NULL_KEY) still read the animation it had started (LSL and SLua).
+  it('are still listed in the detaching script\'s attach(NULL_KEY)', async () => {
+    for (const slua of [false, true]) {
+      const f = await fixture()
+      const { script } = await f.object({ point: 6, slua })
+      f.send(script, 'sleep')
+      f.wait(100)
+      f.send(script, 'detach')
+      f.wait(1000)
+      expect(script.global('got')).toContain(SLEEP)
+    }
+  })
+
+  // In-world: `@detachme=force` and llDetachFromAvatar stopped the animations the same way.
+  it('stop after the viewer detaches the object', async () => {
+    const f = await fixture()
+    const { linkset, script } = await f.object({ point: 6 })
+    f.send(script, 'sleep')
+    f.wait(100)
+    linkset.detachFromAvatar()
+    f.wait(1000)
+    expect(f.playing()).toEqual([STAND])
+  })
+
+  // In-world: two worn probes both started sleep. Whichever detached, the one that started it
+  // first or last, sleep left the list 0.3 s later, though the other probe was still worn.
+  it('stop when either of two objects that started the same animation detaches', async () => {
+    for (const first of [0, 1]) {
+      const f = await fixture()
+      const objects = [await f.object({ point: 5 }), await f.object({ point: 6 })]
+      f.send(objects[first]!.script, 'sleep')
+      f.send(objects[1 - first]!.script, 'sleep')
+      f.wait(100)
+      objects[0]!.linkset.detachFromAvatar()
+      f.wait(1000)
+      expect(f.playing()).toEqual([STAND])
+    }
+  })
+
+  it('leave the animations other objects started', async () => {
+    const f = await fixture()
+    const a = await f.object({ point: 5 })
+    const b = await f.object({ point: 6 })
+    f.send(a.script, 'sleep')
+    f.send(b.script, 'dance1')
+    f.wait(100)
+    a.linkset.detachFromAvatar()
+    f.wait(500)
+    expect(f.playing()).toEqual([STAND, DANCE1].sort())
+  })
+
+  it('leave an animation the object stopped and another object started again', async () => {
+    const f = await fixture()
+    const a = await f.object({ point: 5 })
+    const b = await f.object({ point: 6 })
+    f.send(a.script, 'sleep')
+    f.send(a.script, 'stop')
+    f.send(b.script, 'sleep')
+    f.wait(100)
+    a.linkset.detachFromAvatar()
+    f.wait(1000)
+    expect(f.playing()).toContain(SLEEP)
+  })
+
+  // In-world: after a logout and login the worn probes attached again with their permissions,
+  // and llGetAnimationList no longer held what they had started (LSL and SLua, two runs).
+  it('are gone after the wearer logs off and on', async () => {
+    const f = await fixture()
+    const { script } = await f.object({ point: 6 })
+    f.send(script, 'sleep')
+    f.wait(100)
+    expect(f.world.logOffAvatar(f.avatar)).toBe(true)
+    expect(f.world.logOnAvatar(f.avatar)).toBe(true)
+    f.wait(5000)
+    expect(f.playing()).not.toContain(SLEEP)
+  })
+})
+
+describe('animations a rezzed object started', () => {
+  // In-world: a rezzed probe with permission from its owner started sleep or dance1, then died;
+  // the animation left the list about 0.25 s later (LSL and SLua).
+  it('stop after the object dies', async () => {
+    const f = await fixture()
+    const { script } = await f.object()
+    f.send(script, 'sleep')
+    f.wait(100)
+    f.send(script, 'die')
+    f.wait(1000)
+    expect(f.playing()).toEqual([STAND])
+  })
+
+  // In-world: taking the probe into inventory stopped sleep (LSL and SLua).
+  it('stop after the owner takes the object', async () => {
+    const f = await fixture()
+    const { linkset, script } = await f.object()
+    f.send(script, 'sleep')
+    f.wait(100)
+    expect(f.world.attemptAvatarTake(f.avatar, linkset.prims[0]!).status).toBe('taken')
+    f.wait(1000)
+    expect(f.playing()).toEqual([STAND])
+  })
+
+  // In-world: the owner teleported about 1970 m away inside the region and back; sleep stayed
+  // in the list throughout, and the probe still listed it (LSL and SLua).
+  it('keep playing while the avatar is far from the object in the region', async () => {
+    const f = await fixture()
+    const { script } = await f.object()
+    f.send(script, 'sleep')
+    f.wait(100)
+    expect(f.world.teleportAvatar(f.avatar, { x: 10, y: 200, z: 2000 })).toBe(true)
+    f.wait(5000)
+    expect(f.playing()).toContain(SLEEP)
+  })
+})

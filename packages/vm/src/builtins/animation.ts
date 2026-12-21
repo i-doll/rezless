@@ -237,6 +237,35 @@ function permissionAvatar(ctx: CallContext): AvatarAnimations {
   return avatarFor(ctx.state.animations, ctx.state.permissions.agent)
 }
 
+// In-world: animations a worn or rezzed object's scripts started left llGetAnimationList 0.2-0.3 s
+// after it detached, died or was taken, whichever object started them last (Aditi, 2026-12-21).
+const SOURCE_GONE_MS = 250
+
+/** The objects whose scripts started each animation an avatar plays. */
+const sourcesOf = new WeakMap<AvatarAnimations, Map<string, Set<Linkset>>>()
+
+function noteSource(ctx: CallContext, key: string, started: boolean): void {
+  const sources = getOrInit(sourcesOf, permissionAvatar(ctx), () => new Map<string, Set<Linkset>>())
+  if (started) getOrInit(sources, key, () => new Set()).add(ctx.linkset)
+  else sources.delete(key)
+}
+
+/** @internal `linkset` has detached or gone: the animations its scripts started stop shortly after. */
+export function stopAnimationsFrom(linkset: Linkset): void {
+  linkset.clock.scheduleTask({ dead: false }, linkset.clock.now + SOURCE_GONE_MS, () => {
+    for (const avatars of avatarsByClock.get(linkset.clock)?.values() ?? []) {
+      for (const avatar of avatars.values()) {
+        const sources = sourcesOf.get(avatar)
+        for (const [key, from] of sources ?? []) {
+          if (!from.has(linkset)) continue
+          sources!.delete(key)
+          if (key !== defaultAnimation(avatar)) avatar.playing.delete(key)
+        }
+      }
+    }
+  })
+}
+
 function resolveAnimation(ctx: CallContext, name: string): string | undefined {
   const item = ctx.prim.inventory.find(item => item.name === name && item.type === INVENTORY_ANIMATION)
   return item?.key.toLowerCase() ?? BUILT_IN_ANIMATIONS.get(name.toLowerCase())
@@ -252,6 +281,7 @@ export const llStartAnimation: BuiltinImpl = (ctx, args) => {
   if (!permitted(ctx, PERMISSION_TRIGGER_ANIMATION, 'Script trying to trigger animations but PERMISSION_TRIGGER_ANIMATION permission not set')) return undefined
   const name = args[0] as string
   const key = resolveAnimation(ctx, name)
+  if (key !== undefined) noteSource(ctx, key, true)
   if (key === undefined) sayError(ctx, `Could not find animation '${name}'`)
   else permissionAvatar(ctx).playing.add(key)
   return undefined
@@ -262,6 +292,7 @@ export const llStopAnimation: BuiltinImpl = (ctx, args) => {
   const name = args[0] as string
   // UUID-shaped inventory name stops its asset, not the raw UUID.
   const key = resolveAnimation(ctx, name) ?? (isKey(name) ? name.toLowerCase() : undefined)
+  if (key !== undefined) noteSource(ctx, key, false)
   if (key === undefined) sayError(ctx, `Could not find animation '${name}'.`)
   else permissionAvatar(ctx).playing.delete(key)
   return undefined
