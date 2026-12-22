@@ -161,6 +161,17 @@ default {
     expect(f.avatar.position.z).toBe(TOP + STAND + 5)
   })
 
+  it('keeps a walker at its height on an object the world holds outside any linkset', () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
+    world.addObject({ region: 'home', position: v(100, 100, TOP - 0.25), size: v(60, 10, 0.5) })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'rider', position: v(75, 100, TOP + STAND) })
+    world.holdKeys(avatar, ['forward'])
+    world.advanceTime(2000)
+    expect(avatar.position.x).toBeGreaterThan(80)
+    expect(avatar.position.z).toBeCloseTo(TOP + STAND, 6)
+  })
+
   it('carries a walker on a box rising slower than it can climb out of', async () => {
     const f = await platform('walk', steps(0.05, 40))
     const samples = f.beforeSteps(40)
