@@ -28,7 +28,9 @@ import type { Vector, WorldAvatar } from '../src/index.js'
 // - The box keyframed 3 m down in 3 s: the avatar went down with it at its speed whatever it was
 //   doing, with llGetVel reading -1 m/s. Keyframed 5 m down in 0.5 s, it carried a standing or
 //   walking avatar the same way at -10 m/s, and keyframed 2 m up and down in 1 s with
-//   KFM_PING_PONG, a standing one up and down at 2 m/s with no throw where it turned.
+//   KFM_PING_PONG, a standing one up and down at 2 m/s with no throw where it turned. Keyframed
+//   3 m down in 3 s and deleted with llDie after 1 s, it left a standing or walking avatar falling
+//   on from -1 m/s onto the lower box.
 // - The box made phantom with llSetStatus, made 0.1 m thin with llSetScale, or (as a child prim)
 //   lowered 0.5 m with llSetLinkPrimitiveParamsFast: an avatar that wasn't moving, since a teleport
 //   or since a walk, stayed where it was in the air, for 10 s; a turning or walking one fell onto
@@ -265,6 +267,19 @@ describe('a floor keyframed down under an avatar', () => {
     expect(f.avatar.velocity.z).toBeCloseTo(-10, 1)
     f.world.advanceTime(2000)
     expect(f.avatar.position.z).toBeCloseTo(TOP - 5 + STAND, 3)
+  })
+})
+
+describe('a floor keyframed down that goes from under an avatar', () => {
+  it.each(['still', 'walking'] as const)('drops a %s avatar onto the box below when it is deleted on the way down', async (gait) => {
+    const f = await fixture(gait, at(`
+    llSetPrimitiveParams([PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);
+    llSetKeyframedMotion([<0, 0, -3>, 3.0], [KFM_DATA, KFM_TRANSLATION]);
+    llSleep(1.0);
+    llDie();`))
+    f.world.advanceTime(5000)
+    expect(f.avatar.position.z).toBeCloseTo(LOWER + STAND, 5)
+    expect(f.avatar.info & AGENT_IN_AIR).toBe(0)
   })
 })
 

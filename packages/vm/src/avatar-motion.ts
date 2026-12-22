@@ -683,7 +683,9 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   const under = playing && standsOnIt()
   if (!under) {
     grounds.delete(avatar)
-    if (speed > 0) {
+    // A rise that stops throws the avatar on up; a floor that goes from under it on the way down
+    // leaves it falling from the speed it was carried at.
+    if (speed > 0 || speed < 0 && !standsOnIt()) {
       // The throw's frames start with it, however the clock reached this moment.
       const motion = motionOf(avatar, now)
       motion.ticking?.()
