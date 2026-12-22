@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.22.0](https://github.com/i-doll/rezless/compare/v0.21.0...v0.22.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **vm:** A sit (on an object or on the ground, by the viewer, the simulator, llSitOnLink or RLV) and a teleport now set the avatar's velocity to zero, including a velocity the test set on an avatar that never moved by held keys, so OBJECT_VELOCITY, llDetectedVel and a worn object's llGetVel read zero for a seated avatar and for a teleported avatar when it arrives.
+* **vm:** A walking avatar on the terrain or a solid object falls where its floor drops away faster than 3.6 m/s downward (down a slope steeper than about 48° walking or 35° running, or off an object's edge) and lands on the floor below. Before, it kept its height past an object's edge and followed the terrain down any slope. An avatar walking up or down a slope now reports the vertical speed of following it in llGetVel and OBJECT_VELOCITY, and it walks up an object's surface that rises at up to 45° instead of keeping its height. An avatar standing where rezless knows no floor still keeps its height as it walks.
+* **vm:** A touch by an avatar that is in the object's world, including the owner when the touch names no avatar, now reports that avatar in llDetectedType and llDetectedGroup: type 5 while it sits on an object and 3 otherwise, and group 1 when its active group matches the object's group (the wearer's active group for a worn object), including when neither has a group, and 0 otherwise. Linkset.touch, Linkset.press and World.attemptAvatarTouch used to report 0 for both unless the test passed them. touch_start and repeated touch events read the click and touch_end reads the release. Pass `type` or `group` in the touch's `avatar` option to set a value for the whole click. Releasing a click while its avatar is logged off now raises no touch_end, and the clicked scripts keep getting touch until that avatar's next click.
+* **vm:** A touch by an avatar that is in the object's world, including the owner when the touch names no avatar, now reports that avatar's position (relative to the object's region), rotation and velocity in llDetectedPos, llDetectedRot and llDetectedVel. Linkset.touch and Linkset.press used to report zero for all three unless the test passed them, and World.attemptAvatarTouch reported only the position. touch_start and repeated touch events read the avatar at the click and touch_end reads it at the release. Pass `pos`, `rot` or `vel` in the touch's `avatar` option to set a value for the whole click.
+
+### Features
+
+* **vm:** add World.advanceTime to step a world without a linkset ([#1002](https://github.com/i-doll/rezless/issues/1002)) ([c810bea](https://github.com/i-doll/rezless/commit/c810beac54b9916e1849d395eb0344c72cc9d1d9)), refs [#997](https://github.com/i-doll/rezless/issues/997)
+* **vm:** make an avatar fall when it walks off an edge ([#1007](https://github.com/i-doll/rezless/issues/1007)) ([34098de](https://github.com/i-doll/rezless/commit/34098deae38f5c421ca0945cf873b5820363d172))
+
+
+### Bug Fixes
+
+* **vm:** read zero velocity for a seated or teleported avatar ([#1009](https://github.com/i-doll/rezless/issues/1009)) ([4883c00](https://github.com/i-doll/rezless/commit/4883c0076806de8bea623b2bd2f3a3fc690b4b6b))
+* **vm:** report the touching avatar's position, rotation and velocity ([#1004](https://github.com/i-doll/rezless/issues/1004)) ([da4a8b2](https://github.com/i-doll/rezless/commit/da4a8b28a1eccd56ed49ed52a73517c0ea99fbda)), refs [#1001](https://github.com/i-doll/rezless/issues/1001)
+* **vm:** report the touching avatar's type and group ([#1008](https://github.com/i-doll/rezless/issues/1008)) ([c259ec0](https://github.com/i-doll/rezless/commit/c259ec0449c0c7239a6eb9beb1749ef199007550)), refs [#1005](https://github.com/i-doll/rezless/issues/1005)
+
 ## [0.21.0](https://github.com/i-doll/rezless/compare/v0.20.0...v0.21.0) (2026-12-21)
 
 
