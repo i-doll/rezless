@@ -54,6 +54,7 @@ export function drainQueue(clock: LinksetClock, peers: Linkset[], until = clock.
       // A simulator task may have detached this object after the clock
       // captured its script roster. Inventory must not resume the handler.
       if (target.linkset.peers.includes(target.linkset)) target.wake()
+      clock.ran()
       continue
     }
     // `__reset` (from llResetOtherScript) was requested while the target
@@ -71,5 +72,6 @@ export function drainQueue(clock: LinksetClock, peers: Linkset[], until = clock.
     // bubbles up to here, so no try/catch is needed.
     target.deliver(next.event, next.payload, next)
     target.linkset.finishTemporaryDetach()
+    clock.ran()
   }
 }

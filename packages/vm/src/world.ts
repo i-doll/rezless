@@ -2,7 +2,7 @@ import { viewer } from './viewer.js'
 import type { ObjectSale, AvatarPayAction, AvatarPayOptions, AvatarBuyAction } from './rlv/pay.js'
 import type { AvatarGroup } from './rlv/group.js'
 import { flyAvatar, jumpAvatar, moveInterrupted, walkAvatar, type WalkAvatarOptions } from './avatar-moves.js'
-import { flyingChanged, forgetMotion, heldKeys, holdKeys, releaseKeys, stopMotion, type MovementKey } from './avatar-motion.js'
+import { flyingChanged, forgetMotion, heldKeys, holdKeys, releaseKeys, stopMotion, watchFloor, type MovementKey } from './avatar-motion.js'
 import type { AvatarMovement, AvatarMovementAction, AvatarMovementState } from './rlv/movement.js'
 import type { AvatarDropAction, AvatarDuplicateAction, AvatarEditAction, AvatarRezAction, AvatarTakeAction, AvatarTakeOptions } from './rlv/edit.js'
 import type { AvatarTeleportRequest, TeleportOffer, TeleportOfferDecision } from './rlv/tpoffers.js'
@@ -310,7 +310,7 @@ export function terrainHeights(settings: TerrainSource): (x: number, y: number) 
 
 /** Where an avatar standing on the terrain at `position` has its centre: 0.975 m above the ground there. */
 /** How far above the surface it stands on a standing avatar has its centre, on the terrain or on an object. */
-const STANDING_OFFSET = 0.975
+export const STANDING_OFFSET = 0.975
 
 export function standingHeight(settings: TerrainSource, position: Vector): number {
   const height = terrainHeights(settings)
@@ -439,6 +439,7 @@ export class World {
 
   constructor(opts: WorldOptions = {}) {
     this.clock = new LinksetClock(opts.startUnixTime)
+    this.clock.onAdvanced(() => { for (const avatar of this.avatars) watchFloor(this, avatar) })
     this.autoGrantPermissions = opts.autoGrantPermissions ?? 'sl'
     this.memoryLimit = opts.memoryLimit ?? false
   }
@@ -803,17 +804,20 @@ export class World {
   /**
    * @internal The floor an avatar at `position` stands on, looking from `reach` above its feet and
    * passing through object surfaces above its feet that `climbable` refuses, given their normal and
-   * the height the avatar would stand at. `normal` is the object surface's, or null on the terrain.
+   * the height the avatar would stand at. `normal` is the object surface's, or null on the terrain,
+   * and `prims` the keys of the prims whose top is at that height.
    */
-  floorUnder(region: string, position: Vector, reach: number, climbable: (normal: Vector, z: number) => boolean = () => true): { z: number, normal: Vector | null } {
+  floorUnder(region: string, position: Vector, reach: number, climbable: (normal: Vector, z: number) => boolean = () => true): { z: number, normal: Vector | null, prims: string[] } {
     const terrain = this.standingHeight(region, position)
     const feet = position.z - STANDING_OFFSET + reach
     const below = terrain - STANDING_OFFSET
-    if (feet <= below) return { z: terrain, normal: null }
+    if (feet <= below) return { z: terrain, normal: null, prims: [] }
     const hits = castRayBoxes(this.linksets.filter(l => l.region === region), this.objects.filter(o => o.region === region),
       { x: position.x, y: position.y, z: feet }, { x: position.x, y: position.y, z: below }, { rejectTypes: 1, detectPhantom: false })
     const hit = hits.find(h => h.position.z + STANDING_OFFSET <= position.z || climbable(h.normal, h.position.z + STANDING_OFFSET))
-    return hit && hit.position.z + STANDING_OFFSET > terrain ? { z: hit.position.z + STANDING_OFFSET, normal: hit.normal } : { z: terrain, normal: null }
+    if (!hit || hit.position.z + STANDING_OFFSET <= terrain) return { z: terrain, normal: null, prims: [] }
+    const prims = hits.filter(h => Math.abs(h.position.z - hit.position.z) < 1e-3).map(h => h.key)
+    return { z: hit.position.z + STANDING_OFFSET, normal: hit.normal, prims }
   }
 
   /** @internal The avatar's llGetAnimation state in its region, if one is recorded. */
