@@ -441,6 +441,9 @@ export class KeyframedMotion {
   /** The vertical speed of the stretch the motion last placed the prim on, in m/s, and when. */
   rising = 0
   placedAt = -Infinity
+  /** How far the motion has moved the prim in all, leaving out moves made to it by other means. */
+  carried: Vector = { x: 0, y: 0, z: 0 }
+  private placed: Vector | undefined
   /** How many times the motion was stopped. */
   stops = 0
   private completed = false
@@ -456,14 +459,6 @@ export class KeyframedMotion {
   private held: Transform
   /** A restored object's first cycle runs relative to its new rez pose. */
   private restored: { segments: Segment[]; anchor?: Transform } | undefined
-
-  /** The fastest the motion takes the prim down, in m/s. */
-  get sinking(): number {
-    return Math.max(0, ...[...this.restored?.segments ?? [], ...this.segments].map(s => (s.from.position.z - s.to.position.z) / s.duration * 1000))
-  }
-
-  /** When the motion last started or resumed. */
-  get started(): number { return this.startedAt }
 
   constructor(private readonly prim: Prim, private readonly clock: LinksetClock,
     private readonly frames: readonly Frame[], private readonly mode: number) {
@@ -621,7 +616,10 @@ export class KeyframedMotion {
       const t=Math.min(1,elapsed/s.duration)
       this.rising=(s.to.position.z-s.from.position.z)/s.duration*1000
       this.placedAt=now
-      this.prim.params.position=approach(s.from.position,s.to.position,t)
+      const next=approach(s.from.position,s.to.position,t), was=this.placed ?? segments[0]!.from.position
+      this.carried={ x:this.carried.x+next.x-was.x,y:this.carried.y+next.y-was.y,z:this.carried.z+next.z-was.z }
+      this.placed=next
+      this.prim.params.position=next
       this.prim.params.rotation=interpolate(s.from.rotation,s.to.rotation,t)
       // The end can come before the wake for an edge passed in its last moment.
       if (ended && this.prim.linkset?.prims[0]===this.prim) this.prim.linkset.rootPlaced()

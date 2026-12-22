@@ -3,6 +3,7 @@ import {
   CONTROL_BACK, CONTROL_DOWN, CONTROL_FWD, CONTROL_LEFT, CONTROL_RIGHT, CONTROL_ROT_LEFT, CONTROL_ROT_RIGHT, CONTROL_UP,
 } from './generated/constants.js'
 import { moveWearerQuietly, tellWornMoving } from './builtins/motion.js'
+import type { KeyframedMotion } from './builtins/motion.js'
 import type { AnimationState } from './builtins/animation.js'
 import { mulRotation, rotateVector } from './values/ops.js'
 import type { Rotation, Vector } from './values/types.js'
@@ -113,8 +114,8 @@ const PUSH_RATE = 2
 const PUSH_SPEED = 1
 const PUSH_REACH = 0.28
 const STRIDING_AFTER_MS = 300
-/** An avatar crouching in place whose floor drops away reads "Crouching", crouched, for 0.4 s. */
-const CROUCHED_STRIDING_AFTER_MS = 400
+/** An avatar at rest whose floor drops away keeps its state for 0.35 s, so a 0.5 m drop leaves it as it was. */
+const AT_REST_STRIDING_AFTER_MS = 350
 const FALLING_DOWN_AFTER_MS = 550
 const FALL_AIR_SPEED = 14.4
 const FALL_AIR_TAU = 3.7
@@ -150,8 +151,8 @@ type Phase = 'idle' | 'walk' | 'stop' | 'crouch' | 'preJump' | 'jump' | 'fall' |
 interface Drop {
   readonly since: number
   vz: number
-  /** Whether it started under an avatar crouching in place. */
-  readonly crouched?: boolean
+  /** Whether it started under an avatar standing or crouching in place. */
+  readonly atRest?: boolean
 }
 
 interface Turn {
@@ -233,6 +234,9 @@ interface Floor {
   readonly top: number
   /** How fast its keyframed motion last carried the avatar up, if the avatar has followed it. */
   readonly rising: number | undefined
+  /** The keyframed motion its object played when the avatar looked, and how far that had moved it. */
+  readonly motion: KeyframedMotion | undefined
+  readonly carried: Vector | undefined
 }
 
 /**
@@ -244,8 +248,6 @@ interface Ground {
   readonly keyframed: boolean
   readonly speed: number
   readonly from: Vector
-  /** When the avatar looked. */
-  readonly at: number
   /** Whether a prim's move recorded these floors since the avatar last looked; a found floor stays recorded until it looks again. */
   noted?: boolean
   /** Whether one of these floors moved, changed size or went phantom since the avatar last followed them. */
@@ -559,7 +561,17 @@ function primOf(world: World, key: string) {
 
 const height = (prim: Prim) => prim.regionPosition().z
 const rootPosition = (prim: Prim) => prim.linkset?.prims[0]?.params.position
-const placed = (prim: Prim, top: number, rising?: number): Floor => ({ prim, linkset: prim.linkset, z: height(prim), root: rootPosition(prim), top, rising })
+const placed = (prim: Prim, top: number, rising?: number): Floor => {
+  const motion = prim.linkset?.prims[0]?.keyframedMotion ?? undefined
+  return { prim, linkset: prim.linkset, z: height(prim), root: rootPosition(prim), top, rising, motion, carried: motion?.carried }
+}
+/** How far keyframed motion moved the floor's object since the avatar looked. */
+const carriedBy = (f: Floor): Vector => {
+  const motion = f.prim.linkset?.prims[0]?.keyframedMotion
+  if (!motion) return { x: 0, y: 0, z: 0 }
+  const was = f.motion === motion && f.carried || { x: 0, y: 0, z: 0 }
+  return { x: motion.carried.x - was.x, y: motion.carried.y - was.y, z: motion.carried.z - was.z }
+}
 /** Whether the floor's object moved or went since the avatar looked, or the prim left it. */
 const shifted = (f: Floor) => {
   const now = rootPosition(f.prim), was = f.root
@@ -593,7 +605,9 @@ export function noteFloor(world: World, avatar: WorldAvatar, prim: Prim) {
   if (!(root ? linkset.prims.some(near) : near(prim))) return false
   if (!ground?.keyframed) {
     lookDown(world, avatar)
-    grounds.get(avatar)!.noted = true
+    const looked = grounds.get(avatar)!
+    looked.noted = true
+    if (looked.floors.some(f => f.prim === prim || root && f.prim.linkset === linkset)) looked.touched = true
   }
   return true
 }
@@ -609,7 +623,7 @@ function lookDown(world: World, avatar: WorldAvatar) {
   const floors = prims.map(prim => placed(prim, floor.z))
   const carried = keyframed(floors)
   grounds.set(avatar, {
-    floors, keyframed: carried, speed: carried && known ? before!.speed : 0, from: p, at: world.clock.now,
+    floors, keyframed: carried, speed: carried && known ? before!.speed : 0, from: p,
   })
 }
 
@@ -636,20 +650,24 @@ function ride(world: World, avatar: WorldAvatar, motion: Motion, dt: number) {
     motion.lag = gap - rise
     motion.pushed = true
     lift(avatar, rise)
-  } else if (rose(ground.floors) > 0 && -gap > 0.05 || still(motion) && gap < -1e-3 && ground.from === avatar.position) {
+  } else if (rose(ground.floors) > 0 && -gap > 0.05 || (still(motion) || landing(motion)) && gap < -1e-3 && ground.from === avatar.position) {
     sink(world, motion, 0)
   }
 }
 
 /** Start a fall as the floor drops away under an avatar on its feet. */
 function sink(world: World, motion: Motion, vz: number) {
-  motion.drop = { since: world.clock.now, vz, crouched: motion.phase === 'crouch' && still(motion) }
+  motion.drop = { since: world.clock.now, vz, atRest: still(motion) }
   if (!motion.moving && !motion.announced) motion.sank = true
 }
 
 /** Whether the avatar stands or crouches in place, rather than walking or slowing to a stop. */
 function still(motion: Motion) {
   return motion.phase === 'idle' || motion.phase === 'crouch' && !motion.velocity.x && !motion.velocity.y
+}
+
+function landing(motion: Motion) {
+  return motion.phase === 'land' || motion.phase === 'softLand' || motion.phase === 'standUp'
 }
 
 /** Keep a motion ticking, starting it at the current time if it isn't. */
@@ -698,10 +716,11 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   const reached = (f: Floor) => f.top + height(f.prim) - f.z
   // Keyframed motion carries the avatar across with the floor it stands on, though not round as it turns.
   const riding = alive.reduce<Floor | undefined>((best, f) => !best || reached(f) > reached(best) ? f : best, undefined)
-  const from = riding && keyframes(riding) && riding.root, to = riding && rootPosition(riding.prim)
-  if (from && to && (to.x !== from.x || to.y !== from.y)) {
+  // Only the motion's own travel carries it; a floor moved away by other means leaves it behind.
+  const by = riding && carriedBy(riding)
+  if (by && (by.x || by.y)) {
     const p = avatar.position
-    const x = Math.min(255.999, Math.max(0, p.x + to.x - from.x)), y = Math.min(255.999, Math.max(0, p.y + to.y - from.y))
+    const x = Math.min(255.999, Math.max(0, p.x + by.x)), y = Math.min(255.999, Math.max(0, p.y + by.y))
     moveWearerQuietly(() => { avatar.position = { x, y, z: p.z } })
   }
   const beneath = world.primsBeneath(avatar.region, avatar.position, Math.max(avatar.position.z, ...alive.map(reached)))
@@ -724,14 +743,11 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   const tops = floors.map(reached)
   let top = Math.max(...tops)
   const highest = floors[tops.indexOf(top)]!
-  // A floor moved further down than its motion takes it since the avatar looked was lowered, and
+  // A floor moved further down than its motion took it since the avatar looked was lowered, and
   // the avatar falls as from a lowered floor.
-  const travel = Math.max(0, ...floors.map(f => {
-    const motion = keyframes(f)
-    return motion ? motion.sinking * (now - Math.max(ground.at, motion.started)) / 1000 : 0
-  }))
+  const travel = Math.max(0, ...floors.map(f => -carriedBy(f).z))
   if (avatar.position.z - top > travel + 1e-3 && !motion?.lift) {
-    grounds.set(avatar, { ...ground, keyframed: false, speed: 0, from: avatar.position, at: now })
+    grounds.set(avatar, { ...ground, keyframed: false, speed: 0, from: avatar.position })
     wake(world, avatar)
     return
   }
@@ -745,7 +761,7 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   if (!floors.some(f => keyframes(f)?.playing)) return leave(speed)
   const kept = floors.map((f, i) => placed(f.prim, tops[i]!, keyframes(f)?.rising ?? f.rising))
   if (held) kept.push(...support.prims.filter(key => !kept.some(f => f.prim.key === key)).flatMap(key => primOf(world, key) ?? []).map(prim => placed(prim, support.z, 0)))
-  grounds.set(avatar, { floors: kept, keyframed: true, speed, from: avatar.position, at: now })
+  grounds.set(avatar, { floors: kept, keyframed: true, speed, from: avatar.position })
   const carried = wake(world, avatar)
   // The avatar moves at the floor's speed from the moment it is carried, before its next frame.
   if (carried.carry !== speed) {
@@ -823,7 +839,20 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
   }
   if (phase === 'land' || phase === 'softLand' || phase === 'standUp') {
     const ms = phase === 'land' ? (motion.fellOff ? TOUCH_DOWN_MS : LANDING_MS) : phase === 'softLand' ? SOFT_LANDING_MS : STAND_UP_MS
-    if (elapsed(world, motion) < ms) return
+    // A floor gone from under a landing avatar drops it: "Landing" gives way to the drop, while a
+    // softer landing plays on as it falls.
+    if (phase === 'land' && motion.drop) {
+      enter(world, motion, 'idle')
+      setState(world, avatar, 'Standing')
+      return onFoot(world, avatar, motion, keys, pressed, dir, dt)
+    }
+    if (elapsed(world, motion) < ms) {
+      if (motion.drop) {
+        footstep(world, avatar, motion, { x: 0, y: 0, z: 0 }, dt)
+        motion.velocity = { x: 0, y: 0, z: motion.drop?.vz ?? 0 }
+      }
+      return
+    }
     if (phase === 'land' && motion.fellOff && !moving && !(keys.has('down') && !motion.downIgnored)) {
       enter(world, motion, 'landed')
       setFlags(avatar, AGENT_WALKING, 0)
@@ -847,7 +876,7 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
   const moving = !!(dir.x || dir.y)
   const drop = motion.drop
   // In the air the ground's states and flags give way to the fall's.
-  const airAfter = drop?.crouched ? CROUCHED_STRIDING_AFTER_MS : STRIDING_AFTER_MS
+  const airAfter = drop?.atRest ? AT_REST_STRIDING_AFTER_MS : STRIDING_AFTER_MS
   const aloft = !!drop && world.clock.now - drop.since >= airAfter
   const show = (state: AnimationState) => { if (!aloft) setState(world, avatar, state) }
   const flags = (on: number, off: number) => { if (!aloft) setFlags(avatar, on, off) }

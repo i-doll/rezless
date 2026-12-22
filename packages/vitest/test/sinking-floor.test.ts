@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { AGENT_CROUCHING, AGENT_IN_AIR, loadLinkset, World } from '../src/index.js'
-import type { Vector, WorldAvatar } from '../src/index.js'
+import { AGENT_CROUCHING, AGENT_FLYING, AGENT_IN_AIR, loadLinkset, STATUS_PHANTOM, World } from '../src/index.js'
+import type { Prim, Vector, WorldAvatar } from '../src/index.js'
 
 // https://wiki.secondlife.com/wiki/LlDie
 // https://wiki.secondlife.com/wiki/LlSetRegionPos
@@ -39,6 +39,16 @@ import type { Vector, WorldAvatar } from '../src/index.js'
 //   let a still avatar fall the 3 m, land on it and ride it down at -1 m/s. A 2 × 2 m box keyframed
 //   10 m across and 3 m down in 3 s carried a still avatar across and down with it. A walker on a box
 //   keyframed 0.5 m down in 5 s stepped up onto a fixed box beside it at the height it started at.
+//   Moved 50 m sideways with llSetRegionPos and keyframed 3 m down in 3 s in the same handler, the
+//   box let a still avatar fall straight down onto the box below.
+// - Lowered 0.5 m, as the whole box or as a child prim, the box let a still or stopped avatar down
+//   without "Striding" or AGENT_IN_AIR.
+// - An avatar teleported 4, 10 or 20 m above the box fell onto it and landed "Landing", "Soft
+//   Landing" or "Standing Up"; the box deleted itself with llDie 0.1 to 1.5 s after its
+//   collision_start. After "Landing" the avatar dropped as a standing one does, reading "Walking"
+//   and "Striding" by turns, then "Falling Down". "Soft Landing" and "Standing Up" played on as it
+//   fell; it read "Falling Down" if the landing ended first, and stood if it reached the box below
+//   before then.
 // - The box made phantom with llSetStatus, made 0.1 m thin with llSetScale, or, as a child prim,
 //   lowered 0.5 m with llSetLinkPrimitiveParamsFast: the avatar fell or stepped down onto what was
 //   then under it, still, stopped, turning, walking or crouching. Still and stopped, that held for one
@@ -176,6 +186,28 @@ describe('a floor that goes from under an avatar', () => {
     expect(f.avatar.position.z).toBeCloseTo(LOWER + STAND, 5)
   })
 
+  it('drops a still avatar straight down when its floor is moved 50 m sideways and keyframed down in one handler', async () => {
+    const f = await fixture('still', at(`
+    llSetPrimitiveParams([PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);
+    llSetRegionPos(llGetPos() + <0, 50, 0>);
+    llSetKeyframedMotion([<0, 0, -3>, 3.0], [KFM_DATA, KFM_TRANSLATION]);`))
+    f.world.advanceTime(4000)
+    expect(f.avatar.position).toEqual(expect.objectContaining({ x: 88, y: 100 }))
+    expect(f.avatar.position.z).toBeCloseTo(LOWER + STAND, 5)
+  })
+
+  it.each([['made phantom', (floor: Prim) => floor.setStatus(STATUS_PHANTOM, true), LOWER], ['made 0.1 m thin', (floor: Prim) => { floor.params.size = v(40, 40, 0.1) }, TOP - 0.2]] as const)(
+    'drops a still avatar when its floor is %s before the clock first moves', async (_what, change, to) => {
+      const world = new World()
+      world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
+      await box(world, 100, LOWER, 60)
+      const floor = await box(world, 100, TOP, 40)
+      const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'stander', position: v(100, 100, TOP + STAND) })
+      change(floor.prims[0]!)
+      world.advanceTime(6000)
+      expect(avatar.position.z).toBeCloseTo(to + STAND, 5)
+    })
+
   it('drops the avatar of the example onto the terrain when its object is removed', async () => {
     const f = await fixture('still', at(''), { noLower: true })
     f.linkset.remove()
@@ -209,6 +241,60 @@ describe('a floor that goes from under an avatar', () => {
   })
 })
 
+/** An avatar that falls `height` onto the upper box, 8 m above the lower one, and has just landed. */
+async function landed(height: number) {
+  const world = new World()
+  world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
+  await box(world, 100, LOWER, 60)
+  const floor = await box(world, 100, TOP, 40)
+  const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'faller', position: v(100, 100, TOP + STAND + height), info: AGENT_FLYING })
+  world.setFlying(avatar, false)
+  while (!/Landing|Standing Up/.test(state(world, avatar))) world.advanceTime(22)
+  return { world, avatar, floor }
+}
+
+describe('a floor that goes from under a landing avatar', () => {
+  it('drops an avatar landing "Landing" as it drops one standing', async () => {
+    const f = await landed(4)
+    expect(state(f.world, f.avatar)).toBe('Landing')
+    f.world.advanceTime(100)
+    f.floor.remove()
+    f.world.advanceTime(22)
+    expect(state(f.world, f.avatar)).toBe('Standing')
+    f.world.advanceTime(700)
+    expect(state(f.world, f.avatar)).toBe('Falling Down')
+    f.world.advanceTime(4000)
+    expect(f.avatar.position.z).toBeCloseTo(LOWER + STAND, 5)
+  })
+
+  it.each([300, 800])('keeps "Soft Landing" playing as the avatar falls when its floor goes %i ms into it', async (ms) => {
+    const f = await landed(10)
+    expect(state(f.world, f.avatar)).toBe('Soft Landing')
+    f.world.advanceTime(ms)
+    f.floor.remove()
+    f.world.advanceTime(400)
+    expect(state(f.world, f.avatar)).toBe('Soft Landing')
+    expect(f.avatar.position.z).toBeLessThan(TOP + STAND - 0.1)
+    f.world.advanceTime(1450 - ms - 400)
+    expect(state(f.world, f.avatar)).toBe('Falling Down')
+    f.world.advanceTime(4000)
+    expect(f.avatar.position.z).toBeCloseTo(LOWER + STAND, 5)
+  })
+
+  it.each([500, 1500])('keeps "Standing Up" playing as the avatar falls when its floor goes %i ms into it', async (ms) => {
+    const f = await landed(20)
+    expect(state(f.world, f.avatar)).toBe('Standing Up')
+    f.world.advanceTime(ms)
+    f.floor.remove()
+    f.world.advanceTime(600)
+    expect(state(f.world, f.avatar)).toBe('Standing Up')
+    expect(f.avatar.position.z).toBeLessThan(TOP + STAND - 0.5)
+    f.world.advanceTime(5000)
+    expect(state(f.world, f.avatar)).toBe('Standing')
+    expect(f.avatar.position.z).toBeCloseTo(LOWER + STAND, 5)
+  })
+})
+
 const lowerings: Array<[string, string, number]> = [
   ['5 m with llSetRegionPos', 'llSetRegionPos(llGetPos() - <0, 0, 5>);', 5],
   ['0.5 m with llSetRegionPos', 'llSetRegionPos(llGetPos() - <0, 0, 0.5>);', 0.5],
@@ -225,6 +311,16 @@ describe('a floor lowered under an avatar', () => {
       expect(f.avatar.position.z).toBeCloseTo(TOP - by + STAND, 4)
       expect(f.avatar.info & AGENT_IN_AIR).toBe(0)
     })
+
+  it.each(['still', 'stopped'] as const)('keeps a %s avatar on its feet all the way down 0.5 m', async (gait) => {
+    const f = await fixture(gait, at('llSetRegionPos(llGetPos() - <0, 0, 0.5>);'))
+    for (let t = 0; t < 2000; t += 22) {
+      f.world.advanceTime(22)
+      expect(state(f.world, f.avatar)).not.toBe('Striding')
+      expect(f.avatar.info & AGENT_IN_AIR).toBe(0)
+    }
+    expect(f.avatar.position.z).toBeCloseTo(TOP - 0.5 + STAND, 5)
+  })
 
   it('keeps a crouching avatar crouched all the way down 0.5 m', async () => {
     const f = await fixture('crouching', at('llSetRegionPos(llGetPos() - <0, 0, 0.5>);'))
