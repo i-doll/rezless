@@ -18,6 +18,7 @@ import { forgetDetaching, noteDetaching, urlsFitWearer } from './builtins/http.j
 import type { ChatType } from './runtime.js'
 import type { World, WorldAvatar } from './world.js'
 import { NULL_KEY, ZERO_VECTOR, type Rotation, type Vector } from './values/types.js'
+import { sameKey } from './builtins/helpers.js'
 import { conjugate, mulRotation, rotateVector } from './values/ops.js'
 import type { InventoryItem } from './inventory.js'
 import { holdRezzes, type RezFilter, type RezHold, type RezHoldOptions } from './rez-hold.js'
@@ -93,9 +94,10 @@ export interface TouchOptions {
   readonly hold?: number
   /**
    * Who clicked. Defaults to the owner. When that avatar is in the object's world, llDetectedPos,
-   * Rot and Vel read the avatar's position, rotation and velocity at the click, and at the release
-   * in touch_end; `pos`, `rot` and `vel` set here replace them for the whole click. Any other
-   * toucher reads zero for those not set.
+   * Rot, Vel, Type and Group read the avatar at the click, and at the release in touch_end; `pos`,
+   * `rot`, `vel`, `type` and `group` set here replace them for the whole click. Any other toucher
+   * reads zero for those not set. A click released while its avatar is logged off raises no
+   * touch_end, and its scripts keep getting `touch` until that avatar's next click.
    */
   readonly avatar?: Omit<DetectedEntry, 'linkNumber' | 'touchFace' | 'touchST' | 'touchUV' | 'touchPos' | 'touchNormal' | 'touchBinormal'>
 }
@@ -117,13 +119,18 @@ export interface RezRecord {
 
 const TOUCH_EVENTS = ['touch_start', 'touch', 'touch_end'] as const
 
+const TOUCHER_VALUES = ['pos', 'rot', 'vel', 'type', 'group'] as const
+type Toucher = Pick<DetectedEntry, typeof TOUCHER_VALUES[number]>
+
 /** A click pressed and not yet released. */
 interface PressedClick {
   readonly prim: Prim
   readonly by: string
   readonly detected: ReadonlyArray<DetectedEntry>
   /** The toucher values the test gave, which the whole click keeps. */
-  readonly given: Pick<DetectedEntry, 'pos' | 'rot' | 'vel'>
+  readonly given: Toucher
+  /** Whether the toucher was in the object's world at the press. */
+  readonly present: boolean
   readonly receivers: Script[]
   readonly clicks: Map<Script, HeldTouch>
   readonly at: number
@@ -1128,15 +1135,12 @@ export class Linkset {
     for (const s of new Set([...prim.scripts, ...root.scripts])) if (s.running && !s.waitsToStart && !s.rezHeld) s.start()
     const avatar = opts.avatar ?? { key: this.owner, name: '' }
     const by = avatar.key.toLowerCase()
-    const given = {
-      ...(avatar.pos && { pos: avatar.pos }),
-      ...(avatar.rot && { rot: avatar.rot }),
-      ...(avatar.vel && { vel: avatar.vel }),
-    }
+    const given = Object.fromEntries(TOUCHER_VALUES.filter((k) => avatar[k] !== undefined).map((k) => [k, avatar[k]])) as Toucher
+    const toucher = this.toucher(by)
     const detected: DetectedEntry[] = [
       {
         ...avatar,
-        ...this.toucher(by),
+        ...toucher,
         ...given,
         linkNumber: prim.linkNumber,
         touchFace: opts.face ?? 0,
@@ -1151,16 +1155,22 @@ export class Linkset {
     const clicks = new Map<Script, HeldTouch>()
     const firstAt = this.clock.now + firstTouchMs
     for (const s of receivers.filter(live)) clicks.set(s, pressFor(s, by, detected, firstAt))
-    return { prim, by, detected, given, receivers, clicks, at: this.clock.now }
+    return { prim, by, detected, given, present: toucher !== undefined, receivers, clicks, at: this.clock.now }
   }
 
   /** Release a pressed click and return the scripts it reached. */
-  private releaseClick({ prim, by, detected, given, receivers, clicks, at }: PressedClick): Script[] {
+  private releaseClick({ prim, by, detected, given, present, receivers, clicks, at }: PressedClick): Script[] {
     const held = this.clock.now > at
+    const toucher = this.toucher(by)
+    // In-world, a toucher who logged off holding the click raised no touch_end, and touch went on until that avatar's next click.
+    if (present && !toucher) {
+      for (const [s, click] of clicks) releaseFor(s, by, click, false, (d) => d)
+      return receivers
+    }
     // Releases follow the current pass routing and link number; newly reached scripts get only touch_end.
     // touch_end reads the toucher as it is at the release; the values the test gave stay.
-    const atRelease = { ...this.toucher(by), ...given }
-    const moved = (['pos', 'rot', 'vel'] as const).some((k) => !sameValue(atRelease[k], detected[0]![k]))
+    const atRelease = { ...toucher, ...given }
+    const moved = TOUCHER_VALUES.some((k) => !sameValue(atRelease[k], detected[0]![k]))
     const now = (d: ReadonlyArray<DetectedEntry>) =>
       held || moved || d.some((e) => e.linkNumber !== prim.linkNumber)
         ? d.map((e) => ({ ...e, ...atRelease, linkNumber: prim.linkNumber }))
@@ -1173,14 +1183,21 @@ export class Linkset {
     return [...receivers, ...late]
   }
 
-  /** What a touch detects of avatar `key` in this object's world now: position relative to this object's region, rotation and velocity. */
-  private toucher(key: string): Pick<DetectedEntry, 'pos' | 'rot' | 'vel'> {
+  /**
+   * What a touch detects of avatar `key` in this object's world now: position relative to this
+   * object's region, rotation, velocity, type and whether its active group is this object's group.
+   */
+  private toucher(key: string): Toucher | undefined {
     const avatar = this.world?.avatars.find((a) => a.key.toLowerCase() === key)
-    if (!avatar) return {}
+    if (!avatar) return undefined
     const from = this.world!.corner(avatar.region)
     const to = this.world!.corner(this.region)
     const pos = { x: from.x + avatar.position.x - to.x, y: from.y + avatar.position.y - to.y, z: avatar.position.z }
-    return { pos, rot: { ...avatar.rotation }, vel: { ...avatar.velocity } }
+    // In-world, an avatar seated on an object read AGENT | PASSIVE, and one on the ground or anywhere else AGENT | ACTIVE.
+    const type = avatar.sittingOn ? 5 : 3
+    // In-world, a worn object took its wearer's active group.
+    const group = (this.attachment && this.wearer?.group) || (this.world!.sensorProperties.get(this)?.group ?? NULL_KEY)
+    return { pos, rot: { ...avatar.rotation }, vel: { ...avatar.velocity }, type, group: Number(sameKey(avatar.group, group)) }
   }
 
   private globalPosition(prim: Prim): Vector {
@@ -1261,8 +1278,8 @@ export class Linkset {
   }
 }
 
-const sameValue = (a: object | undefined, b: object | undefined) =>
-  a === b || !!a && !!b && Object.entries(a).every(([k, v]) => (b as Record<string, unknown>)[k] === v)
+const sameValue = (a: object | number | undefined, b: object | number | undefined) =>
+  a === b || typeof a === 'object' && typeof b === 'object' && Object.entries(a).every(([k, v]) => (b as Record<string, unknown>)[k] === v)
 
 function distanceSquared(a: Vector, b: Vector): number {
   return (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2

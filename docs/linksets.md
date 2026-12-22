@@ -52,12 +52,20 @@ linkset.touch(2, { face: 0, st: { x: 0.5, y: 0.5, z: 0 }, hold: 1_500, avatar: {
                                         //   `binormal` set the other llDetectedTouch* values.
                                         //   When the clicking avatar (the owner if `avatar` is
                                         //   left out) is in the object's World, llDetectedPos,
-                                        //   Rot and Vel read it as it was at the click, and in
-                                        //   touch_end at the release; `pos`, `rot` or `vel` in
-                                        //   `avatar` replace them for the whole click
+                                        //   Rot, Vel, Type and Group read it as it was at the
+                                        //   click, and in touch_end at the release; `pos`, `rot`,
+                                        //   `vel`, `type` or `group` in `avatar` replace them for
+                                        //   the whole click. Type is 5 while the avatar sits on an
+                                        //   object and 3 otherwise. Group is 1 when the avatar's
+                                        //   active group is the object's (from
+                                        //   `world.sensorProperties`, or the wearer's active group
+                                        //   for a worn object), also when neither has one
 linkset.press(2, { avatar: { key: 'k', name: 'Alice' } })
 linkset.release({ key: 'k' })           // hold a click until its release, to overlap avatars'
-                                        //   clicks in any order; advance time to run the events
+                                        //   clicks in any order; advance time to run the events.
+                                        //   A click released while its avatar is logged off
+                                        //   raises no touch_end: its scripts keep getting `touch`
+                                        //   until that avatar's next click
 linkset.linkedMessages                  // [{ target, num, str, id, time }]: every llMessageLinked across the linkset; time is virtual ms
 linkset.clearLinkedMessages()
 linkset.clock.now                       // current virtual time in ms
