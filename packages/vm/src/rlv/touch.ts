@@ -160,11 +160,7 @@ export function attemptAvatarTouch(world: World, avatar: WorldAvatar, prim: Prim
   const permission = checkAvatarTouch(world, avatar, prim, options)
   const record = logs.append(avatar, { ...permission, action: 'touch', target: prim.key,
     status: permission.status === 'allowed' ? 'touched' : permission.status })
-  if (record.status === 'touched') {
-    const from = world.corner(avatar.region), to = world.corner(prim.linkset!.region)
-    const pos = { x: from.x + avatar.position.x - to.x, y: from.y + avatar.position.y - to.y, z: avatar.position.z }
-    prim.linkset!.touch(prim.linkNumber, { ...options, avatar: { key: avatar.key, name: avatar.name, pos } })
-  }
+  if (record.status === 'touched') prim.linkset!.touch(prim.linkNumber, { ...options, avatar: { key: avatar.key, name: avatar.name } })
   return record
 }
 
