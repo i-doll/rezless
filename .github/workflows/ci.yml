@@ -13,8 +13,10 @@ on:
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
+# Each push to main gets its own group, so a later push never cancels it:
+# pull requests are compared with every main commit's projections artifact.
 concurrency:
-  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:

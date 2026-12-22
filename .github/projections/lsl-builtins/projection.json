@@ -24,6 +24,6 @@
       ".github/projections/lsl-builtins/renderer/src",
       ".github/projections/lsl-builtins/renderer/package.json"
     ],
-    "bundle": ".github/projections/lsl-builtins/renderer/dist"
+    "source": ".github/projections/lsl-builtins/renderer"
   }
 }

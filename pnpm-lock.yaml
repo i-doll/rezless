@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      '@githubnext/projections-sdk':
+        specifier: https://github.com/githubnext/projections/releases/download/v0.11.0/githubnext-projections-sdk-0.11.0.tgz
+        version: https://github.com/githubnext/projections/releases/download/v0.11.0/githubnext-projections-sdk-0.11.0.tgz(typescript@7.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16)(yaml@2.9.1))
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -538,6 +541,29 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@githubnext/projections-sdk@https://github.com/githubnext/projections/releases/download/v0.11.0/githubnext-projections-sdk-0.11.0.tgz':
+    resolution: {integrity: sha512-dZkat8xjm5tX/oPOuov8QxrINg5EYF6CYyKia2VUVmb2wcb3rMfPHq5o/1vebB3ATYSvrc/Fx7avj8zxMjRRLQ==, tarball: https://github.com/githubnext/projections/releases/download/v0.11.0/githubnext-projections-sdk-0.11.0.tgz}
+    version: 0.11.0
+    engines: {node: '>=22.12.0'}
+    hasBin: true
+    peerDependencies:
+      '@playwright/test': ^1.55.0
+      react: ^19.1.0
+      react-dom: ^19.1.0
+      typescript: '>=5.0.0'
+      vite: ^7.1.0
+    peerDependenciesMeta:
+      '@playwright/test':
+        optional: true
+      react:
+        optional: true
+      react-dom:
+        optional: true
+      typescript:
+        optional: true
+      vite:
+        optional: true
+
   '@jridgewell/resolve-uri@3.1.3':
     resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
     engines: {node: '>=6.0.0'}
@@ -965,6 +991,9 @@ packages:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
 
+  elkjs@0.12.2:
+    resolution: {integrity: sha512-YC42gyUwsOeKWB/EVTr1abEnNhDEoz+qeLshCBufNW0qrJPcxk+/s1lih4Sbke4BOgjficJGvJ2D9jL/QTC/ew==}
+
   es-module-lexer@2.3.2:
     resolution: {integrity: sha512-poHGpORABojJJucnV9KbOavETW8lBVnphkW77ER5/BQ5Fz7oXSoCNek7IH3vR5nRjdsEz926ibFYX8KtLQmdyw==}
 
@@ -1071,6 +1100,9 @@ packages:
     resolution: {integrity: sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==}
     engines: {node: '>= 12.0.0'}
 
+  lucide@1.95.0:
+    resolution: {integrity: sha512-8vln9Il6HStAjIqZFLMYrnFtMxL3U9QLh4jPqIIYbSVtohFyLnK8vN/x0JiTkWHzvyF4UkDVG5DZMt3zb/omAQ==}
+
   magic-string@1.5.1:
     resolution: {integrity: sha512-moag5MKy0yEu7j9XCuhob2sKCCnflNEAS3hIDi1Pra8zmU+V+A2rLXYzIvibdYWyAXW6ZPhYBMcgGsweR+uEWA==}
 
@@ -1104,6 +1136,10 @@ packages:
         optional: true
       vite-plus:
         optional: true
+
+  perfect-arrows@0.3.7:
+    resolution: {integrity: sha512-wEN2gerTPVWl3yqoFEF8OeGbg3aRe2sxNUi9rnyYrCsL4JcI6K2tBDezRtqVrYG0BNtsWLdYiiTrYm+X//8yLQ==}
+    engines: {node: '>=10'}
 
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
@@ -1148,6 +1184,9 @@ packages:
     resolution: {integrity: sha512-AdAQF29QXfohymtFo7DAJVTfkiWrfPNVxlfs0vrS9Sly/FZfPBJRG308k51LNHY6lxPCdjIlxKwCGVY2kyqmKA==}
     engines: {node: '>=18.0.0'}
     hasBin: true
+
+  typebox@1.4.12:
+    resolution: {integrity: sha512-zHVc+dPJxfHkGwU5A04vR4cVxp2VYfsKGoio2ULDfQqj3/gFqk+ywQC2LGwF9r3IRdjxdb8irqf5KT2p3vOcWA==}
 
   typescript@6.0.3:
     resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
@@ -1350,6 +1389,16 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@githubnext/projections-sdk@https://github.com/githubnext/projections/releases/download/v0.11.0/githubnext-projections-sdk-0.11.0.tgz(typescript@7.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16)(yaml@2.9.1))':
+    dependencies:
+      elkjs: 0.12.2
+      lucide: 1.95.0
+      perfect-arrows: 0.3.7
+      typebox: 1.4.12
+    optionalDependencies:
+      typescript: 7.1.2
+      vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16)(yaml@2.9.1)
 
   '@jridgewell/resolve-uri@3.1.3': {}
 
@@ -1592,6 +1641,8 @@ snapshots:
 
   detect-libc@2.1.2: {}
 
+  elkjs@0.12.2: {}
+
   es-module-lexer@2.3.2: {}
 
   esbuild@0.28.2:
@@ -1687,6 +1738,8 @@ snapshots:
       lightningcss-win32-arm64-msvc: 1.33.0
       lightningcss-win32-x64-msvc: 1.33.0
 
+  lucide@1.95.0: {}
+
   magic-string@1.5.1:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -1725,6 +1778,8 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.98.0
       '@oxlint/binding-win32-ia32-msvc': 1.98.0
       '@oxlint/binding-win32-x64-msvc': 1.98.0
+
+  perfect-arrows@0.3.7: {}
 
   picocolors@1.1.1: {}
 
@@ -1778,6 +1833,8 @@ snapshots:
       esbuild: 0.28.2
     optionalDependencies:
       fsevents: 2.3.3
+
+  typebox@1.4.12: {}
 
   typescript@6.0.3: {}
 

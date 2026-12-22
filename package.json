@@ -27,6 +27,7 @@
     "lint:fix": "oxlint --fix"
   },
   "devDependencies": {
+    "@githubnext/projections-sdk": "https://github.com/githubnext/projections/releases/download/v0.11.0/githubnext-projections-sdk-0.11.0.tgz",
     "@types/node": "^26.6.12",
     "@typescript/typescript6": "^6.0.2",
     "@vitest/coverage-v8": "^5.1.2",

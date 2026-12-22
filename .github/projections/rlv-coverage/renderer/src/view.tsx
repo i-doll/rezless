@@ -9,7 +9,7 @@ const field = (key: string) => (entity: Entity) => {
 }
 
 const columns: DataTableColumn<Entity>[] = [
-  {id: 'form', label: 'Command form', value: entity => entity.label, font: 'code'},
+  {id: 'form', label: 'Command form', value: entity => entity.label, font: 'code', wrap: true},
   {id: 'contract', label: 'Contract', value: field('contract'), font: 'code'},
   {id: 'kokua', label: 'Kokua RLV', value: field('kokua')},
   {id: 'rlva', label: 'Firestorm RLVa', value: field('rlva')},
