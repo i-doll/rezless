@@ -171,14 +171,18 @@ function coastAlong(world: World, avatar: WorldAvatar, p: Vector, to: Vector, sp
   const length = Math.hypot(to.x - p.x, to.y - p.y)
   if (!length) return 0
   const dir = { x: (to.x - p.x) / length, y: (to.y - p.y) / length }
-  let d = 0, level = 0, z = p.z
+  let d = 0, level = 0, z = p.z, rise = 0, stepped = false
   for (let t = FRAME_MS / 2; t < STOP_MS; t += FRAME_MS) {
     const step = speed * (1 - t / STOP_MS) * FRAME_MS / 1000
+    level += step
+    if (stepped) continue
     // As a step does, it reads the slope just ahead of the feet.
     const ahead = climbPace(world, avatar, { x: p.x + dir.x * (d + 0.01), y: p.y + dir.y * (d + 0.01), z }, dir)
+    // A coasting avatar doesn't go up a step, so the coast ends at its foot.
+    if (ahead.z - z > (step + 0.01) * Math.max(rise, ahead.rise) + 1e-3) { stepped = true; continue }
     d += step * ahead.pace
     z = ahead.z
-    level += step
+    rise = ahead.rise
   }
   return coast * d / level
 }

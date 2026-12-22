@@ -331,6 +331,19 @@ describe('stepping onto a box', () => {
     expect(after.at(-1)!.anim).toBe('Standing')
   })
 
+  it('walks a walkAvatar onto a box to a goal just past its edge', async () => {
+    const f = await fixture()
+    await box(f.world, v(FOOT + 1.5, 100, FLOOR + 0.375), v(3, 3, 0.75))
+    const goal = v(FOOT + 0.3, 100, 0)
+    const walk = f.world.walkAvatar(f.avatar, goal)
+    f.world.advanceTime(6000)
+    await walk
+    // Letting go partway up would drop it back, so it holds forward until it is up and then coasts.
+    expect(f.avatar.position.z).toBeCloseTo(FLOOR + 0.75 + STAND, 5)
+    expect(f.avatar.position.x).toBeGreaterThan(goal.x)
+    expect(f.avatar.position.x - goal.x).toBeLessThan(3.2 * 0.42 / 2)
+  })
+
   // Being stopped by the side isn't modelled: the avatar walks on through the box.
   it.each([[0.78, 'walk'], [0.8, 'run']] as const)('does not step onto a %f m box (%s)', async (height, gait) => {
     const f = await fixture()
