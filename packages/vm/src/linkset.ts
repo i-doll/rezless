@@ -1245,6 +1245,7 @@ export class Linkset {
    * back; tests run those with advanceTime.
    */
   settle(scripts: ReadonlyArray<Script>): void {
+    this.clock.ran()
     const pending = this.clock.pendingEvents()
     // An event a handler raised waits for a later frame: the call doesn't wait for it.
     // A script a rez hold keeps from starting runs nothing until the release.

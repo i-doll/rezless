@@ -690,9 +690,9 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
     }
     const falling = motion.drop?.vz ?? 0
     enter(world, motion, 'jump')
-    // A jump from the terrain or a solid object, partway up a step or from a fall off one, lands on what is under it;
-    // one from anything else lands back at its height. A jump while falling adds to the fall's speed.
-    motion.floor = falling || motion.lift > 0 || Math.abs(avatar.position.z - world.floorHeight(avatar.region, avatar.position)) < 0.05 ? null : avatar.position.z
+    // A jump from the terrain or a solid object, partway up a step, pushed up by a floor or from a fall off one, lands
+    // on what is under it; one from anything else lands back at its height. A jump while falling adds to the fall's speed.
+    motion.floor = falling || motion.lift > 0 || motion.lag > 0 || Math.abs(avatar.position.z - world.floorHeight(avatar.region, avatar.position)) < 0.05 ? null : avatar.position.z
     motion.lift = 0
     // A jump up an object's surface leaves at the climb's slowed pace.
     motion.velocity = { x: motion.velocity.x * motion.lastPace, y: motion.velocity.y * motion.lastPace, z: falling + JUMP_SPEED }

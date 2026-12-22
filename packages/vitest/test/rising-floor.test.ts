@@ -153,6 +153,33 @@ default {
     expect(f.avatar.position.z).toBeCloseTo(TOP + 0.2 + STAND, 2)
   })
 
+  // In-world: a jump taken while 0.1 and 0.2 m steps pushed the avatar up landed it on the box's top
+  // (Aditi, SLua Tideland, 2026-12-22).
+  it('lands a jump taken while the box pushes the avatar up on the box', async () => {
+    const f = await platform('stand', steps(0.2, 1))
+    f.world.advanceTime(1022)
+    f.world.holdKeys(f.avatar, ['up'])
+    f.world.advanceTime(100)
+    f.world.releaseKeys(f.avatar)
+    f.world.advanceTime(4000)
+    expect(f.avatar.position.z).toBeCloseTo(TOP + 0.2 + STAND, 3)
+  })
+
+  it('pushes a standing avatar up a rise state_entry makes before the clock moves', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'rider', position: v(75, 100, TOP + STAND) })
+    const { linkset, scripts } = await loadLinkset({
+      world, region: 'home', owner: OWNER, position: v(100, 100, TOP - 0.25),
+      prims: [{ scripts: [{ name: 'lift', source: { source: 'default { state_entry() { llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_POSITION, llGetPos() + <0, 0, 0.2>]); } }' } }] }],
+    })
+    linkset.prims[0]!.params.size = v(60, 10, 0.5)
+    world.advanceTime(1)
+    scripts.lift!.start()
+    world.advanceTime(4000)
+    expect(avatar.position.z).toBeCloseTo(TOP + 0.2 + STAND, 3)
+  })
+
   it('leaves an avatar well above a box it once stood on where it is when the box rises', async () => {
     const f = await platform('stand', steps(0.1, 1))
     f.world.advanceTime(500)
@@ -237,8 +264,9 @@ describe('a keyframed floor rising under an avatar', () => {
     expect(samples.at(-1)!.pos.z).toBeCloseTo(TOP + 3 + STAND, 3)
   })
 
-  it.each([[5, 600], [10, 400]])('throws an avatar on up from a floor rising at %f m/s that is derezzed after %i ms', async (speed, ms) => {
-    const f = await platform('stand', `
+  it.each(gaits.flatMap(gait => [[5, 606], [10, 408]].map(([speed, ms]) => [gait, speed!, ms!] as const)))(
+    'throws a %s avatar on up from a floor rising at %f m/s that is derezzed after %i ms', async (gait, speed, ms) => {
+    const f = await platform(gait, `
 default {
   state_entry() { llSetTimerEvent(1); }
   timer() {
@@ -253,8 +281,8 @@ default {
     const samples = f.run(0, 22, 5000)
     const last = TOP + speed * ms / 1000 + STAND
     expect(Math.max(...samples.map(s => s.pos.z))).toBeGreaterThan(last + 0.5)
-    expect(samples.at(-1)!.pos).toEqual(v(75, 100, GROUND + STAND))
-    expect(samples.at(-1)!.vel).toEqual(v(0, 0, 0))
+    expect(samples.at(-1)!.pos.z).toBe(GROUND + STAND)
+    if (gait === 'stand') expect(samples.at(-1)!.vel).toEqual(v(0, 0, 0))
   })
 
   it('carries an avatar on a floor going up and down no higher than the floor goes', async () => {

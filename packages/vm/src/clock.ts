@@ -496,7 +496,7 @@ export class LinksetClock {
 
   /**
    * Runs after the onAdvance updates, so it sees where they left things at the new time, and again
-   * after each event or wake the drain runs.
+   * after each handler a script runs.
    */
   onAdvanced(update: (now: number) => void) {
     this.lateListeners.add(update)
