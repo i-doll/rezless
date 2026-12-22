@@ -496,6 +496,11 @@ describe('an avatar a keyframed floor carries, in further ways', () => {
     llSetPrimitiveParams([PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);
     llSetKeyframedMotion([<0, 0, 20>, 2.0], [KFM_DATA, KFM_TRANSLATION]); llSleep(0.5); ${stop} } }`
 
+  // In-world: a box keyframed 10 m up in 1 s under a standing avatar, stopped after 0.55 s with
+  // KFM_CMD_STOP or cleared with llSetKeyframedMotion([], []), twice each -> the same both ways: the
+  // box stopped where it was, the avatar went on up from 10 m/s (8 m/s 0.1 s later), rose about
+  // 3.2 m, read "Falling Down" and landed back on the box 1.5 s after the stop (Aditi, SLua
+  // Tideland, 2026-12-22).
   it.each([['KFM_CMD_STOP', 'llSetKeyframedMotion([], [KFM_COMMAND, KFM_CMD_STOP]);'], ['an empty list', 'llSetKeyframedMotion([], []);']])(
     'throws an avatar on up when a fast rise is stopped with %s', async (_how, stop) => {
       const f = await platform('stand', sleeping(stop))
