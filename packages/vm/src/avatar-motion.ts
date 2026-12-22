@@ -235,6 +235,8 @@ interface Ground {
   readonly keyframed: boolean
   readonly speed: number
   readonly from: Vector
+  /** When the avatar looked. */
+  readonly at: number
   /** Whether a prim's move recorded these floors since the avatar last looked; a found floor stays recorded until it looks again. */
   noted?: boolean
 }
@@ -594,7 +596,7 @@ function lookDown(world: World, avatar: WorldAvatar) {
   const floors = prims.map(placed)
   const carried = keyframed(floors)
   grounds.set(avatar, {
-    floors, top: floor.z, keyframed: carried, speed: carried && known ? before!.speed : 0, from: p,
+    floors, top: floor.z, keyframed: carried, speed: carried && known ? before!.speed : 0, from: p, at: world.clock.now,
   })
 }
 
@@ -672,6 +674,14 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   const top = floors.length ? ground.top + rose(floors) : ground.top
   const standsOnIt = () => world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH).prims
     .some(key => floors.some(f => f.prim.key === key))
+  // A floor moved further down than its motion takes it since the avatar looked was lowered, and
+  // the avatar falls as from a lowered floor.
+  const travel = (motionOfFloor?.sinking ?? 0) * (now - Math.max(ground.at, motionOfFloor?.started ?? ground.at)) / 1000
+  if (avatar.position.z - top > travel + 1e-3 && !motion?.lift) {
+    grounds.set(avatar, { ...ground, keyframed: false, speed: 0, from: avatar.position, at: now })
+    wake(world, avatar)
+    return
+  }
   // Motion carries the avatar down with it too, to where its last frame leaves the floor, while it
   // stands on it and isn't stepping up off it.
   const down = top < avatar.position.z && (playing || motionOfFloor?.placedAt === now) && !motion?.lift && standsOnIt()
@@ -696,7 +706,7 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
     return
   }
   grounds.set(avatar, {
-    floors: floors.map(f => placed(f.prim)), top, keyframed: true, speed, from: avatar.position,
+    floors: floors.map(f => placed(f.prim)), top, keyframed: true, speed, from: avatar.position, at: now,
   })
   const carried = wake(world, avatar)
   // The avatar moves at the floor's speed from the moment it is carried, before its next frame.

@@ -283,6 +283,20 @@ describe('a floor keyframed down that goes from under an avatar', () => {
   })
 })
 
+describe('a floor lowered and then keyframed down', () => {
+  it('drops an avatar onto it rather than carrying it down the jump', async () => {
+    const f = await fixture('still', at(`
+    llSetPrimitiveParams([PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);
+    llSetRegionPos(llGetPos() - <0, 0, 5>);
+    llSetKeyframedMotion([<0, 0, -3>, 3.0], [KFM_DATA, KFM_TRANSLATION]);`), { noLower: true })
+    while (f.floor.regionPosition().z > TOP - 1) f.world.advanceTime(1)
+    f.world.advanceTime(1)
+    expect(f.avatar.position.z).toBeGreaterThan(TOP + STAND - 0.01)
+    f.world.advanceTime(6000)
+    expect(f.avatar.position.z).toBeCloseTo(TOP - 8 + STAND, 3)
+  })
+})
+
 describe('a walker leaving a floor keyframed down', () => {
   it('steps up onto a box beside it that the floor sinks below', async () => {
     const f = await fixture('still', at(`

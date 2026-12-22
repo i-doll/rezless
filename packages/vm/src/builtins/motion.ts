@@ -457,6 +457,14 @@ export class KeyframedMotion {
   /** A restored object's first cycle runs relative to its new rez pose. */
   private restored: { segments: Segment[]; anchor?: Transform } | undefined
 
+  /** The fastest the motion takes the prim down, in m/s. */
+  get sinking(): number {
+    return Math.max(0, ...[...this.restored?.segments ?? [], ...this.segments].map(s => (s.from.position.z - s.to.position.z) / s.duration * 1000))
+  }
+
+  /** When the motion last started or resumed. */
+  get started(): number { return this.startedAt }
+
   constructor(private readonly prim: Prim, private readonly clock: LinksetClock,
     private readonly frames: readonly Frame[], private readonly mode: number) {
     this.startedAt=clock.now
