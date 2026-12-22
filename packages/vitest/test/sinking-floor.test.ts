@@ -196,6 +196,19 @@ describe('a floor that goes from under an avatar', () => {
     expect(f.avatar.position.z).toBeCloseTo(LOWER + STAND, 5)
   })
 
+  it('drops a still avatar when its keyframed floor is paused, moved 50 m sideways and resumed', async () => {
+    const f = await fixture('still', at(`
+    llSetPrimitiveParams([PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);
+    llSetKeyframedMotion([<10, 0, 0>, 10.0], [KFM_DATA, KFM_TRANSLATION]);
+    llSleep(1.0);
+    llSetKeyframedMotion([], [KFM_COMMAND, KFM_CMD_PAUSE]);
+    llSetRegionPos(llGetPos() + <0, 50, 0>);
+    llSetKeyframedMotion([], [KFM_COMMAND, KFM_CMD_PLAY]);`))
+    f.world.advanceTime(5000)
+    expect(f.avatar.position.y).toBeCloseTo(100, 5)
+    expect(f.avatar.position.z).toBeCloseTo(LOWER + STAND, 5)
+  })
+
   it.each([['made phantom', (floor: Prim) => floor.setStatus(STATUS_PHANTOM, true), LOWER], ['made 0.1 m thin', (floor: Prim) => { floor.params.size = v(40, 40, 0.1) }, TOP - 0.2]] as const)(
     'drops a still avatar when its floor is %s before the clock first moves', async (_what, change, to) => {
       const world = new World()
@@ -410,6 +423,37 @@ describe('a floor keyframed down under an avatar', () => {
     world.advanceTime(CHANGE_MS + 6000)
     expect(avatar.position.x).toBeCloseTo(110, 3)
     expect(avatar.position.z).toBeCloseTo(TOP - 3 + STAND, 3)
+  })
+
+  // In-world the 2 m box carried across and down sent moving_start as it started and moving_end
+  // once it stopped; llGetVel was logged only vertically, reading the box's -1 m/s.
+  it('gives an avatar carried across the floor\'s speed and tells worn objects it moves', async () => {
+    const f = await fixture('still', keyframed('<10, 0, 0>', 4), { noLower: true })
+    const got = await wornLog(f)
+    f.world.advanceTime(1000)
+    expect(f.avatar.position.x).toBeGreaterThan(89)
+    expect(f.avatar.velocity.x).toBeCloseTo(2.5, 5)
+    expect(f.avatar.velocity.z).toBe(0)
+    expect(got().filter(g => typeof g === 'string')).toEqual(['ms'])
+    f.world.advanceTime(5000)
+    expect(f.avatar.velocity.x).toBe(0)
+    expect(got().filter(g => typeof g === 'string').slice(0, 2)).toEqual(['ms', 'me'])
+  })
+
+  it('carries an avatar across at its height past a fixed box that is too high to step onto', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'stander', position: v(100, 100, TOP + STAND) })
+    const { linkset, scripts } = await loadLinkset({
+      world, region: 'home', owner: OWNER, position: v(100, 100, TOP - 0.25),
+      prims: [{ scripts: [{ name: 'change', source: { source: keyframed('<20, 0, 0>', 10) } }] }],
+    })
+    linkset.prims[0]!.params.size = v(2, 2, 0.5)
+    scripts.change!.start()
+    await box(world, 112, TOP + 1, 6)
+    world.advanceTime(CHANGE_MS + 6000)
+    expect(avatar.position.x).toBeCloseTo(linkset.prims[0]!.regionPosition().x, 3)
+    expect(avatar.position.z).toBeCloseTo(TOP + STAND, 3)
   })
 
   it('lets a walker step up onto a box beside it that the floor sinks below', async () => {

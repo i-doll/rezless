@@ -440,6 +440,8 @@ export class KeyframedMotion {
   playing = true
   /** The vertical speed of the stretch the motion last placed the prim on, in m/s, and when. */
   rising = 0
+  /** The horizontal velocity of that stretch, in m/s. */
+  across = { x: 0, y: 0 }
   placedAt = -Infinity
   /** How far the motion has moved the prim in all, leaving out moves made to it by other means. */
   carried: Vector = { x: 0, y: 0, z: 0 }
@@ -615,6 +617,7 @@ export class KeyframedMotion {
       if (elapsed>s.duration && i<segments.length-1) { elapsed-=s.duration;continue }
       const t=Math.min(1,elapsed/s.duration)
       this.rising=(s.to.position.z-s.from.position.z)/s.duration*1000
+      this.across={ x:(s.to.position.x-s.from.position.x)/s.duration*1000,y:(s.to.position.y-s.from.position.y)/s.duration*1000 }
       this.placedAt=now
       const next=approach(s.from.position,s.to.position,t), was=this.placed ?? segments[0]!.from.position
       this.carried={ x:this.carried.x+next.x-was.x,y:this.carried.y+next.y-was.y,z:this.carried.z+next.z-was.z }
@@ -656,6 +659,8 @@ export class KeyframedMotion {
         this.restored.segments=this.shift(this.restored.segments,this.held)
         delete this.restored.anchor
       } else this.segments=this.shift(this.segments,this.held)
+      // Its travel counts on from where it resumes, leaving out any move made while it was paused.
+      this.placed={ ...this.prim.params.position }
       this.startedAt=this.clock.now
       this.playing=true
       this.observe()
