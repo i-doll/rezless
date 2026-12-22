@@ -674,7 +674,13 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   grounds.set(avatar, {
     floors: floors.map(f => placed(f.prim)), top, keyframed: true, speed, from: avatar.position,
   })
-  wake(world, avatar)
+  const carried = wake(world, avatar)
+  // The avatar moves at the floor's speed from the moment it is carried, before its next frame.
+  if (carried.carry !== speed) {
+    carried.carry = speed
+    avatar.velocity = { ...avatar.velocity, z: carried.velocity.z + speed }
+    settle(world, avatar, carried)
+  }
 }
 
 function elapsed(world: World, motion: Motion): number {

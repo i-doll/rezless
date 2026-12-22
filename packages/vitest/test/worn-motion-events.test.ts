@@ -188,6 +188,18 @@ describe('moving events in worn objects', () => {
     close(f.avatar.position, 116, 50, Math.fround(AT.z), 5)
   })
 
+  it('leaves moving_end queued at the end of an advance for a move target a ground sit cuts short', async () => {
+    const f = await worn({ root: 'llMoveToTarget(llGetPos() + <0, 2, 0>, 1.0);' })
+    f.run('root')
+    f.chest.advanceTime(200)
+    expect(f.seen()).toEqual(all(['ms']))
+    f.world.sitAvatarOnGround(f.avatar)
+    f.chest.advanceTime(100)
+    expect(f.seen()).toEqual(all(['ms']))
+    f.chest.advanceTime(1000)
+    expect(f.seen()).toEqual(all(['ms', 'me']))
+  })
+
   it('keeps one move going when something else moves the wearer on its way', async () => {
     const f = await worn({ root: 'llMoveToTarget(llGetPos() + <0, 2, 0>, 0.3);' })
     f.run('root')
