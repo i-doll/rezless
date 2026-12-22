@@ -618,9 +618,11 @@ export class Linkset {
     for (const source of this.prims) {
       const prim = copy.addPrim(new Prim({ name: source.name }))
       for (const [name, value] of Object.entries(source)) {
-        if (['key', 'linkset', 'linkNumber', 'createdAt', 'rezzedAt', 'scripts', 'inventory', 'keyframedMotion', 'scriptedCameras'].includes(name)) continue
+        if (['key', 'linkset', 'linkNumber', 'createdAt', 'rezzedAt', 'scripts', 'inventory', 'keyframedMotion', 'scriptedCameras', 'params'].includes(name)) continue
         Object.assign(prim, { [name]: structuredClone(value) })
       }
+      // The copy's own params keep the prim's watch on its moves.
+      Object.assign(prim.params, structuredClone(source.params))
       prim.createdAt = source.createdAt + (this.clock.startUnixTime - copy.clock.startUnixTime) * 1000
       // A prim keeps its maker when another avatar gets the copy; an object in a prim's contents has no owner yet.
       if (this.owner !== NULL_KEY && copy.owner !== this.owner) prim.madeBy ??= source.creator

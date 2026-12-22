@@ -205,6 +205,21 @@ default {
     expect(newcomer.position.z).toBeCloseTo(TOP + 0.4 + STAND, 3)
   })
 
+  it('pushes a standing avatar up a copy of a box rezzed under it', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
+    const { linkset } = await loadLinkset({
+      owner: OWNER, position: v(100, 100, TOP - 0.25), prims: [{ scripts: [{ name: 'lift', source: { source: once } }] }],
+    })
+    linkset.prims[0]!.params.size = v(60, 10, 0.5)
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'rider', position: v(75, 100, TOP + STAND) })
+    world.advanceTime(100)
+    const copy = linkset.copy({ world, region: 'home', owner: OWNER })
+    copy.prims[0]!.scripts[0]!.start()
+    world.advanceTime(4000)
+    expect(avatar.position.z).toBeCloseTo(TOP + 0.2 + STAND, 3)
+  })
+
   it('pushes a standing avatar up a box the test raises directly', async () => {
     const f = await platform('stand', 'default { state_entry() { } }')
     f.world.advanceTime(100)
