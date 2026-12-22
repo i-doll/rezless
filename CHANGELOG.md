@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.23.0](https://github.com/i-doll/rezless/compare/v0.22.0...v0.23.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **vm:** An avatar standing on an object that rises now rises with it instead of keeping its height. A walker on an object that steps up faster than about 1 m/s now lags behind and falls through it once the object's top is more than about 0.3 m above its centre, instead of being lifted onto it each frame. Keyframed motion carries an avatar on the object at its height, and the avatar goes on up at the object's speed when the motion stops or the object is derezzed. A child prim moved up in steps lifts a walking or turning avatar and passes through one standing still. Worn objects hear moving_start when a rising object starts to carry or push their wearer, and moving_end once the wearer comes to rest.
+* **vm:** An avatar walking, running or crouch-walking up an object's surface goes slower the steeper it is (walking about 2.5 m/s across a 30° surface and 0.35 m/s across a 75° one, running about 3.9 and 0.5 m/s) instead of keeping its level-ground speed across, and a jump while climbing leaves at that slower speed. Running up a surface 40° or steeper reads "Walking". It climbs surfaces up to 80° steep walking, 84° running and 70° crouch-walking instead of a limit that depended on speed and frame length, and steps up onto an object's top up to 0.75 m above its feet, rising in place at 2 m/s, instead of about 0.17 m walking and 0.2 m running. `walkAvatar` to a goal just past the edge of a step may now stop at the foot of the step, or go past the goal, by up to about 0.34 m walking.
+* **vm:** `llGetObjectDetails` with `OBJECT_GROUP` returns the object's group instead of `NULL_KEY`: the wearer's active group for a worn object, and the group from `world.sensorProperties` for a rezzed one. `llSameGroup` in a worn object, `llSameGroup` asked about a worn object, and `llDetectedGroup` in a sensor in a worn object all compare with the wearer's active group instead of the group in `world.sensorProperties`.
+
+### Bug Fixes
+
+* **vm:** carry avatars on floors that rise under them as measured ([#1019](https://github.com/i-doll/rezless/issues/1019)) ([3232ef2](https://github.com/i-doll/rezless/commit/3232ef2df1d4ab7d74bc94e1402c1b290583f1cb))
+* **vm:** climb object ramps and steps as measured in Second Life ([#1018](https://github.com/i-doll/rezless/issues/1018)) ([fed8cbf](https://github.com/i-doll/rezless/commit/fed8cbfa20e0ea06764e67e05ad507bdda05fcc0))
+* **vm:** read a worn object's group from its wearer's active group ([#1015](https://github.com/i-doll/rezless/issues/1015)) ([cb956ce](https://github.com/i-doll/rezless/commit/cb956ced35ab496d539fe675a48c90c3168fb229))
+* **vm:** schedule a missed scan before held clicks resume at a restart ([#1016](https://github.com/i-doll/rezless/issues/1016)) ([bf1d5af](https://github.com/i-doll/rezless/commit/bf1d5af8dfb6a71b1eda8f2560d3bc9ecad3eddb))
+
 ## [0.22.0](https://github.com/i-doll/rezless/compare/v0.21.0...v0.22.0) (2026-12-22)
 
 
