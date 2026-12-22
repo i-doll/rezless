@@ -77,6 +77,21 @@ const SOFT_LANDING_SPEED = 11.6
 const SOFT_LANDING_MS = 1400
 const HARD_LANDING_SPEED = 16.4
 const STAND_UP_MS = 2800
+/**
+ * A walker keeps to its floor going down while that takes at most 3.6 m/s downward: down a 44°
+ * slope walking, a 30° one running. Where the floor drops away faster it falls under gravity,
+ * keeping the ground's pace across while it reads "Walking" (or what it read), then "Striding"
+ * with AGENT_IN_AIR from 0.3 s and "Falling Down" from 0.55 s. From then a held direction key
+ * pushes it across toward 14.4 m/s; without one it keeps its speed.
+ */
+const FOLLOW_DOWN_SPEED = 3.6
+const STRIDING_AFTER_MS = 300
+const FALLING_DOWN_AFTER_MS = 550
+const FALL_AIR_SPEED = 14.4
+const FALL_AIR_TAU = 3.7
+/** A walk-off fall below SOFT_LANDING_SPEED lands "Landing" for a moment, then "Walking" at rest a moment more. */
+const TOUCH_DOWN_MS = 60
+const LANDED_MS = 100
 /** Taking off from the ground rises 2.65 m, reading "Hovering Up" for its first 0.36 s. */
 const TAKE_OFF_HEIGHT = 2.65
 const TAKE_OFF_TAU = 0.28
@@ -100,7 +115,13 @@ const AUTO_LAND_BELOW = 4
 const MOVING_START_MS = 220
 const MOVING_END_MS = 120
 
-type Phase = 'idle' | 'walk' | 'stop' | 'crouch' | 'preJump' | 'jump' | 'fall' | 'land' | 'softLand' | 'standUp' | 'takeOff' | 'fly'
+type Phase = 'idle' | 'walk' | 'stop' | 'crouch' | 'preJump' | 'jump' | 'fall' | 'land' | 'landed' | 'softLand' | 'standUp' | 'takeOff' | 'fly'
+
+/** A fall that started under a walker, while it still moves as on the ground. */
+interface Drop {
+  readonly since: number
+  vz: number
+}
 
 interface Turn {
   /** 1 turns left, -1 right. */
@@ -145,6 +166,15 @@ interface Motion {
   settleShown: boolean
   /** Which way a walk back's settling, cut short before it showed by a forward walk, read. */
   carried: number
+  drop: Drop | null
+  /** Whether the fall in progress, or the landing, began by walking off a floor. */
+  fellOff: boolean
+  /** Down held since a crouch ended in the air, which doesn't crouch again until it comes up. */
+  downIgnored: boolean
+  /** The vertical speed of following the floor in the last frame. */
+  climb: number
+  /** Where the last step left the walker on its floor, until something else moves it. */
+  footing: Vector | null
 }
 
 const motions = new WeakMap<WorldAvatar, Motion>()
@@ -157,6 +187,7 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
       stopFrom: { x: 0, y: 0, z: 0 }, crouchMoving: null, ticking: null, updating: null, moving: false, announced: false, movingTask: null, at: now,
       turns: [], turnShown: false, rotating: false, grounded: null, flyTried: false, upHeld: false,
       walkKeys: new Set(), settling: null, settleAt: 0, settleShown: false, carried: 0,
+      drop: null, fellOff: false, downIgnored: false, climb: 0, footing: null,
     }
     motions.set(avatar, motion)
   }
@@ -284,7 +315,7 @@ function needsTicks(avatar: WorldAvatar, motion: Motion): boolean {
   if (avatar.info & AGENT_SITTING) return motion.keys.size > 0
   const { x, y, z } = motion.velocity
   return motion.phase !== 'idle' && motion.phase !== 'fly' || !!(x || y || z) || motion.keys.size > 0 || motion.pressed.size > 0 ||
-    motion.turns.length > 0 || motion.turnShown || motion.rotating || motion.settling !== null
+    motion.turns.length > 0 || motion.turnShown || motion.rotating || motion.settling !== null || motion.drop !== null
 }
 
 /** Start or end a turn when the turning keys that reach the avatar change. */
@@ -325,7 +356,7 @@ function turn(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
 }
 
 function standing(world: World, avatar: WorldAvatar, motion: Motion): boolean {
-  return motion.phase === 'idle' && !(avatar.info & (AGENT_FLYING | AGENT_IN_AIR | AGENT_CROUCHING)) && !world.landing(avatar)
+  return motion.phase === 'idle' && !motion.drop && !(avatar.info & (AGENT_FLYING | AGENT_IN_AIR | AGENT_CROUCHING)) && !world.landing(avatar)
 }
 
 /** How a walk on `keys` settles once it stops, if it does. */
@@ -390,6 +421,8 @@ function takeOver(world: World, avatar: WorldAvatar): void {
 
 function enter(world: World, motion: Motion, phase: Phase): void {
   if (phase !== 'fly') motion.grounded = null
+  if (phase !== 'walk' && phase !== 'stop' && phase !== 'crouch' && phase !== 'idle') motion.drop = null
+  if (phase !== 'fall' && phase !== 'land' && phase !== 'softLand' && phase !== 'standUp') motion.fellOff = false
   if (phase !== 'walk' && phase !== 'stop') motion.carried = 0
   motion.phase = phase
   motion.since = world.clock.now
@@ -473,104 +506,226 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
       return fly(world, avatar, motion, keys, dt)
     }
     if (elapsed(world, motion) < PRE_JUMP_MS) {
-      move(world, avatar, motion, scaled(motion.velocity, dt), null)
+      // Getting ready over an edge, it falls still reading "PreJumping".
+      motion.climb = 0
+      footstep(world, avatar, motion, scaled({ ...motion.velocity, z: 0 }, dt), dt)
+      motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: motion.drop?.vz ?? motion.climb }
       return
     }
+    const falling = motion.drop?.vz ?? 0
     enter(world, motion, 'jump')
-    // A jump from the terrain or a solid object lands on what is under it; one from anything else lands back at its height.
-    motion.floor = Math.abs(avatar.position.z - world.floorHeight(avatar.region, avatar.position)) < 0.05 ? null : avatar.position.z
-    motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: JUMP_SPEED }
+    // A jump from the terrain or a solid object, or from a fall off one, lands on what is under it;
+    // one from anything else lands back at its height. A jump while falling adds to the fall's speed.
+    motion.floor = falling || Math.abs(avatar.position.z - world.floorHeight(avatar.region, avatar.position)) < 0.05 ? null : avatar.position.z
+    motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: falling + JUMP_SPEED }
     setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
     setState(world, avatar, 'Jumping')
     return airborne(world, avatar, motion, dir, dt)
   }
   if (phase === 'land' || phase === 'softLand' || phase === 'standUp') {
-    if (elapsed(world, motion) < (phase === 'land' ? LANDING_MS : phase === 'softLand' ? SOFT_LANDING_MS : STAND_UP_MS)) return
-    enter(world, motion, 'idle')
-    setState(world, avatar, 'Standing')
-  }
-  if (pressed.has('up') && world.attemptAvatarMovement(avatar, 'jump').allowed) {
-    takeOver(world, avatar)
-    enter(world, motion, 'preJump')
-    motion.flyTried = false
-    motion.velocity = moving ? scaled(dir, groundSpeed(avatar)) : { x: motion.velocity.x, y: motion.velocity.y, z: 0 }
-    setFlags(avatar, 0, AGENT_WALKING | AGENT_CROUCHING)
-    setState(world, avatar, 'PreJumping')
-    return
-  }
-  if (keys.has('down')) {
-    takeOver(world, avatar)
-    if (motion.phase !== 'crouch') { enter(world, motion, 'crouch'); motion.crouchMoving = null }
-    if (!moving) {
-      motion.crouchMoving = null
-      motion.velocity = { x: 0, y: 0, z: 0 }
-      setFlags(avatar, AGENT_CROUCHING, AGENT_WALKING)
-      setState(world, avatar, 'Crouching')
-      return
-    }
-    motion.crouchMoving ??= world.clock.now
-    const crept = world.clock.now - motion.crouchMoving
-    if (crept < CROUCH_WALK_AFTER_MS) {
-      motion.velocity = scaled(dir, CROUCH_CREEP * crept / 1000)
-      setFlags(avatar, AGENT_CROUCHING, AGENT_WALKING)
-      setState(world, avatar, 'Crouching')
-    } else {
-      motion.velocity = scaled(dir, CROUCH_WALK_SPEED)
-      setFlags(avatar, AGENT_CROUCHING | AGENT_WALKING, 0)
-      setState(world, avatar, 'CrouchWalking')
-    }
-    move(world, avatar, motion, scaled(motion.velocity, dt), null)
-    return
-  }
-  if (moving) {
-    takeOver(world, avatar)
-    if (motion.phase !== 'walk') {
-      const forward = !keys.has('back') && !keys.has('left') && !keys.has('right')
-      if (forward && motion.settling?.kind === 'back' && !motion.settleShown) motion.carried = motion.settling.sign
-      enter(world, motion, 'walk')
-    }
-    const running = !!(avatar.info & AGENT_ALWAYS_RUN)
-    motion.velocity = scaled(dir, groundSpeed(avatar))
-    setFlags(avatar, AGENT_WALKING, AGENT_CROUCHING)
-    setState(world, avatar, running && elapsed(world, motion) >= RUNNING_AFTER_MS ? 'Running' : 'Walking')
-    move(world, avatar, motion, scaled(motion.velocity, dt), null)
-    return
-  }
-  if (motion.phase === 'walk' || motion.phase === 'crouch' && (motion.velocity.x || motion.velocity.y)) {
-    enter(world, motion, 'stop')
-    motion.settling = settlingOf(motion.walkKeys, motion.carried)
-    motion.settleAt = world.clock.now
-    motion.carried = 0
-    motion.stopFrom = { ...motion.velocity }
-    setFlags(avatar, AGENT_WALKING, AGENT_CROUCHING)
-    setState(world, avatar, 'Walking')
-  } else if (motion.phase === 'crouch') {
-    enter(world, motion, 'idle')
-    setFlags(avatar, 0, AGENT_CROUCHING | AGENT_WALKING)
-    setState(world, avatar, 'Standing')
-    return
-  }
-  if (motion.phase === 'stop') {
-    const t = elapsed(world, motion)
-    // The walker slows evenly to rest.
-    const before = Math.max(0, 1 - (t - dt * 1000) / STOP_MS), after = Math.max(0, 1 - t / STOP_MS)
-    move(world, avatar, motion, scaled(motion.stopFrom, (before + after) / 2 * dt), null)
-    if (t < STOP_MS) {
-      motion.velocity = scaled(motion.stopFrom, after)
+    const ms = phase === 'land' ? (motion.fellOff ? TOUCH_DOWN_MS : LANDING_MS) : phase === 'softLand' ? SOFT_LANDING_MS : STAND_UP_MS
+    if (elapsed(world, motion) < ms) return
+    if (phase === 'land' && motion.fellOff && !moving && !(keys.has('down') && !motion.downIgnored)) {
+      enter(world, motion, 'landed')
+      setFlags(avatar, AGENT_WALKING, 0)
+      setState(world, avatar, 'Walking')
       return
     }
     enter(world, motion, 'idle')
-    motion.velocity = { x: 0, y: 0, z: 0 }
+    setState(world, avatar, 'Standing')
+  }
+  if (phase === 'landed') {
+    if (!moving && !pressed.size && elapsed(world, motion) < LANDED_MS) return
+    enter(world, motion, 'idle')
     setFlags(avatar, 0, AGENT_WALKING)
     setState(world, avatar, 'Standing')
   }
+  onFoot(world, avatar, motion, keys, pressed, dir, dt)
+}
+
+/** Walk, crouch or slow to a stop on the floor, or as the floor drops away under the walker. */
+function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<MovementKey>, pressed: Set<MovementKey>, dir: Vector, dt: number): void {
+  const moving = !!(dir.x || dir.y)
+  const drop = motion.drop
+  // In the air the ground's states and flags give way to the fall's.
+  const aloft = !!drop && world.clock.now - drop.since >= STRIDING_AFTER_MS
+  const show = (state: AnimationState) => { if (!aloft) setState(world, avatar, state) }
+  const flags = (on: number, off: number) => { if (!aloft) setFlags(avatar, on, off) }
+  const claim = () => { if (!aloft) takeOver(world, avatar) }
+  if (!keys.has('down')) motion.downIgnored = false
+  else if (aloft) motion.downIgnored = true
+  const down = keys.has('down') && !motion.downIgnored
+  let stepped = false
+  const step = (delta: Vector) => { stepped = true; footstep(world, avatar, motion, delta, dt) }
+  const ground = (): void => {
+    if (!drop && pressed.has('up') && world.attemptAvatarMovement(avatar, 'jump').allowed) {
+      takeOver(world, avatar)
+      enter(world, motion, 'preJump')
+      motion.flyTried = false
+      motion.velocity = moving ? scaled(dir, groundSpeed(avatar)) : { x: motion.velocity.x, y: motion.velocity.y, z: 0 }
+      setFlags(avatar, 0, AGENT_WALKING | AGENT_CROUCHING)
+      setState(world, avatar, 'PreJumping')
+      return
+    }
+    if (down) {
+      claim()
+      if (motion.phase !== 'crouch') { enter(world, motion, 'crouch'); motion.crouchMoving = null }
+      if (!moving) {
+        motion.crouchMoving = null
+        motion.velocity = { x: 0, y: 0, z: 0 }
+        flags(AGENT_CROUCHING, AGENT_WALKING)
+        show('Crouching')
+        return
+      }
+      motion.crouchMoving ??= world.clock.now
+      const crept = world.clock.now - motion.crouchMoving
+      if (crept < CROUCH_WALK_AFTER_MS) {
+        motion.velocity = scaled(dir, CROUCH_CREEP * crept / 1000)
+        flags(AGENT_CROUCHING, AGENT_WALKING)
+        show('Crouching')
+      } else {
+        motion.velocity = scaled(dir, CROUCH_WALK_SPEED)
+        flags(AGENT_CROUCHING | AGENT_WALKING, 0)
+        show('CrouchWalking')
+      }
+      step(scaled(motion.velocity, dt))
+      return
+    }
+    if (moving) {
+      claim()
+      if (motion.phase !== 'walk') {
+        const forward = !keys.has('back') && !keys.has('left') && !keys.has('right')
+        if (forward && motion.settling?.kind === 'back' && !motion.settleShown) motion.carried = motion.settling.sign
+        enter(world, motion, 'walk')
+      }
+      motion.velocity = scaled(dir, groundSpeed(avatar))
+      flags(AGENT_WALKING, AGENT_CROUCHING)
+      show(walkState(world, avatar, motion))
+      step(scaled(motion.velocity, dt))
+      return
+    }
+    if (motion.phase === 'walk' || motion.phase === 'crouch' && (motion.velocity.x || motion.velocity.y)) {
+      enter(world, motion, 'stop')
+      motion.settling = settlingOf(motion.walkKeys, motion.carried)
+      motion.settleAt = world.clock.now
+      motion.carried = 0
+      motion.stopFrom = { x: motion.velocity.x, y: motion.velocity.y, z: 0 }
+      flags(AGENT_WALKING, AGENT_CROUCHING)
+      show('Walking')
+    } else if (motion.phase === 'crouch') {
+      enter(world, motion, 'idle')
+      flags(0, AGENT_CROUCHING | AGENT_WALKING)
+      show('Standing')
+      return
+    }
+    if (motion.phase === 'stop') {
+      const t = elapsed(world, motion)
+      // The walker slows evenly to rest.
+      const before = Math.max(0, 1 - (t - dt * 1000) / STOP_MS), after = Math.max(0, 1 - t / STOP_MS)
+      step(scaled(motion.stopFrom, (before + after) / 2 * dt))
+      if (t < STOP_MS) {
+        motion.velocity = scaled(motion.stopFrom, after)
+        return
+      }
+      enter(world, motion, 'idle')
+      motion.velocity = { x: 0, y: 0, z: 0 }
+      motion.climb = 0
+      // Coming to rest over an edge, it reads "Walking" until it lands.
+      if (motion.drop) return
+      flags(0, AGENT_WALKING)
+      show('Standing')
+    }
+  }
+  motion.climb = 0
+  ground()
+  if (motion.phase === 'preJump') return
+  if (motion.drop && !stepped) step({ x: 0, y: 0, z: 0 })
+  motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: motion.drop ? motion.drop.vz : motion.climb }
+  if (!motion.drop) {
+    // Landed before it read "Falling Down": it walks on, slows or stands as on the ground.
+    if (drop && (aloft || motion.phase === 'idle')) groundAgain(world, avatar, motion)
+    return
+  }
+  const t = world.clock.now - motion.drop.since
+  if (t >= FALLING_DOWN_AFTER_MS) {
+    const v = motion.velocity
+    enter(world, motion, 'fall')
+    motion.floor = null
+    motion.fellOff = true
+    motion.velocity = v
+    setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
+    setState(world, avatar, 'Falling Down')
+  } else if (t >= STRIDING_AFTER_MS) {
+    setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
+    setState(world, avatar, 'Striding')
+  }
+}
+
+function walkState(world: World, avatar: WorldAvatar, motion: Motion): AnimationState {
+  return avatar.info & AGENT_ALWAYS_RUN && elapsed(world, motion) >= RUNNING_AFTER_MS ? 'Running' : 'Walking'
+}
+
+/** Show the ground's state again after a fall that ended while it read "Striding". */
+function groundAgain(world: World, avatar: WorldAvatar, motion: Motion): void {
+  if (motion.phase === 'walk' || motion.phase === 'stop') {
+    setFlags(avatar, AGENT_WALKING, AGENT_IN_AIR | AGENT_CROUCHING)
+    setState(world, avatar, motion.phase === 'walk' ? walkState(world, avatar, motion) : 'Walking')
+  } else {
+    setFlags(avatar, 0, AGENT_IN_AIR | AGENT_WALKING | AGENT_CROUCHING)
+    setState(world, avatar, 'Standing')
+  }
+}
+
+/**
+ * Move a walker across by `delta` on its floor. On the terrain or a solid object it keeps to the
+ * floor up a rise of up to 45° (any rise of the terrain) and down where that takes at most
+ * FOLLOW_DOWN_SPEED, and falls where the floor drops away faster; an avatar standing anywhere else
+ * keeps its height.
+ */
+function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vector, dt: number): void {
+  const p = avatar.position
+  const x = Math.min(255.999, Math.max(0, p.x + delta.x)), y = Math.min(255.999, Math.max(0, p.y + delta.y))
+  // The region edge stops the avatar.
+  if (x !== p.x + delta.x) motion.velocity = { ...motion.velocity, x: 0 }
+  if (y !== p.y + delta.y) motion.velocity = { ...motion.velocity, y: 0 }
+  let z = p.z
+  let footed = false
+  if (!motion.drop && (p === motion.footing || Math.abs(p.z - world.floorHeight(avatar.region, p)) < 0.05)) {
+    // Look from as high as a 45° rise, so a floor rising under the step counts.
+    let next = world.floorHeight(avatar.region, { x, y, z: p.z + Math.hypot(x - p.x, y - p.y) })
+    // An object's top reads a few micrometres off in single precision; that keeps the height.
+    if (Math.abs(next - p.z) < 1e-5) next = p.z
+    // A step that goes nowhere settles onto the floor it already stands on.
+    if (next >= p.z - FOLLOW_DOWN_SPEED * dt || x === p.x && y === p.y && p.z - next < 0.05) {
+      z = next
+      footed = true
+      motion.climb = dt ? (z - p.z) / dt : 0
+    } else {
+      motion.drop = { since: world.clock.now, vz: 0 }
+    }
+  }
+  const drop = motion.drop
+  if (drop) {
+    const vz = drop.vz - GRAVITY * dt
+    z = p.z + (drop.vz + vz) / 2 * dt
+    drop.vz = vz
+    const floor = world.floorHeight(avatar.region, { x, y, z: p.z })
+    if (z <= floor) {
+      z = floor
+      footed = true
+      motion.drop = null
+    }
+  }
+  if (x !== p.x || y !== p.y || z !== p.z) moveWearerQuietly(() => { avatar.position = { x, y, z } })
+  motion.footing = footed ? avatar.position : null
 }
 
 /** A jump or a fall: gravity until the avatar is back on its floor. */
 function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector, dt: number): void {
   const steering = !!(dir.x || dir.y)
+  const [top, tau] = motion.fellOff ? [FALL_AIR_SPEED, FALL_AIR_TAU] : [AIR_SPEED, AIR_TAU]
   const v = steering
-    ? { x: approach(motion.velocity.x, dir.x * AIR_SPEED, dt, AIR_TAU), y: approach(motion.velocity.y, dir.y * AIR_SPEED, dt, AIR_TAU), z: motion.velocity.z }
+    ? { x: approach(motion.velocity.x, dir.x * top, dt, tau), y: approach(motion.velocity.y, dir.y * top, dt, tau), z: motion.velocity.z }
     : motion.velocity
   const vz = v.z - GRAVITY * dt
   const p = avatar.position
@@ -584,7 +739,7 @@ function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector
   move(world, avatar, motion, { x: v.x * dt, y: v.y * dt, z: floor - p.z }, floor)
   const speed = -vz
   const hard = speed >= HARD_LANDING_SPEED, soft = !hard && speed >= SOFT_LANDING_SPEED
-  if (!hard && !soft && steering) {
+  if (!hard && !soft && steering && !motion.fellOff) {
     // A jump that lands with a direction key held walks on at once.
     enter(world, motion, 'walk')
     motion.floor = null
@@ -692,7 +847,8 @@ export function flyingChanged(world: World, avatar: WorldAvatar, flying: boolean
   if (flying) {
     if (motion.phase === 'fly' || motion.phase === 'takeOff') return
     world.cancelLanding(avatar)
-    const grounded = motion.phase !== 'jump' && motion.phase !== 'fall'
+    const grounded = motion.phase !== 'jump' && motion.phase !== 'fall' && !motion.drop
+    motion.downIgnored = false
     enter(world, motion, grounded ? 'takeOff' : 'fly')
     motion.floor = avatar.position.z
     if (grounded) motion.velocity = { x: 0, y: 0, z: 0 }
@@ -725,6 +881,8 @@ export function stopMotion(world: World, avatar: WorldAvatar): void {
   avatar.velocity = { x: 0, y: 0, z: 0 }
   motion.floor = null
   enter(world, motion, 'idle')
+  motion.drop = null
+  motion.downIgnored = false
   setFlags(avatar, 0, AGENT_CROUCHING | AGENT_WALKING)
   motion.turns = motion.turns.filter(t => t.released === null)
   motion.turnShown = false
