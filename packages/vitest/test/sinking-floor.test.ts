@@ -297,6 +297,24 @@ describe('a floor lowered and then keyframed down', () => {
   })
 })
 
+describe('a small floor keyframed down and sideways', () => {
+  it('drops a standing avatar once it slides from under it', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'stander', position: v(100, 100, TOP + STAND) })
+    const { linkset, scripts } = await loadLinkset({
+      world, region: 'home', owner: OWNER, position: v(100, 100, TOP - 0.25),
+      prims: [{ scripts: [{ name: 'change', source: { source: at(`
+    llSetPrimitiveParams([PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);
+    llSetKeyframedMotion([<10, 0, -3>, 3.0], [KFM_DATA, KFM_TRANSLATION]);`) } }] }],
+    })
+    linkset.prims[0]!.params.size = v(2, 2, 0.5)
+    scripts.change!.start()
+    world.advanceTime(CHANGE_MS + 8000)
+    expect(avatar.position.z).toBeCloseTo(GROUND + STAND, 5)
+  })
+})
+
 describe('a walker leaving a floor keyframed down', () => {
   it('steps up onto a box beside it that the floor sinks below', async () => {
     const f = await fixture('still', at(`
