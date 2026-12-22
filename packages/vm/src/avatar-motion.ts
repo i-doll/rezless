@@ -212,6 +212,8 @@ interface Motion {
   lag: number
   /** The vertical speed a keyframed floor carried the avatar at in this frame. */
   carry: number
+  /** Whether a floor pushed the avatar up this frame. */
+  pushed: boolean
 }
 
 /** A prim an avatar stands on, and its and its root's height when the avatar last looked. */
@@ -247,7 +249,7 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
       turns: [], turnShown: false, rotating: false, grounded: null, flyTried: false, upHeld: false,
       walkKeys: new Set(), settling: null, settleAt: 0, settleShown: false, carried: 0,
       drop: null, fellOff: false, downIgnored: false, climb: 0, pace: 1, lastPace: 1, steep: false, lift: 0, footing: null,
-      lag: 0, carry: 0,
+      lag: 0, carry: 0, pushed: false,
     }
     motions.set(avatar, motion)
   }
@@ -376,7 +378,7 @@ function needsTicks(avatar: WorldAvatar, motion: Motion): boolean {
   const { x, y, z } = motion.velocity
   return motion.phase !== 'idle' && motion.phase !== 'fly' || !!(x || y || z) || motion.keys.size > 0 || motion.pressed.size > 0 ||
     motion.turns.length > 0 || motion.turnShown || motion.rotating || motion.settling !== null || motion.drop !== null || motion.lift > 0 ||
-    motion.lag > 0 || !!grounds.get(avatar)?.keyframed
+    motion.lag > 0 || motion.pushed || motion.carry !== 0 || !!grounds.get(avatar)?.keyframed
 }
 
 /** Start or end a turn when the turning keys that reach the avatar change. */
@@ -513,7 +515,7 @@ function step(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
   motion.lastPace = motion.pace
   motion.pace = 1
   if (onItsFeet(avatar, motion)) ride(world, avatar, motion, dt)
-  else { motion.lag = 0; motion.carry = 0 }
+  else { motion.lag = 0; motion.carry = 0; motion.pushed = false }
   if (avatar.info & AGENT_FLYING) fly(world, avatar, motion, keys, dt)
   else walk(world, avatar, motion, keys, pressed, dt)
   turn(world, avatar, motion, dt)
@@ -588,6 +590,7 @@ function ride(world: World, avatar: WorldAvatar, motion: Motion, dt: number) {
   const pushed = motion.lag > 0
   motion.carry = ground?.keyframed ? ground.speed : 0
   motion.lag = 0
+  motion.pushed = false
   if (!ground?.floors.length || ground.keyframed) return
   const floor = world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH)
   const gap = floor.z - avatar.position.z
@@ -595,6 +598,7 @@ function ride(world: World, avatar: WorldAvatar, motion: Motion, dt: number) {
     let rise = Math.min(gap * (1 - Math.exp(-PUSH_RATE * dt)), PUSH_SPEED * dt)
     if (gap - rise < 1e-3) rise = gap
     motion.lag = gap - rise
+    motion.pushed = true
     lift(avatar, rise)
   } else if (rose(ground.floors) > 0 && -gap > 0.05) motion.drop = { since: world.clock.now, vz: 0 }
 }
@@ -1117,8 +1121,8 @@ function fly(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Moveme
 /** Tell worn objects when the avatar sets off and comes to rest. */
 function settle(world: World, avatar: WorldAvatar, motion: Motion): void {
   const { x, y, z } = motion.velocity
-  // Turning in place counts as moving.
-  const moving = !!(x || y || z) || motion.rotating
+  // Turning in place counts as moving, and so does riding a floor up.
+  const moving = !!(x || y || z) || motion.rotating || motion.carry !== 0 || motion.pushed
   if (moving === motion.moving) return
   motion.moving = moving
   motion.movingTask?.()
@@ -1181,6 +1185,7 @@ export function stopMotion(world: World, avatar: WorldAvatar): void {
   motion.lift = 0
   motion.lag = 0
   motion.carry = 0
+  motion.pushed = false
   motion.downIgnored = false
   setFlags(avatar, 0, AGENT_CROUCHING | AGENT_WALKING)
   motion.turns = motion.turns.filter(t => t.released === null)

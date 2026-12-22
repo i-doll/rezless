@@ -95,6 +95,28 @@ async function platform(gait: 'stand' | 'walk' | 'turn', source: string, child =
 
 const gaits = ['stand', 'walk'] as const
 
+/** A worn object that notes moving_start and moving_end with the clock time and its wearer's height. */
+async function wornLog(world: World) {
+  const { linkset, scripts } = await loadLinkset({
+    world, region: 'home', owner: OWNER, position: v(75, 101, TOP + STAND),
+    prims: [{ scripts: [{ name: 'log', source: { source: `
+list got;
+note(string what) { vector p = llList2Vector(llGetObjectDetails(llGetOwner(), [OBJECT_POS]), 0); got += [what, llGetTime(), p.z]; }
+default {
+  moving_start() { note("ms"); }
+  moving_end() { note("me"); }
+}
+` } }] }],
+  })
+  linkset.attachToAvatar(OWNER, 1)
+  scripts.log!.start()
+  const marks = () => {
+    const got = scripts.log!.global('got') as Array<string | number>
+    return Array.from({ length: got.length / 3 }, (_, i) => ({ what: got[3 * i] as string, z: got[3 * i + 2] as number }))
+  }
+  return marks
+}
+
 /** The step after which the avatar first went down, from samples taken after each step from the first. */
 function fellAt(samples: Sample[]) {
   const i = samples.findIndex((s, i) => i > 0 && s.pos.z < samples[i - 1]!.pos.z - 0.01)
@@ -294,6 +316,52 @@ describe('a child prim raised under an avatar', () => {
     const samples = f.beforeSteps(15)
     expect(samples.every(s => s.pos.z > s.top)).toBe(true)
     expect(samples.at(-1)!.pos.z).toBeCloseTo(TOP + 1.5 + STAND, 1)
+  })
+})
+
+// In-world: SLua Tideland on the Aditi beta grid (2026-12-22), a worn object logging moving_start and
+// moving_end. Walking on level ground gave moving_start, then moving_end. A box stepped up 0.1 m every
+// 0.2 s under a standing avatar gave moving_start as the push began and moving_end once the avatar
+// settled, with moving_end and moving_start pairs between while it was pushed. A box keyframed up
+// 10 m in 1 s gave moving_start as it rose and moving_end only after the throw and the landing. A
+// child prim stepped up through a standing avatar gave neither; under an avatar turning on the spot,
+// whose turning alone gives the pair, the last moving_end came once the avatar settled on top.
+describe('worn objects on an avatar a floor carries up', () => {
+  it('hear moving_start as a stepped box starts pushing and moving_end once the avatar settles', async () => {
+    const f = await platform('stand', steps(0.1, 15))
+    const marks = await wornLog(f.world)
+    f.beforeSteps(15)
+    const what = marks().map(m => m.what)
+    expect(what[0]).toBe('ms')
+    expect(what.at(-1)).toBe('me')
+    expect(what.every((w, i) => w === (i % 2 ? 'me' : 'ms'))).toBe(true)
+    expect(marks().at(-1)!.z).toBeCloseTo(TOP + 1.5 + STAND, 3)
+  })
+
+  it('hear moving_start as a keyframed rise starts and moving_end only after the throw lands', async () => {
+    const f = await platform('stand', keyframed(10, 1000))
+    const marks = await wornLog(f.world)
+    f.run(0, 22, 5000)
+    expect(marks().map(m => m.what)).toEqual(['ms', 'me'])
+    expect(marks()[0]!.z).toBeLessThan(TOP + 10 + STAND)
+    expect(marks()[1]!.z).toBeCloseTo(TOP + 10 + STAND, 3)
+  })
+
+  it('hear nothing while a child prim passes up through a standing avatar', async () => {
+    const f = await platform('stand', childSteps(0.1), true)
+    const marks = await wornLog(f.world)
+    f.beforeSteps(15)
+    expect(marks()).toEqual([])
+  })
+
+  it('hear moving_end on a turning avatar a child prim carried up only once it is on top', async () => {
+    const f = await platform('turn', childSteps(0.1), true)
+    const marks = await wornLog(f.world)
+    f.beforeSteps(15)
+    f.world.releaseKeys(f.avatar)
+    f.world.advanceTime(2000)
+    expect(marks()[0]!.what).toBe('ms')
+    expect(marks().at(-1)).toEqual({ what: 'me', z: expect.closeTo(TOP + 1.5 + STAND, 3) })
   })
 })
 
