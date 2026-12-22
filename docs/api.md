@@ -247,6 +247,23 @@ await walked                                    // it resolves once the avatar h
 
 The avatar walks, crouches, jumps, flies and falls on the virtual clock as the keys say, and scripts that took its controls get `control` events. [Moving by held keys](avatars.md#moving-by-held-keys) gives the states, flags, speeds and timings. The move helpers press and release the same keys for you; [Moves by goal](avatars.md#moves-by-goal) says which keys and when.
 
+## Built-in animations
+
+```ts
+BUILT_IN_ANIMATIONS                             // ReadonlyMap<string, string>: each built-in animation's name to its key, both lowercase
+BUILT_IN_ANIMATION_LENGTHS                      // ReadonlyMap<string, number>: each built-in that ends by itself to its length in ms; the rest loop
+```
+
+```ts
+import { BUILT_IN_ANIMATIONS, BUILT_IN_ANIMATION_LENGTHS } from '@rezless/vitest'
+
+// after a script with animation permission calls llStartAnimation("dance1"):
+expect(s.getPlayingAnimations(avatar)).toContain(BUILT_IN_ANIMATIONS.get('dance1'))
+s.advanceTime(BUILT_IN_ANIMATION_LENGTHS.get('dance1')!) // one call, unrounded: dance1 has ended
+```
+
+[Avatar animations](avatars.md#avatar-animations) says how built-ins play and end.
+
 ## Custom matchers
 
 ```ts
