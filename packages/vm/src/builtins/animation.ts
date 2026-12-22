@@ -9,7 +9,8 @@ import { getOrInit, isKey, sameKey } from './helpers.js'
 import { ONE_SHOT_FRAMES } from './animation-lengths.js'
 
 // 135 of 139 viewer names work as avatar animations (https://wiki.secondlife.com/wiki/Internal_Animations; the 4 *_new names are object-animation only).
-export const BUILT_IN_ANIMATIONS = new Map<string, string>([
+/** Every built-in avatar animation, by lowercase name to its lowercase key. */
+export const BUILT_IN_ANIMATIONS: ReadonlyMap<string, string> = new Map<string, string>([
   ['aim_l_bow', '46bb4359-de38-4ed8-6a22-f1f52fe8f506'],
   ['aim_r_bazooka', 'b5b4a67d-0aee-30d2-72cd-77b333e932ef'],
   ['aim_r_handgun', '3147d815-6338-b932-f011-16b56d9ac18b'],
@@ -177,7 +178,10 @@ const DEFAULT_ANIMATIONS = {
 
 export type AnimationState = keyof typeof DEFAULT_ANIMATIONS
 
-const ONE_SHOT_MS = new Map([...ONE_SHOT_FRAMES].map(([name, frames]) => [BUILT_IN_ANIMATIONS.get(name)!, frames * SIM_FRAME_MS]))
+/** How long each built-in that ends by itself plays, by name, in milliseconds; the built-ins missing from it loop. */
+export const BUILT_IN_ANIMATION_LENGTHS: ReadonlyMap<string, number> = new Map([...ONE_SHOT_FRAMES].map(([name, frames]) => [name, frames * SIM_FRAME_MS]))
+
+const ONE_SHOT_MS = new Map([...BUILT_IN_ANIMATION_LENGTHS].map(([name, ms]) => [BUILT_IN_ANIMATIONS.get(name)!, ms]))
 
 export interface AvatarAnimations {
   state: AnimationState
