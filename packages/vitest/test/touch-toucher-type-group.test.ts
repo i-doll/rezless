@@ -78,9 +78,9 @@ describe.each(['LSL', 'SLua'] as const)('%s touch toucher type and group', (lang
     ['a group the toucher does not have active', GROUP, NULL_KEY, 0],
     ['no group, with the toucher in one', NULL_KEY, GROUP, 0],
     ['no group on either side', NULL_KEY, NULL_KEY, 1],
-    // Not measured: the probe avatars had one group between them, and joining or founding groups
-    // was ruled out, so two different groups could not be set up. The wiki gives TRUE only for the
-    // same active group.
+    // Not measured: the probe avatars have one group between them, and the viewer tools can't
+    // create or join a group, so two different groups could not be set up. The wiki gives TRUE
+    // only for the same active group.
     ['another group', GROUP, SECOND, 0],
   ])('reads group by the object and toucher groups: %s', async (_, object, active, expected) => {
     const { owner, linkset, script } = await fixture(language, { group: object })

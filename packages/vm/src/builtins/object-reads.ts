@@ -349,6 +349,7 @@ function detail(prim: Prim, flag: number): Entry[] | undefined {
     case OBJECT_REZZER_KEY:
       return [[prim.linkset?.rez?.rezzerKey ?? owner, 'key']]
     case OBJECT_GROUP:
+      return [[prim.linkset?.group ?? NULL_KEY, 'key']]
     case OBJECT_LAST_OWNER_ID:
       return [[NULL_KEY, 'key']]
     case OBJECT_ROOT:

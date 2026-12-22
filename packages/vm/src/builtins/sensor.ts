@@ -5,7 +5,7 @@ import type { World, WorldEntity } from '../world.js'
 import type { Vector } from '../values/types.js'
 import { NULL_KEY, ZERO_VECTOR } from '../values/types.js'
 import { rotateVector } from '../values/ops.js'
-import { isKey } from './helpers.js'
+import { isKey, sameKey } from './helpers.js'
 
 interface Scan {
   name: string
@@ -157,7 +157,7 @@ function targets(script: Script): WorldEntity[] {
       key: root.key, name: root.name, region: linkset.region ?? '',
       position: root.regionPosition(), rotation: root.regionRotation(),
       velocity: properties?.velocity ?? ZERO_VECTOR, owner: linkset.owner,
-      group: properties?.group ?? NULL_KEY, physical: (root.statusFlags & 1) !== 0,
+      group: linkset.group, physical: (root.statusFlags & 1) !== 0,
       scripted: scripts.length > 0,
       active: properties?.active ?? scripts.some((s) => s.running && (s.timerInterval > 0 || s.wakeAt !== undefined || s.listens.some((l) => l.active))),
     })
@@ -196,7 +196,7 @@ function find(script: Script, q: Scan, elsewhere: boolean): Found[] {
   const origin = script.host.regionPosition()
   const forward = rotateVector({ x: 1, y: 0, z: 0 }, script.host.regionRotation())
   const world = script.linkset.world
-  const group = world?.sensorProperties.get(script.linkset)?.group ?? NULL_KEY
+  const group = script.linkset.group
   const here = script.linkset.region ?? ''
   const found: Found[] = []
   for (const target of targets(script)) {
@@ -227,7 +227,7 @@ function find(script: Script, q: Scan, elsewhere: boolean): Found[] {
     }
     found.push({ distance, entry: {
       key: target.key, name: target.name, owner: target.owner,
-      group: Number(target.group === group),
+      group: Number(sameKey(target.group, group)),
       pos: { ...position }, rot: { ...target.rotation }, vel: { ...target.velocity },
       type: avatar ? 3 : (target.physical ? 2 : 4) | (target.scripted ? 8 : 0),
       linkNumber: 0,

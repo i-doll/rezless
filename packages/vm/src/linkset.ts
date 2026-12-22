@@ -292,6 +292,11 @@ export class Linkset {
     return worn ? this.world?.avatars.find(avatar => avatar.key.toLowerCase() === worn.avatar.toLowerCase()) : undefined
   }
 
+  /** The object's group. In-world, a worn object took its wearer's active group. */
+  get group(): string {
+    return this.wearer?.group ?? this.world?.sensorProperties.get(this)?.group ?? NULL_KEY
+  }
+
   /** A worn object is in its wearer's region. */
   get region(): string | undefined {
     return this.wearer?.region ?? this.rezRegion
@@ -1195,9 +1200,7 @@ export class Linkset {
     const pos = { x: from.x + avatar.position.x - to.x, y: from.y + avatar.position.y - to.y, z: avatar.position.z }
     // In-world, an avatar seated on an object read AGENT | PASSIVE, and one on the ground or anywhere else AGENT | ACTIVE.
     const type = avatar.sittingOn ? 5 : 3
-    // In-world, a worn object took its wearer's active group.
-    const group = (this.attachment && this.wearer?.group) || (this.world!.sensorProperties.get(this)?.group ?? NULL_KEY)
-    return { pos, rot: { ...avatar.rotation }, vel: { ...avatar.velocity }, type, group: Number(sameKey(avatar.group, group)) }
+    return { pos, rot: { ...avatar.rotation }, vel: { ...avatar.velocity }, type, group: Number(sameKey(avatar.group, this.group)) }
   }
 
   private globalPosition(prim: Prim): Vector {
