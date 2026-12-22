@@ -1,0 +1,36 @@
+name: Projections pull request
+
+# After CI projects a pull request, or a push to main that pull requests wait
+# on, Projections' own workflows compare the saved extractions, keep one
+# comment on each pull request and commit its pictures to projections-images.
+# They run the default branch's workflow and never check out or run a pull
+# request's code.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+concurrency:
+  group: projections-pull-request-${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_sha || format('{0}-{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch) }}
+  cancel-in-progress: ${{ github.event.workflow_run.event == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  pull-request:
+    uses: githubnext/projections/.github/workflows/pull-request.yml@v0
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+
+  images:
+    needs: pull-request
+    if: ${{ !cancelled() }}
+    uses: githubnext/projections/.github/workflows/pull-request-images.yml@v0
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    with:
+      branch: projections-images

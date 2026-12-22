@@ -1,0 +1,14 @@
+{
+  "comparisonModes": [
+    "diff",
+    "side-by-side",
+    "animated",
+    "swipe"
+  ],
+  "format": "projections.renderer",
+  "handles": [],
+  "name": "lsl-builtins",
+  "title": "LSL builtin registry",
+  "version": 0,
+  "output": "dist"
+}

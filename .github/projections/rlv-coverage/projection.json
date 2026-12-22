@@ -23,6 +23,6 @@
       ".github/projections/rlv-coverage/renderer/src",
       ".github/projections/rlv-coverage/renderer/package.json"
     ],
-    "bundle": ".github/projections/rlv-coverage/renderer/dist"
+    "source": ".github/projections/rlv-coverage/renderer"
   }
 }
