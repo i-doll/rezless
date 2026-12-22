@@ -769,8 +769,10 @@ on `DEBUG_CHANNEL` and gets no answer, and calls stay refused for the rest of th
 10-second period and all of the next, longer if calls keep going past the limit.
 `llGetAgentList` uses parcel fixtures for parcel scopes and rejects
 nonempty options. `llIsFriend` reads fixture friendships; `llSameGroup` compares
-active avatar groups, prim groups from `world.sensorProperties`, World object
-groups, or a literal group UUID.
+the object's group with an avatar's active group, another object's group, or a
+literal group UUID. A rezzed object is in the group set for it in
+`world.sensorProperties`, and a worn object is in its wearer's active group.
+`OBJECT_GROUP` and `llDetectedGroup` read the same group.
 
 These fixtures do not simulate name caches, child agents, historical usernames,
 lookup throttles, or physics and animation changes to info flags beyond seating. Positive

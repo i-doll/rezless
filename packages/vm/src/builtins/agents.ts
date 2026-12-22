@@ -145,13 +145,13 @@ function group(ctx: CallContext): string {
 
 export const llSameGroup: BuiltinImpl = (ctx, args) => {
   const key = args[0] as string
-  const own = group(ctx)
+  const own = ctx.linkset.group
   if (sameKey(own, key)) return 1
   const target = named(ctx, key)
     ?? ctx.linkset.world?.objects.find(o => o.region === ctx.linkset.region && sameKey(o.key, key))
   if (target) return Number(sameKey(own, target.group))
   const prim = findObjectPrim(ctx, key)
-  return Number(prim !== undefined && sameKey(own, ctx.linkset.world?.sensorProperties.get(prim.linkset!)?.group ?? NULL_KEY))
+  return Number(prim !== undefined && sameKey(own, prim.linkset!.group))
 }
 
 export const llIsFriend: BuiltinImpl = (ctx, args) => {
