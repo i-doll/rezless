@@ -841,11 +841,12 @@ export function fallSpeed(avatar: WorldAvatar) {
  * Where a walker heading along `dir` would stand on reaching `at` (from about `at.z`), and how much of
  * its pace across it keeps there, for walkAvatar to judge its coast.
  */
-export function climbPace(world: World, avatar: WorldAvatar, at: Vector, dir: { x: number, y: number }) {
+export function climbPace(world: World, avatar: WorldAvatar, at: Vector, dir: { x: number, y: number }, across = 0) {
   const gait = avatar.info & AGENT_ALWAYS_RUN ? 'run' : 'walk'
-  const steepest = Math.cos(STEEPEST_CLIMB[gait] * Math.PI / 180)
-  const { z, normal } = world.floorUnder(avatar.region, at, STEP_HEIGHT + 0.01, (n, top) =>
-    n.z > steepest - 1e-6 && top - at.z <= STEP_HEIGHT + 1e-3)
+  const limit = STEEPEST_CLIMB[gait] * Math.PI / 180
+  // As a step does, it reaches as high as the steepest climb rises over `across`.
+  const { z, normal } = world.floorUnder(avatar.region, at, Math.max(STEP_HEIGHT, across * Math.tan(limit)) + 0.01, (n, top) =>
+    n.z > Math.cos(limit) - 1e-6 && (top - at.z <= STEP_HEIGHT + 1e-3 || top - at.z <= across * Math.sqrt(1 - n.z * n.z) / n.z + 1e-3))
   const length = Math.hypot(dir.x, dir.y)
   const object = !!normal
   if (!normal || normal.z >= 1 || !length) return { z, object, pace: 1, rise: 0 }

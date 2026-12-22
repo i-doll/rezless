@@ -190,7 +190,7 @@ function coastAlong(world: World, avatar: WorldAvatar, p: Vector, to: Vector, sp
       continue
     }
     // As a step does, it reads the slope just ahead of the feet, or else where the step ends.
-    const at = (s: number) => climbPace(world, avatar, { x: p.x + dir.x * (d + s), y: p.y + dir.y * (d + s), z }, dir)
+    const at = (s: number) => climbPace(world, avatar, { x: p.x + dir.x * (d + s), y: p.y + dir.y * (d + s), z }, dir, s)
     const near = at(0.01)
     const end = near.rise ? null : at(step)
     const ahead = end?.rise ? { ...near, pace: end.pace, rise: end.rise } : near
