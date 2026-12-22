@@ -70,7 +70,7 @@ const JUMP_SPEED = 8.82
 /** In the air a held direction key pushes the avatar toward 5 m/s; without one it keeps its speed. */
 const AIR_SPEED = 5
 const AIR_TAU = 0.53
-const GRAVITY = 9.8
+export const GRAVITY = 9.8
 /** A fall lands "Landing" below 11.6 m/s, "Soft Landing" below 16.4 m/s and "Standing Up" from then on. */
 const LANDING_MS = 650
 const SOFT_LANDING_SPEED = 11.6
@@ -830,6 +830,11 @@ function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector
 export function followsFloor(world: World, avatar: WorldAvatar) {
   const motion = motions.get(avatar), p = avatar.position
   return !motion?.drop && (p === motion?.footing || Math.abs(p.z - world.floorHeight(avatar.region, p)) < 0.05)
+}
+
+/** How fast a walker falling off an edge is falling, or null if it isn't. */
+export function fallSpeed(avatar: WorldAvatar) {
+  return motions.get(avatar)?.drop?.vz ?? null
 }
 
 /**

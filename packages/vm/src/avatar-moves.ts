@@ -1,7 +1,7 @@
 import { AGENT_ALWAYS_RUN, AGENT_FLYING, AGENT_IN_AIR, AGENT_SITTING } from './generated/constants.js'
 import {
-  COAST_TAU, FLY_DOWN_SPEED, FOLLOW_DOWN_SPEED, FLY_DOWN_TAU, FLY_SPEED, FLY_TAU, FLY_UP_SPEED, FLY_UP_TAU, FRAME_MS, REST_SPEED, RUN_SPEED,
-  STOP_MS, TURN_FROM_MS, TURN_RATE, TURN_UNTIL_MS, WALK_SPEED, climbPace, followsFloor, heldKeys, turning, type MovementKey,
+  COAST_TAU, FLY_DOWN_SPEED, FOLLOW_DOWN_SPEED, GRAVITY, FLY_DOWN_TAU, FLY_SPEED, FLY_TAU, FLY_UP_SPEED, FLY_UP_TAU, FRAME_MS, REST_SPEED, RUN_SPEED,
+  STOP_MS, TURN_FROM_MS, TURN_RATE, TURN_UNTIL_MS, WALK_SPEED, climbPace, fallSpeed, followsFloor, heldKeys, turning, type MovementKey,
 } from './avatar-motion.js'
 import { rotateVector } from './values/ops.js'
 import type { Vector } from './values/types.js'
@@ -170,21 +170,30 @@ function holdFor(distance: number, speed: number, top: number, tau: number): num
 function coastAlong(world: World, avatar: WorldAvatar, p: Vector, to: Vector, speed: number, coast: number): number {
   const length = Math.hypot(to.x - p.x, to.y - p.y)
   if (!length) return 0
-  if (!followsFloor(world, avatar)) return coast
+  let fall = fallSpeed(avatar)
+  if (fall === null && !followsFloor(world, avatar)) return coast
   const dir = { x: (to.x - p.x) / length, y: (to.y - p.y) / length }
   // Partway up a step, a coasting avatar drops back to the floor it stood on.
-  let d = 0, level = 0, z = climbPace(world, avatar, p, dir).z, rise = 0, stepped = false, falling = false
+  let d = 0, level = 0, z = fall === null ? climbPace(world, avatar, p, dir).z : p.z, rise = 0, stepped = false
+  const dt = FRAME_MS / 1000
   for (let t = FRAME_MS / 2; t < STOP_MS; t += FRAME_MS) {
-    const step = speed * (1 - t / STOP_MS) * FRAME_MS / 1000
+    const step = speed * (1 - t / STOP_MS) * dt
     level += step
     if (stepped) continue
-    // Off an edge it falls, keeping its pace across.
-    if (falling) { d += step; continue }
+    // Off an edge it falls, keeping its pace across, until it lands.
+    if (fall !== null) {
+      d += step
+      const floor = world.floorHeight(avatar.region, { x: p.x + dir.x * d, y: p.y + dir.y * d, z })
+      z += (fall - GRAVITY * dt / 2) * dt
+      fall -= GRAVITY * dt
+      if (z <= floor) { z = floor; fall = null; rise = 0 }
+      continue
+    }
     // As a step does, it reads the slope just ahead of the feet.
     const ahead = climbPace(world, avatar, { x: p.x + dir.x * (d + 0.01), y: p.y + dir.y * (d + 0.01), z }, dir)
     // A coasting avatar doesn't go up a step, so the coast ends at its foot.
     if (ahead.object && ahead.z - z > (step + 0.01) * Math.max(rise, ahead.rise) + 1e-3) { stepped = true; continue }
-    if (ahead.z < z - FOLLOW_DOWN_SPEED * FRAME_MS / 1000) { falling = true; d += step; continue }
+    if (ahead.z < z - FOLLOW_DOWN_SPEED * dt) { fall = 0; d += step; continue }
     d += step * ahead.pace
     z = ahead.z
     rise = ahead.rise

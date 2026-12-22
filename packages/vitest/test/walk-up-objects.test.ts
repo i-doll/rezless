@@ -280,6 +280,17 @@ describe('walking up an object ramp', () => {
     expect(Math.abs(f.avatar.position.x - goal.x)).toBeLessThan(0.1)
   })
 
+  it('walks a walkAvatar off a low platform onto a ramp to a goal up it', async () => {
+    const f = await ramp(60)
+    await box(f.world, v(FOOT - 3, 100, FLOOR + 0.1), v(6, 3, 0.2))
+    f.avatar.position = v(FOOT - 2, 100, FLOOR + 0.2 + STAND)
+    const goal = v(FOOT + 0.6, 100, 0)
+    const walk = f.world.walkAvatar(f.avatar, goal)
+    f.world.advanceTime(6000)
+    await walk
+    expect(Math.abs(f.avatar.position.x - goal.x)).toBeLessThan(0.1)
+  })
+
   it('walks a walkAvatar up rising terrain', async () => {
     const world = new World()
     world.addRegion('home', { x: 0, y: 0 }, { ground: (x: number) => 22 + 0.2 * (x - 100) })
