@@ -489,6 +489,14 @@ default {
     const samples = f.run(0, 22, 9000)
     for (const s of samples) expect(s.pos.z).toBeLessThan(TOP + 2 + STAND + 1e-6)
   })
+
+  it('gives an avatar no speed while a floor going up and down rises back towards it', async () => {
+    const f = await platform('stand', keyframed(2, 1000, 'KFM_PING_PONG'))
+    const samples = f.run(0, 22, 5000)
+    const above = samples.filter(s => s.pos.z > s.top + STAND + 0.01)
+    expect(above.length).toBeGreaterThan(10)
+    for (const s of above) expect(s.vel.z).toBe(0)
+  })
 })
 
 describe('an avatar a keyframed floor carries, in further ways', () => {

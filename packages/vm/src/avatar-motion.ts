@@ -654,8 +654,9 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   // avatar left above it only once it reaches it.
   const top = floors.length ? ground.top + rose(floors) : ground.top
   const up = Math.max(0, top - avatar.position.z)
-  // Once the motion stops, the avatar leaves at the speed the motion last rose at.
-  const speed = motionOfFloor ? Math.max(0, motionOfFloor.rising) : ground.speed
+  // Once the motion stops, the avatar leaves at the speed the motion last rose at. A floor still
+  // below the avatar carries it at no speed.
+  const speed = top < avatar.position.z - 1e-3 ? 0 : motionOfFloor ? Math.max(0, motionOfFloor.rising) : ground.speed
   if (up > 0) lift(avatar, up)
   const under = playing && world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH).prims
     .some(key => floors.some(f => f.prim.key === key))
