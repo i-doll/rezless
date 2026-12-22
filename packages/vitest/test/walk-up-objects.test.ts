@@ -208,11 +208,15 @@ describe('walking up an object ramp', () => {
     f.avatar.position = v(FOOT + 2, 100, f.surface(FOOT + 2) + STAND)
     f.world.holdKeys(f.avatar, ['up'])
     const start = f.prim.params.position
+    let last = f.avatar.position.z
     for (let i = 1; i <= 5; i++) {
       f.prim.params.position = { ...start, z: start.z + 0.02 * i }
       f.world.advanceTime(22)
       expect(f.avatar.position.x).toBe(FOOT + 2)
-      expect(f.avatar.position.z).toBeCloseTo(f.surface(FOOT + 2) + 0.02 * i + STAND, 3)
+      // It rises behind the ramp, as a floor stepped up under it pushes it out (rising-floor.test.ts).
+      expect(f.avatar.position.z).toBeGreaterThan(last)
+      expect(f.avatar.position.z).toBeLessThan(f.surface(FOOT + 2) + 0.02 * i + STAND)
+      last = f.avatar.position.z
     }
   })
 
@@ -355,15 +359,22 @@ describe('stepping onto a box', () => {
       }
     })
 
-  it('keeps a walker on a floor rising 0.15 m a frame under it', async () => {
+  // In-world: a floor stepped up faster than about 1 m/s left the avatar behind, and it fell through
+  // once the floor's top passed its centre (rising-floor.test.ts).
+  it('drops a walker through a floor rising 0.15 m a frame under it', async () => {
     const f = await fixture()
     const lift = await box(f.world, v(FOOT - 4, 100, FLOOR - 0.25), v(6, 6, 0.5))
     f.go()
+    let last = f.avatar.position.z
     for (let i = 1; i <= 10; i++) {
       lift.params.position = v(FOOT - 4, 100, FLOOR - 0.25 + 0.15 * i)
       f.world.advanceTime(22)
-      expect(f.avatar.position.z).toBeCloseTo(FLOOR + 0.15 * i + STAND, 3)
+      expect(f.avatar.position.z - last).toBeLessThan(0.022 + 1e-9)
+      last = f.avatar.position.z
     }
+    expect(f.avatar.position.z).toBeLessThan(FLOOR + 1.5)
+    f.world.advanceTime(1000)
+    expect(f.avatar.position.z).toBeCloseTo(FLOOR + STAND, 3)
   })
 
   // In-world: crouch-walking into 0.3, 0.6 and 0.75 m boxes -> it went up onto each; into a 0.78 m

@@ -6,7 +6,8 @@ import { moveWearerQuietly, tellWornMoving } from './builtins/motion.js'
 import type { AnimationState } from './builtins/animation.js'
 import { mulRotation, rotateVector } from './values/ops.js'
 import type { Rotation, Vector } from './values/types.js'
-import type { World, WorldAvatar } from './world.js'
+import type { Prim } from './prim.js'
+import { STANDING_OFFSET, type World, type WorldAvatar } from './world.js'
 
 /** A movement key a viewer holds for its avatar. */
 export type MovementKey = 'forward' | 'back' | 'left' | 'right' | 'turnLeft' | 'turnRight' | 'up' | 'down'
@@ -102,6 +103,14 @@ const RUN_READS_WALKING = 40
 /** A walker steps up onto an object's top up to this far above its feet, rising at STEP_RISE_SPEED in place. */
 const STEP_HEIGHT = 0.75
 const STEP_RISE_SPEED = 2
+/**
+ * A floor stepped up into an avatar pushes it back out, closing PUSH_RATE of the gap a second but
+ * rising no faster than PUSH_SPEED. Once the floor's top is more than PUSH_REACH above its centre,
+ * the avatar falls through.
+ */
+const PUSH_RATE = 2
+const PUSH_SPEED = 1
+const PUSH_REACH = 0.28
 const STRIDING_AFTER_MS = 300
 const FALLING_DOWN_AFTER_MS = 550
 const FALL_AIR_SPEED = 14.4
@@ -199,7 +208,36 @@ interface Motion {
   lift: number
   /** Where the last step left the walker on its floor, until something else moves it. */
   footing: Vector | null
+  /** How far below the top of a floor that rose into it the avatar still is. */
+  lag: number
+  /** The vertical speed a keyframed floor carried the avatar at in this frame. */
+  carry: number
+  /** Whether a floor pushed the avatar up this frame. */
+  pushed: boolean
 }
+
+/** A prim an avatar stands on, and its and its root's height when the avatar last looked. */
+interface Floor {
+  readonly prim: Prim
+  readonly z: number
+  readonly rootZ: number
+}
+
+/**
+ * The prims an avatar stands on, none on the terrain, the height they hold it at, and how fast
+ * keyframed motion carried it up since its look before.
+ */
+interface Ground {
+  readonly floors: readonly Floor[]
+  readonly top: number
+  readonly keyframed: boolean
+  readonly speed: number
+  readonly from: Vector
+  /** Whether a prim's move recorded these floors since the avatar last looked; a found floor stays recorded until it looks again. */
+  noted?: boolean
+}
+
+const grounds = new WeakMap<WorldAvatar, Ground>()
 
 const motions = new WeakMap<WorldAvatar, Motion>()
 
@@ -212,6 +250,7 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
       turns: [], turnShown: false, rotating: false, grounded: null, flyTried: false, upHeld: false,
       walkKeys: new Set(), settling: null, settleAt: 0, settleShown: false, carried: 0,
       drop: null, fellOff: false, downIgnored: false, climb: 0, pace: 1, lastPace: 1, steep: false, lift: 0, footing: null,
+      lag: 0, carry: 0, pushed: false,
     }
     motions.set(avatar, motion)
   }
@@ -339,7 +378,8 @@ function needsTicks(avatar: WorldAvatar, motion: Motion): boolean {
   if (avatar.info & AGENT_SITTING) return motion.keys.size > 0
   const { x, y, z } = motion.velocity
   return motion.phase !== 'idle' && motion.phase !== 'fly' || !!(x || y || z) || motion.keys.size > 0 || motion.pressed.size > 0 ||
-    motion.turns.length > 0 || motion.turnShown || motion.rotating || motion.settling !== null || motion.drop !== null || motion.lift > 0
+    motion.turns.length > 0 || motion.turnShown || motion.rotating || motion.settling !== null || motion.drop !== null || motion.lift > 0 ||
+    motion.lag > 0 || motion.pushed || motion.carry !== 0 || !!grounds.get(avatar)?.keyframed
 }
 
 /** Start or end a turn when the turning keys that reach the avatar change. */
@@ -475,13 +515,173 @@ function step(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
   motion.upHeld = keys.has('up')
   motion.lastPace = motion.pace
   motion.pace = 1
+  if (onItsFeet(avatar, motion)) ride(world, avatar, motion, dt)
+  else { motion.lag = 0; motion.carry = 0; motion.pushed = false }
   if (avatar.info & AGENT_FLYING) fly(world, avatar, motion, keys, dt)
   else walk(world, avatar, motion, keys, pressed, dt)
   turn(world, avatar, motion, dt)
   settleTurn(world, avatar, motion)
   const v = motion.velocity
-  avatar.velocity = { x: v.x * motion.pace, y: v.y * motion.pace, z: v.z }
+  avatar.velocity = { x: v.x * motion.pace, y: v.y * motion.pace, z: v.z + motion.carry }
   settle(world, avatar, motion)
+  if (!onItsFeet(avatar, motion)) grounds.delete(avatar)
+  else if (!grounds.get(avatar)?.keyframed) lookDown(world, avatar)
+}
+
+function onItsFeet(avatar: WorldAvatar, motion: Motion) {
+  return !(avatar.info & (AGENT_FLYING | AGENT_IN_AIR)) && !motion.drop && motion.phase !== 'jump' && motion.phase !== 'fall' &&
+    motion.phase !== 'fly' && motion.phase !== 'takeOff'
+}
+
+function primOf(world: World, key: string) {
+  for (const linkset of world.linksets) {
+    if (linkset.dead || linkset.attachment) continue
+    const prim = linkset.prims.find(p => p.key === key)
+    if (prim) return prim
+  }
+  return undefined
+}
+
+const height = (prim: Prim) => prim.regionPosition().z
+const rootHeight = (prim: Prim) => prim.linkset?.prims[0]?.params.position.z ?? 0
+const placed = (prim: Prim) => ({ prim, z: height(prim), rootZ: rootHeight(prim) })
+const keyframed = (floors: readonly Floor[]) => floors.some(f => f.prim.linkset?.prims[0]?.keyframedMotion?.playing)
+const rose = (floors: readonly Floor[]) => Math.max(-Infinity, ...floors.map(f => height(f.prim) - f.z))
+
+/**
+ * Remember the floor under an avatar on its feet before `prim` moves, unless it already stands on
+ * it. Whether the prim may carry the avatar.
+ */
+export function noteFloor(world: World, avatar: WorldAvatar, prim: Prim) {
+  const linkset = prim.linkset!
+  if (linkset.dead || linkset.attachment || linkset.region !== avatar.region) return false
+  if (avatar.info & (AGENT_SITTING | AGENT_FLYING | AGENT_IN_AIR) || world.landing(avatar)) return false
+  const motion = motions.get(avatar)
+  if (motion && !onItsFeet(avatar, motion)) return false
+  const ground = grounds.get(avatar)
+  const root = prim === linkset.prims[0]
+  if (ground?.noted && ground.floors.length || ground?.floors.some(f => f.prim === prim || root && f.prim.linkset === linkset)) return true
+  // Moving the root moves every prim in the object. An avatar outside a prim's bounds, whichever way
+  // it is turned, plus its own height, can't be standing on it.
+  const near = (p: Prim) => {
+    const at = p.regionPosition(), { x, y, z } = p.params.size, reach = Math.hypot(x, y, z) / 2
+    return Math.hypot(at.x - avatar.position.x, at.y - avatar.position.y) <= reach &&
+      Math.abs(at.z - avatar.position.z) <= reach + STANDING_OFFSET + PUSH_REACH
+  }
+  if (!(root ? linkset.prims.some(near) : near(prim))) return false
+  if (!ground?.keyframed) {
+    lookDown(world, avatar)
+    grounds.get(avatar)!.noted = true
+  }
+  return true
+}
+
+/** Remember the prims the avatar stands on, or is pushed out of. */
+function lookDown(world: World, avatar: WorldAvatar) {
+  const p = avatar.position
+  const before = grounds.get(avatar)
+  const floor = world.floorUnder(avatar.region, p, STANDING_OFFSET + PUSH_REACH)
+  const known = floor.prims.some(key => before?.floors.some(f => f.prim.key === key))
+  const on = floor.z - p.z > -0.05 && (floor.z - p.z < 0.05 || known)
+  const prims = on ? floor.prims.flatMap(key => primOf(world, key) ?? []) : []
+  const floors = prims.map(placed)
+  const carried = keyframed(floors)
+  grounds.set(avatar, {
+    floors, top: floor.z, keyframed: carried, speed: carried && known ? before!.speed : 0, from: p,
+  })
+}
+
+function lift(avatar: WorldAvatar, dz: number) {
+  moveWearerQuietly(() => { avatar.position = { ...avatar.position, z: avatar.position.z + dz } })
+}
+
+/** Push the avatar back out of a floor stepped up into it, or let it fall once that leaves it in the air. */
+function ride(world: World, avatar: WorldAvatar, motion: Motion, dt: number) {
+  const ground = grounds.get(avatar)
+  const pushed = motion.lag > 0
+  motion.carry = ground?.keyframed ? ground.speed : 0
+  motion.lag = 0
+  motion.pushed = false
+  if (!ground?.floors.length || ground.keyframed) return
+  const floor = world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH)
+  const gap = floor.z - avatar.position.z
+  if (gap > 1e-5 && (pushed || rose(ground.floors) > 0) && floor.prims.some(key => ground.floors.some(f => f.prim.key === key))) {
+    let rise = Math.min(gap * (1 - Math.exp(-PUSH_RATE * dt)), PUSH_SPEED * dt)
+    if (gap - rise < 1e-3) rise = gap
+    motion.lag = gap - rise
+    motion.pushed = true
+    lift(avatar, rise)
+  } else if (rose(ground.floors) > 0 && -gap > 0.05) motion.drop = { since: world.clock.now, vz: 0 }
+}
+
+/** Keep a motion ticking, starting it at the current time if it isn't. */
+function wake(world: World, avatar: WorldAvatar) {
+  const motion = motionOf(avatar, world.clock.now)
+  if (motion.ticking) return motion
+  motion.ticking = world.clock.scheduleTask(presence(world, avatar), world.clock.now, () => {
+    motion.ticking = null
+    startTicking(world, avatar, motion)
+  })
+  return motion
+}
+
+/**
+ * Follow the prims an avatar on its feet stands on, whenever the clock moves and after each script
+ * runs. Keyframed motion carries the avatar up with them at once; once it stops, or the floor is
+ * gone from under the avatar, the avatar goes on up at the speed it was carried at. An avatar that
+ * isn't moving wakes once its floor's root rises, to be pushed out of it frame by frame. In-world, a
+ * child prim raised under a standing avatar passed up through it, while one raised under a walker or
+ * a turning avatar pushed it up.
+ */
+export function watchFloor(world: World, avatar: WorldAvatar) {
+  if (avatar.info & (AGENT_SITTING | AGENT_FLYING | AGENT_IN_AIR) || world.landing(avatar)) return
+  const motion = motions.get(avatar)
+  if (motion && !onItsFeet(avatar, motion)) return
+  const before = grounds.get(avatar)
+  if (before?.from !== avatar.position) lookDown(world, avatar)
+  // A walker whose keyframed floor stopped since it last moved goes on up at the speed it was carried at.
+  const ground = before?.keyframed && !grounds.get(avatar)!.keyframed ? before : grounds.get(avatar)!
+  const floors = ground.floors.filter(f => f.prim.linkset && !f.prim.linkset.dead)
+  ground.noted = false
+  const motionOfFloor = floors.map(f => f.prim.linkset?.prims[0]?.keyframedMotion).find(m => m)
+  const playing = !!motionOfFloor?.playing
+  if (!ground.keyframed && !playing && motionOfFloor?.placedAt !== world.clock.now) {
+    if (!motion?.ticking && floors.some(f => rootHeight(f.prim) > f.rootZ)) wake(world, avatar)
+    return
+  }
+  const now = world.clock.now
+  // The floor's top follows the floor down too, so a floor that sinks and rises again carries an
+  // avatar left above it only once it reaches it.
+  const top = floors.length ? ground.top + rose(floors) : ground.top
+  const up = Math.max(0, top - avatar.position.z)
+  // Once the motion stops, the avatar leaves at the speed the motion last rose at. A floor still
+  // below the avatar carries it at no speed.
+  const speed = top < avatar.position.z - 1e-3 ? 0 : motionOfFloor ? Math.max(0, motionOfFloor.rising) : ground.speed
+  if (up > 0) lift(avatar, up)
+  const under = playing && world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH).prims
+    .some(key => floors.some(f => f.prim.key === key))
+  if (!under) {
+    grounds.delete(avatar)
+    if (speed > 0) {
+      // The throw's frames start with it, however the clock reached this moment.
+      const motion = motionOf(avatar, now)
+      motion.ticking?.()
+      motion.at = now
+      motion.drop = { since: now, vz: speed }
+      scheduleTick(world, avatar, motion)
+    }
+    return
+  }
+  grounds.set(avatar, {
+    floors: floors.map(f => placed(f.prim)), top, keyframed: true, speed, from: avatar.position,
+  })
+  const carried = wake(world, avatar)
+  // The avatar moves at the floor's speed from the moment it is carried, before its next frame.
+  if (carried.carry !== speed) {
+    carried.carry = speed
+    avatar.velocity = { ...avatar.velocity, z: carried.velocity.z + speed }
+    settle(world, avatar, carried)
+  }
 }
 
 function elapsed(world: World, motion: Motion): number {
@@ -540,9 +740,9 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
     }
     const falling = motion.drop?.vz ?? 0
     enter(world, motion, 'jump')
-    // A jump from the terrain or a solid object, partway up a step or from a fall off one, lands on what is under it;
-    // one from anything else lands back at its height. A jump while falling adds to the fall's speed.
-    motion.floor = falling || motion.lift > 0 || Math.abs(avatar.position.z - world.floorHeight(avatar.region, avatar.position)) < 0.05 ? null : avatar.position.z
+    // A jump from the terrain or a solid object, partway up a step, pushed up by a floor or from a fall off one, lands
+    // on what is under it; one from anything else lands back at its height. A jump while falling adds to the fall's speed.
+    motion.floor = falling || motion.lift > 0 || motion.lag > 0 || Math.abs(avatar.position.z - world.floorHeight(avatar.region, avatar.position)) < 0.05 ? null : avatar.position.z
     motion.lift = 0
     // A jump up an object's surface leaves at the climb's slowed pace.
     motion.velocity = { x: motion.velocity.x * motion.lastPace, y: motion.velocity.y * motion.lastPace, z: falling + JUMP_SPEED }
@@ -729,9 +929,11 @@ function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vect
     const limit = STEEPEST_CLIMB[gait] * Math.PI / 180
     const rise = (n: Vector, across: number) => across * Math.sqrt(1 - n.z * n.z) / n.z
     const across = Math.hypot(x - p.x, y - p.y)
-    // A floor that rose under the feet since the last frame lifts the walker with it.
+    // The walker walks on the top of a floor that rose into it, still lagging below by `lag`, and a
+    // floor that rose under it partway up a step lifts it with it.
+    const lag = motion.lag
     const { z: under, normal: standingOn } = world.floorUnder(avatar.region, p, 0.1 + across)
-    const base = Math.max(p.z, under + motion.lift)
+    const base = Math.max(p.z + lag, under + motion.lift)
     motion.lift = 0
     // Look from as high as the steepest climb rises over the step, taking a surface that rises from
     // the feet no steeper than that, or anything up to STEP_HEIGHT.
@@ -757,7 +959,7 @@ function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vect
     }
     let next = ahead.z
     // An object's top reads a few micrometres off in single precision; that keeps the height.
-    if (Math.abs(next - p.z) < 1e-5) next = p.z
+    if (Math.abs(next - p.z - lag) < 1e-5) next = p.z + lag
     // Up a step the walker rises in place, while a key pushes it on; coasting, it drops back.
     const along = (n: Vector) => Math.max(0, -(n.x * (x - p.x) + n.y * (y - p.y)) / n.z)
     const slopes = [ahead.normal, up, standingOn].map(n => n ? along(n) : 0)
@@ -770,8 +972,8 @@ function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vect
       motion.steep = true
     }
     // A step that goes nowhere settles onto the floor it already stands on.
-    if (next >= p.z - FOLLOW_DOWN_SPEED * dt || x === p.x && y === p.y && p.z - next < 0.05) {
-      z = next
+    if (next >= p.z + lag - FOLLOW_DOWN_SPEED * dt || x === p.x && y === p.y && p.z + lag - next < 0.05) {
+      z = next - lag
       footed = true
       motion.climb = dt ? (z - p.z) / dt : 0
     } else {
@@ -832,7 +1034,7 @@ function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector
 /** Whether a walker keeps to the floor under it, rather than keeping its height or falling. */
 export function followsFloor(world: World, avatar: WorldAvatar) {
   const motion = motions.get(avatar), p = avatar.position
-  return !motion?.drop && (p === motion?.footing || Math.abs(p.z - world.floorHeight(avatar.region, p)) < 0.05)
+  return !motion?.drop && (p === motion?.footing || !!motion?.lag || Math.abs(p.z - world.floorHeight(avatar.region, p)) < 0.05)
 }
 
 /** How fast a walker falling off an edge is falling, or null if it isn't. */
@@ -936,8 +1138,8 @@ function fly(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Moveme
 /** Tell worn objects when the avatar sets off and comes to rest. */
 function settle(world: World, avatar: WorldAvatar, motion: Motion): void {
   const { x, y, z } = motion.velocity
-  // Turning in place counts as moving.
-  const moving = !!(x || y || z) || motion.rotating
+  // Turning in place counts as moving, and so does riding a floor up.
+  const moving = !!(x || y || z) || motion.rotating || motion.carry !== 0 || motion.pushed
   if (moving === motion.moving) return
   motion.moving = moving
   motion.movingTask?.()
@@ -987,6 +1189,7 @@ export function flyingChanged(world: World, avatar: WorldAvatar, flying: boolean
 /** Stop an avatar's movement where it is, as a sit or teleport does; held keys stay held. */
 export function stopMotion(world: World, avatar: WorldAvatar): void {
   avatar.velocity = { x: 0, y: 0, z: 0 }
+  grounds.delete(avatar)
   const motion = motions.get(avatar)
   if (!motion) return
   motion.ticking?.()
@@ -997,6 +1200,9 @@ export function stopMotion(world: World, avatar: WorldAvatar): void {
   enter(world, motion, 'idle')
   motion.drop = null
   motion.lift = 0
+  motion.lag = 0
+  motion.carry = 0
+  motion.pushed = false
   motion.downIgnored = false
   setFlags(avatar, 0, AGENT_CROUCHING | AGENT_WALKING)
   motion.turns = motion.turns.filter(t => t.released === null)
@@ -1013,6 +1219,7 @@ export function stopMotion(world: World, avatar: WorldAvatar): void {
 
 /** Forget a logged-off avatar's keys and movement. */
 export function forgetMotion(avatar: WorldAvatar): void {
+  grounds.delete(avatar)
   const motion = motions.get(avatar)
   if (!motion) return
   motion.ticking?.()

@@ -211,6 +211,18 @@ export class Prim {
     this.appearance.description = this.description
     this.madeBy = opts.creator
     if (opts.mesh) setMesh(this.params, opts.mesh.faces, deterministicKey(`mesh/${this.key}`))
+    // Avatars on the prim learn where it was before it moves or grows under them.
+    for (const name of ['position', 'size'] as const) {
+      let value = this.params[name]
+      Object.defineProperty(this.params, name, {
+        enumerable: true,
+        get: () => value,
+        set: (next: Vector) => {
+          this.#linkset?.world?.primMoving(this)
+          value = next
+        },
+      })
+    }
   }
 
   /** Add a script to this prim's inventory and roster. `creator` defaults to NULL_KEY, as for a Library script. */

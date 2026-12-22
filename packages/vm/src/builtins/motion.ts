@@ -438,6 +438,9 @@ export function stillCopy(copy: Linkset): void {
 /** Object-owned motion. Simulator frame drift is not simulated. */
 export class KeyframedMotion {
   playing = true
+  /** The vertical speed of the stretch the motion last placed the prim on, in m/s, and when. */
+  rising = 0
+  placedAt = -Infinity
   /** How many times the motion was stopped. */
   stops = 0
   private completed = false
@@ -608,6 +611,8 @@ export class KeyframedMotion {
       const s=segments[i]!
       if (elapsed>s.duration && i<segments.length-1) { elapsed-=s.duration;continue }
       const t=Math.min(1,elapsed/s.duration)
+      this.rising=(s.to.position.z-s.from.position.z)/s.duration*1000
+      this.placedAt=now
       this.prim.params.position=approach(s.from.position,s.to.position,t)
       this.prim.params.rotation=interpolate(s.from.rotation,s.to.rotation,t)
       // The end can come before the wake for an edge passed in its last moment.

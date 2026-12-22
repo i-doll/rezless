@@ -479,17 +479,25 @@ export class LinksetClock {
   /** Virtual milliseconds since linkset construction. Strictly monotonic. */
   private time = 0
   private readonly timeListeners = new Set<(now: number) => void>()
+  private readonly lateListeners = new Set<(now: number) => void>()
 
   get now(): number { return this.time }
   set now(value: number) {
     this.time = value
     for (const update of this.timeListeners) update(value)
+    for (const update of this.lateListeners) update(value)
   }
 
   /** Continuous simulator properties update before scripts observe the new time. */
   onAdvance(update: (now: number) => void): () => void {
     this.timeListeners.add(update)
     return () => { this.timeListeners.delete(update) }
+  }
+
+  /** Runs after the onAdvance updates, so it sees where they left things at the new time. */
+  onAdvanced(update: (now: number) => void) {
+    this.lateListeners.add(update)
+    return () => { this.lateListeners.delete(update) }
   }
 
   /** @param startUnixTime Unix time in seconds when `now` is 0. */
