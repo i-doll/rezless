@@ -46,10 +46,10 @@ default {
 }
 `
 
-/** Raise the box by `rise` in `ms` with keyframed motion, from 1 s after it starts. */
-const keyframed = (rise: number, ms: number, mode = 'KFM_FORWARD') => `
+/** Raise the box by `rise` in `ms` with keyframed motion, from `start` s after it starts. */
+const keyframed = (rise: number, ms: number, mode = 'KFM_FORWARD', start = 1) => `
 default {
-  state_entry() { llSetTimerEvent(1); }
+  state_entry() { llSetTimerEvent(${start}); }
   timer() {
     llSetTimerEvent(0);
     llSetPrimitiveParams([PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);
@@ -165,7 +165,7 @@ default {
     expect(f.avatar.position.z).toBeCloseTo(TOP + 0.2 + STAND, 3)
   })
 
-  it('pushes a standing avatar up a rise state_entry makes before the clock moves', async () => {
+  it('pushes a standing avatar up from the first rise its floor makes, in state_entry before the clock moves', async () => {
     const world = new World()
     world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
     const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'rider', position: v(75, 100, TOP + STAND) })
@@ -174,10 +174,20 @@ default {
       prims: [{ scripts: [{ name: 'lift', source: { source: 'default { state_entry() { llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_POSITION, llGetPos() + <0, 0, 0.2>]); } }' } }] }],
     })
     linkset.prims[0]!.params.size = v(60, 10, 0.5)
-    world.advanceTime(1)
     scripts.lift!.start()
     world.advanceTime(4000)
     expect(avatar.position.z).toBeCloseTo(TOP + 0.2 + STAND, 3)
+  })
+
+  it('leaves an avatar turning a little low on a box that never moves where it is', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'rider', position: v(75, 100, TOP + STAND - 0.02) })
+    const { linkset } = await loadLinkset({ world, region: 'home', owner: OWNER, position: v(100, 100, TOP - 0.25), prims: [{}] })
+    linkset.prims[0]!.params.size = v(60, 10, 0.5)
+    world.holdKeys(avatar, ['turnLeft'])
+    for (let t = 0; t < 2000; t += 100) world.advanceTime(100)
+    expect(avatar.position.z).toBe(TOP + STAND - 0.02)
   })
 
   it('leaves an avatar well above a box it once stood on where it is when the box rises', async () => {
@@ -207,8 +217,7 @@ default {
   })
 })
 
-describe('a child prim raised under an avatar', () => {
-  const child = (step: number) => `
+const childSteps = (step: number) => `
 default {
   state_entry() { llSetTimerEvent(1); }
   timer() {
@@ -221,6 +230,9 @@ default {
   }
 }
 `
+
+describe('a child prim raised under an avatar', () => {
+  const child = childSteps
   it.each([0.1, 0.5])('passes up through a standing avatar in steps of %f m', async step => {
     const f = await platform('stand', child(step), true)
     const samples = f.beforeSteps(15)
@@ -236,6 +248,25 @@ default {
   })
 })
 
+describe('an avatar on a rising floor, however the clock is stepped', () => {
+  const cases = [
+    ['stand', 'stepped', () => steps(0.2, 15), false],
+    ['walk', 'stepped', () => steps(0.2, 15), false],
+    ['walk', 'child prim', () => childSteps(0.1), true],
+    ['stand', 'keyframed', () => keyframed(10, 1000, 'KFM_FORWARD', 1.01), false],
+    ['walk', 'keyframed', () => keyframed(10, 1000, 'KFM_FORWARD', 1.01), false],
+  ] as const
+  it.each(cases)('puts a %s avatar on a %s floor at the same height', async (gait, _kind, source, child) => {
+    for (const at of [1500, 1990, 2000, 2010, 2500, 4000, 6000]) {
+      const whole = await platform(gait, source(), child)
+      whole.world.advanceTime(at)
+      const framed = await platform(gait, source(), child)
+      for (let t = 0; t < at; t += 22) framed.world.advanceTime(Math.min(22, at - t))
+      expect(whole.avatar.position.z, `${at} ms`).toBeCloseTo(framed.avatar.position.z, 6)
+    }
+  })
+})
+
 describe('a keyframed floor rising under an avatar', () => {
   it.each(gaits.flatMap(gait => [[3, 3000], [3, 600], [10, 1000]].map(([rise, ms]) => [gait, rise!, ms!] as const)))(
     'carries a %s avatar %f m up in %i ms at its height', async (gait, rise, ms) => {
@@ -248,6 +279,12 @@ describe('a keyframed floor rising under an avatar', () => {
       // From its first frame on the moving floor.
       for (const s of moving.slice(1, -1)) expect(s.vel.z).toBeCloseTo(speed, 3)
     })
+
+  it.each(gaits)('throws a %s avatar on up when a fast rise stops, with the clock stepped past the stop at once', async gait => {
+    const f = await platform(gait, keyframed(10, 1000, 'KFM_FORWARD', 1.01))
+    f.world.advanceTime(2600)
+    expect(f.avatar.position.z).toBeGreaterThan(TOP + 10 + STAND + 1)
+  })
 
   it.each(gaits)('throws a %s avatar on up when a fast rise stops, and lands it back on the floor', async gait => {
     const f = await platform(gait, keyframed(10, 1000))

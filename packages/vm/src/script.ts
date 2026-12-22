@@ -1205,6 +1205,7 @@ export class Script {
       if (this.started) this.linkset.clock.schedule(this, this.now, eventName, payload)
       return
     }
+    this.linkset.clock.ran()
     if (!this.started && this.boot(eventName !== 'state_entry')) {
       this.linkset.settle([this])
       if (this.slua && eventName === 'state_entry') return
@@ -1230,6 +1231,7 @@ export class Script {
     if (this.started || this.rezHeld) return
     // A stopped script runs state_entry once it is set running, as with startAll.
     if (!this.running) return this.queueStart()
+    this.linkset.clock.ran()
     this.boot()
     this.linkset.settle([this])
   }

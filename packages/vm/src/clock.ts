@@ -496,14 +496,14 @@ export class LinksetClock {
 
   /**
    * Runs after the onAdvance updates, so it sees where they left things at the new time, and again
-   * after each handler a script runs.
+   * before and after each handler a script runs.
    */
   onAdvanced(update: (now: number) => void) {
     this.lateListeners.add(update)
     return () => { this.lateListeners.delete(update) }
   }
 
-  /** A script ran at the current time: tell the onAdvanced listeners. */
+  /** A script runs or ran at the current time: tell the onAdvanced listeners. */
   ran() {
     for (const update of this.lateListeners) update(this.time)
   }

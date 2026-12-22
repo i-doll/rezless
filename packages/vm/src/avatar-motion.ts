@@ -567,12 +567,13 @@ function lift(avatar: WorldAvatar, dz: number) {
 /** Push the avatar back out of a floor stepped up into it, or let it fall once that leaves it in the air. */
 function ride(world: World, avatar: WorldAvatar, motion: Motion, dt: number) {
   const ground = grounds.get(avatar)
+  const pushed = motion.lag > 0
   motion.carry = ground?.keyframed ? ground.speed : 0
   motion.lag = 0
   if (!ground?.floors.length || ground.keyframed) return
   const floor = world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH)
   const gap = floor.z - avatar.position.z
-  if (gap > 1e-5 && floor.prims.some(key => ground.floors.some(f => f.prim.key === key))) {
+  if (gap > 1e-5 && (pushed || rose(ground.floors) > 0) && floor.prims.some(key => ground.floors.some(f => f.prim.key === key))) {
     let rise = Math.min(gap * (1 - Math.exp(-PUSH_RATE * dt)), PUSH_SPEED * dt)
     if (gap - rise < 1e-3) rise = gap
     motion.lag = gap - rise
@@ -603,8 +604,10 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   if (avatar.info & (AGENT_SITTING | AGENT_FLYING | AGENT_IN_AIR) || world.landing(avatar)) return
   const motion = motions.get(avatar)
   if (motion && !onItsFeet(avatar, motion)) return
-  if (grounds.get(avatar)?.from !== avatar.position) lookDown(world, avatar)
-  const ground = grounds.get(avatar)!
+  const before = grounds.get(avatar)
+  if (before?.from !== avatar.position) lookDown(world, avatar)
+  // A walker whose keyframed floor stopped since it last moved goes on up at the speed it was carried at.
+  const ground = before?.keyframed && !grounds.get(avatar)!.keyframed ? before : grounds.get(avatar)!
   const floors = ground.floors.filter(f => f.prim.linkset && !f.prim.linkset.dead)
   const playing = keyframed(floors)
   if (!ground.keyframed && !playing) {
