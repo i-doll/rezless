@@ -630,6 +630,8 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
       enter(world, motion, 'idle')
       motion.velocity = { x: 0, y: 0, z: 0 }
       motion.climb = 0
+      // Coming to rest over an edge, it reads "Walking" until it lands.
+      if (motion.drop) return
       flags(0, AGENT_WALKING)
       show('Standing')
     }
@@ -641,7 +643,7 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
   motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: motion.drop ? motion.drop.vz : motion.climb }
   if (!motion.drop) {
     // Landed before it read "Falling Down": it walks on, slows or stands as on the ground.
-    if (drop && aloft) groundAgain(world, avatar, motion)
+    if (drop && (aloft || motion.phase === 'idle')) groundAgain(world, avatar, motion)
     return
   }
   const t = world.clock.now - motion.drop.since

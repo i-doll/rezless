@@ -234,6 +234,24 @@ describe('walking off the edge of a solid object', () => {
     expect(r.pos.z).toBeCloseTo(FLOOR + STAND, 5)
   })
 
+  // In-world: forward held for 0.32, 0.36, 0.40, 0.44, 0.48 and 0.52 s, 1.5 m from the edge of a 1 m
+  // drop -> each run coasted over, read "Walking", then "Striding" ("Walking" between frames) as it
+  // came to rest across, and "Standing" as it touched down on the floor below; never "Standing" in
+  // the air.
+  it('reads "Walking" until it lands when it comes to rest over a small drop', async () => {
+    for (let ms = 300; ms <= 480; ms += 20) {
+      const f = await fixture({ drop: 1 })
+      f.hold('forward')
+      f.at(ms)
+      f.release()
+      const samples = f.trace(ms + 1500)
+      expect(states(samples)).toEqual(['Walking', 'Striding', 'Standing'])
+      const standing = samples.find(s => s.anim === 'Standing')!
+      expect(standing.pos.z).toBeCloseTo(FLOOR + STAND, 5)
+      expect(standing.info & (AGENT_WALKING | AGENT_IN_AIR)).toBe(0)
+    }
+  })
+
   // In-world: with always-run on -> "Running" at 5.13 m/s to the edge, 5.1-5.13 m/s across while
   // "Striding" (which flickered with "Walking", never "Running"), "Falling Down" with the speed
   // across rising past 5.13 m/s (to 5.91), "Landing", then "Walking" and "Running" again. Running
