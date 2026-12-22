@@ -384,17 +384,32 @@ describe('stepping onto a box', () => {
     expect(after.at(-1)!.anim).toBe('Standing')
   })
 
-  it('walks a walkAvatar onto a box to a goal just past its edge', async () => {
+  it('walks a walkAvatar onto a box to a goal past its edge', async () => {
     const f = await fixture()
     await box(f.world, v(FOOT + 1.5, 100, FLOOR + 0.375), v(3, 3, 0.75))
-    const goal = v(FOOT + 0.3, 100, 0)
+    const goal = v(FOOT + 0.5, 100, 0)
     const walk = f.world.walkAvatar(f.avatar, goal)
     f.world.advanceTime(6000)
     await walk
     // Letting go partway up would drop it back, so it holds forward until it is up and then coasts.
     expect(f.avatar.position.z).toBeCloseTo(FLOOR + 0.75 + STAND, 5)
     expect(f.avatar.position.x).toBeGreaterThan(goal.x)
-    expect(f.avatar.position.x - goal.x).toBeLessThan(3.2 * 0.42 / 2)
+    expect(f.avatar.position.x - goal.x).toBeLessThan(3.2 * 0.42 / 4)
+  })
+
+  // In-world: forward let go 0.2 to 0.5 m short of a 0.4 m wide box 0.08 or 0.15 m high -> each of
+  // four coasts stopped against its side and stood there; with forward still held at the box it
+  // stepped up and went on across at full speed.
+  it('stops a walkAvatar at the foot of a low narrow box when a coast up it would go further past the goal', async () => {
+    const f = await fixture()
+    await box(f.world, v(FOOT + 0.2, 100, FLOOR + 0.04), v(0.4, 3, 0.08))
+    const goal = v(FOOT + 0.3, 100, 0)
+    const walk = f.world.walkAvatar(f.avatar, goal)
+    f.world.advanceTime(6000)
+    await walk
+    expect(f.avatar.position.z).toBeCloseTo(FLOOR + STAND, 5)
+    expect(f.avatar.position.x).toBeLessThanOrEqual(FOOT)
+    expect(goal.x - f.avatar.position.x).toBeLessThan(3.2 * 0.42 / 4)
   })
 
   it('walks a walkAvatar through a box too high to step onto, to a goal past its edge', async () => {

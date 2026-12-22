@@ -167,11 +167,11 @@ function holdFor(distance: number, speed: number, top: number, tau: number): num
  * How far an avatar at `p` coasts toward `to` once forward comes up: `coast` on level ground, less
  * where a climb on the way slows it.
  */
-function coastAlong(world: World, avatar: WorldAvatar, p: Vector, to: Vector, speed: number, coast: number): number {
+function coastAlong(world: World, avatar: WorldAvatar, p: Vector, to: Vector, speed: number, coast: number) {
   const length = Math.hypot(to.x - p.x, to.y - p.y)
-  if (!length) return 0
+  if (!length) return { distance: 0, stepped: false }
   let fall = fallSpeed(avatar)
-  if (fall === null && !followsFloor(world, avatar)) return coast
+  if (fall === null && !followsFloor(world, avatar)) return { distance: coast, stepped: false }
   const dir = { x: (to.x - p.x) / length, y: (to.y - p.y) / length }
   // Partway up a step, a coasting avatar drops back to the floor it stood on.
   let d = 0, level = 0, z = fall === null ? climbPace(world, avatar, p, dir).z : p.z, rise = 0, stepped = false
@@ -201,7 +201,7 @@ function coastAlong(world: World, avatar: WorldAvatar, p: Vector, to: Vector, sp
     z = ahead.z
     rise = ahead.rise
   }
-  return coast * d / level
+  return { distance: coast * d / level, stepped }
 }
 
 export function walkAvatar(world: World, avatar: WorldAvatar, to: Vector, opts: WalkAvatarOptions = {}): Promise<void> {
@@ -222,8 +222,10 @@ export function walkAvatar(world: World, avatar: WorldAvatar, to: Vector, opts: 
         // Another frame held is worth it while the coast falls short by more than a frame's travel.
         const travel = last ? Math.hypot(p.x - last.x, p.y - last.y) : speed() * FRAME_MS / 1000
         last = p
-        const left = ahead(avatar, to) - coastAlong(world, avatar, p, to, speed(), coast())
-        if (moved && left > travel) return move.after(FRAME_MS, release)
+        const along = coastAlong(world, avatar, p, to, speed(), coast())
+        const left = ahead(avatar, to) - along.distance
+        // Up a step it goes on a whole coast past the top, so it stops at the foot if that is nearer.
+        if (moved && left > travel && !(along.stepped && left < coast() / 2)) return move.after(FRAME_MS, release)
         move.release(['forward'])
         move.when(() => standing(world, avatar), move.done)
       }
