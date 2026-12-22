@@ -113,6 +113,8 @@ const PUSH_RATE = 2
 const PUSH_SPEED = 1
 const PUSH_REACH = 0.28
 const STRIDING_AFTER_MS = 300
+/** An avatar crouching in place whose floor drops away reads "Crouching", crouched, for 0.4 s. */
+const CROUCHED_STRIDING_AFTER_MS = 400
 const FALLING_DOWN_AFTER_MS = 550
 const FALL_AIR_SPEED = 14.4
 const FALL_AIR_TAU = 3.7
@@ -148,6 +150,8 @@ type Phase = 'idle' | 'walk' | 'stop' | 'crouch' | 'preJump' | 'jump' | 'fall' |
 interface Drop {
   readonly since: number
   vz: number
+  /** Whether it started under an avatar crouching in place. */
+  readonly crouched?: boolean
 }
 
 interface Turn {
@@ -174,6 +178,8 @@ interface Motion {
   /** What the worn objects were last told. */
   announced: boolean
   movingTask: (() => void) | null
+  /** Whether it started down from rest as its floor dropped away, and worn objects hear so a frame later. */
+  sank: boolean
   at: number
   turns: Turn[]
   turnShown: boolean
@@ -223,15 +229,18 @@ interface Floor {
   readonly linkset: Linkset | undefined
   readonly z: number
   readonly root: Vector | undefined
+  /** The height it held the avatar at. */
+  readonly top: number
+  /** How fast its keyframed motion last carried the avatar up, if the avatar has followed it. */
+  readonly rising: number | undefined
 }
 
 /**
- * The prims an avatar stands on, none on the terrain, the height they hold it at, and how fast
- * keyframed motion carried it up since its look before.
+ * The prims an avatar stands on, none on the terrain, and how fast keyframed motion carried it up
+ * since its look before.
  */
 interface Ground {
   readonly floors: readonly Floor[]
-  readonly top: number
   readonly keyframed: boolean
   readonly speed: number
   readonly from: Vector
@@ -239,6 +248,8 @@ interface Ground {
   readonly at: number
   /** Whether a prim's move recorded these floors since the avatar last looked; a found floor stays recorded until it looks again. */
   noted?: boolean
+  /** Whether one of these floors moved, changed size or went phantom since the avatar last followed them. */
+  touched?: boolean
 }
 
 const grounds = new WeakMap<WorldAvatar, Ground>()
@@ -250,7 +261,7 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
   if (!motion) {
     motion = {
       keys: new Set(), pressed: new Set(), phase: 'idle', since: now, velocity: { x: 0, y: 0, z: 0 }, floor: null,
-      stopFrom: { x: 0, y: 0, z: 0 }, crouchMoving: null, ticking: null, updating: null, moving: false, announced: false, movingTask: null, at: now,
+      stopFrom: { x: 0, y: 0, z: 0 }, crouchMoving: null, ticking: null, updating: null, moving: false, announced: false, movingTask: null, sank: false, at: now,
       turns: [], turnShown: false, rotating: false, grounded: null, flyTried: false, upHeld: false,
       walkKeys: new Set(), settling: null, settleAt: 0, settleShown: false, carried: 0,
       drop: null, fellOff: false, downIgnored: false, climb: 0, pace: 1, lastPace: 1, steep: false, lift: 0, footing: null,
@@ -548,7 +559,7 @@ function primOf(world: World, key: string) {
 
 const height = (prim: Prim) => prim.regionPosition().z
 const rootPosition = (prim: Prim) => prim.linkset?.prims[0]?.params.position
-const placed = (prim: Prim): Floor => ({ prim, linkset: prim.linkset, z: height(prim), root: rootPosition(prim) })
+const placed = (prim: Prim, top: number, rising?: number): Floor => ({ prim, linkset: prim.linkset, z: height(prim), root: rootPosition(prim), top, rising })
 /** Whether the floor's object moved or went since the avatar looked, or the prim left it. */
 const shifted = (f: Floor) => {
   const now = rootPosition(f.prim), was = f.root
@@ -569,7 +580,9 @@ export function noteFloor(world: World, avatar: WorldAvatar, prim: Prim) {
   if (motion && !onItsFeet(avatar, motion)) return false
   const ground = grounds.get(avatar)
   const root = prim === linkset.prims[0]
-  if (ground?.noted && ground.floors.length || ground?.floors.some(f => f.prim === prim || root && f.prim.linkset === linkset)) return true
+  const underIt = ground?.floors.some(f => f.prim === prim || root && f.prim.linkset === linkset)
+  if (underIt) ground!.touched = true
+  if (ground?.noted && ground.floors.length || underIt) return true
   // Moving the root moves every prim in the object. An avatar outside a prim's bounds, whichever way
   // it is turned, plus its own height, can't be standing on it.
   const near = (p: Prim) => {
@@ -593,10 +606,10 @@ function lookDown(world: World, avatar: WorldAvatar) {
   const known = floor.prims.some(key => before?.floors.some(f => f.prim.key === key))
   const on = floor.z - p.z > -0.05 && (floor.z - p.z < 0.05 || known)
   const prims = on ? floor.prims.flatMap(key => primOf(world, key) ?? []) : []
-  const floors = prims.map(placed)
+  const floors = prims.map(prim => placed(prim, floor.z))
   const carried = keyframed(floors)
   grounds.set(avatar, {
-    floors, top: floor.z, keyframed: carried, speed: carried && known ? before!.speed : 0, from: p, at: world.clock.now,
+    floors, keyframed: carried, speed: carried && known ? before!.speed : 0, from: p, at: world.clock.now,
   })
 }
 
@@ -624,8 +637,14 @@ function ride(world: World, avatar: WorldAvatar, motion: Motion, dt: number) {
     motion.pushed = true
     lift(avatar, rise)
   } else if (rose(ground.floors) > 0 && -gap > 0.05 || still(motion) && gap < -1e-3 && ground.from === avatar.position) {
-    motion.drop = { since: world.clock.now, vz: 0 }
+    sink(world, motion, 0)
   }
+}
+
+/** Start a fall as the floor drops away under an avatar on its feet. */
+function sink(world: World, motion: Motion, vz: number) {
+  motion.drop = { since: world.clock.now, vz, crouched: motion.phase === 'crouch' && still(motion) }
+  if (!motion.moving && !motion.announced) motion.sank = true
 }
 
 /** Whether the avatar stands or crouches in place, rather than walking or slowing to a stop. */
@@ -646,12 +665,12 @@ function wake(world: World, avatar: WorldAvatar) {
 
 /**
  * Follow the prims an avatar on its feet stands on, whenever the clock moves and after each script
- * runs. Keyframed motion carries the avatar up or down with them at once; once a rise stops, or the
- * floor is gone from under the avatar, the avatar goes on up at the speed it was carried at. An
- * avatar that isn't moving wakes once its floor's root moves or its floor goes, to be pushed out of
- * it frame by frame or to fall. In-world, a child prim raised or lowered under a standing avatar, or
- * a floor made phantom or thinner, left it where it was, while a walker or a turning avatar was
- * pushed up or fell.
+ * runs. Keyframed motion carries the avatar up, down and across with them at once, on the highest of
+ * them still under it or on whatever else holds it higher; once a rise stops, or the floors are gone
+ * from under the avatar, it goes on at the speed it was carried at. An avatar that isn't moving wakes
+ * once its floor's root moves, its floor goes, or a change to its floor leaves it standing lower, to
+ * be pushed out of it frame by frame or to fall. A child prim raised through a standing avatar
+ * leaves it where it was.
  */
 export function watchFloor(world: World, avatar: WorldAvatar) {
   if (avatar.info & (AGENT_SITTING | AGENT_FLYING | AGENT_IN_AIR) || world.landing(avatar)) return
@@ -659,56 +678,74 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   if (motion && !onItsFeet(avatar, motion)) return
   const before = grounds.get(avatar)
   if (before?.from !== avatar.position) lookDown(world, avatar)
+  const looked = grounds.get(avatar)!
   // A walker whose keyframed floor stopped since it last moved goes on up at the speed it was carried at.
-  const ground = before?.keyframed && !grounds.get(avatar)!.keyframed ? before : grounds.get(avatar)!
-  const floors = ground.floors.filter(f => f.prim.linkset && !f.prim.linkset.dead)
+  const ground = before?.keyframed && !looked.keyframed && looked.floors.some(f => before.floors.some(b => b.prim === f.prim)) ? before : looked
   ground.noted = false
-  const motionOfFloor = floors.map(f => f.prim.linkset?.prims[0]?.keyframedMotion).find(m => m)
-  const playing = !!motionOfFloor?.playing
-  if (!ground.keyframed && !playing && motionOfFloor?.placedAt !== world.clock.now) {
-    if (!motion?.ticking && ground.floors.some(shifted)) wake(world, avatar)
+  const touched = ground.touched
+  ground.touched = false
+  const now = world.clock.now
+  const alive = ground.floors.filter(f => f.prim.linkset && !f.prim.linkset.dead)
+  const keyframes = (f: Floor) => f.prim.linkset?.prims[0]?.keyframedMotion
+  if (!ground.keyframed && !alive.some(f => keyframes(f)?.playing || keyframes(f)?.placedAt === now)) {
+    // A floor that moved, or that changed and now holds the avatar lower, wakes it to be pushed out or to fall.
+    const lower = () => world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH).z < avatar.position.z - 1e-3
+    if (!motion?.ticking && (ground.floors.some(shifted) || touched && rose(ground.floors) <= 0 && lower())) wake(world, avatar)
     return
   }
-  const now = world.clock.now
-  // The floor's top follows the floor down too.
-  const top = floors.length ? ground.top + rose(floors) : ground.top
-  const standsOnIt = () => world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH).prims
-    .some(key => floors.some(f => f.prim.key === key))
+  // The avatar stays on the floors it stood on while they are under it, at the highest one's top,
+  // unless something else under it holds it higher.
+  const reached = (f: Floor) => f.top + height(f.prim) - f.z
+  // Keyframed motion carries the avatar across with the floor it stands on, though not round as it turns.
+  const riding = alive.reduce<Floor | undefined>((best, f) => !best || reached(f) > reached(best) ? f : best, undefined)
+  const from = riding && keyframes(riding) && riding.root, to = riding && rootPosition(riding.prim)
+  if (from && to && (to.x !== from.x || to.y !== from.y)) {
+    const p = avatar.position
+    const x = Math.min(255.999, Math.max(0, p.x + to.x - from.x)), y = Math.min(255.999, Math.max(0, p.y + to.y - from.y))
+    moveWearerQuietly(() => { avatar.position = { x, y, z: p.z } })
+  }
+  const beneath = world.primsBeneath(avatar.region, avatar.position, Math.max(avatar.position.z, ...alive.map(reached)))
+  const floors = alive.filter(f => beneath.has(f.prim.key))
+  const support = world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH)
+  const leave = (speed: number) => {
+    grounds.delete(avatar)
+    // A rise that stops throws the avatar on up; a floor that leaves it in the air on the way down
+    // leaves it falling from the speed it was carried at.
+    if (speed <= 0 && support.z >= avatar.position.z - 1e-3) return
+    // The throw's frames start with it, however the clock reached this moment.
+    const thrown = motionOf(avatar, now)
+    thrown.ticking?.()
+    thrown.at = now
+    if (speed > 0) thrown.drop = { since: now, vz: speed }
+    else sink(world, thrown, Math.min(0, speed, ground.speed))
+    scheduleTick(world, avatar, thrown)
+  }
+  if (!floors.length) return leave(ground.speed)
+  const tops = floors.map(reached)
+  let top = Math.max(...tops)
+  const highest = floors[tops.indexOf(top)]!
   // A floor moved further down than its motion takes it since the avatar looked was lowered, and
   // the avatar falls as from a lowered floor.
-  const travel = (motionOfFloor?.sinking ?? 0) * (now - Math.max(ground.at, motionOfFloor?.started ?? ground.at)) / 1000
+  const travel = Math.max(0, ...floors.map(f => {
+    const motion = keyframes(f)
+    return motion ? motion.sinking * (now - Math.max(ground.at, motion.started)) / 1000 : 0
+  }))
   if (avatar.position.z - top > travel + 1e-3 && !motion?.lift) {
     grounds.set(avatar, { ...ground, keyframed: false, speed: 0, from: avatar.position, at: now })
     wake(world, avatar)
     return
   }
-  // Motion carries the avatar down with it too, to where its last frame leaves the floor, while it
-  // stands on it and isn't stepping up off it.
-  const down = top < avatar.position.z && (playing || motionOfFloor?.placedAt === now) && !motion?.lift && standsOnIt()
-  const up = down ? top - avatar.position.z : Math.max(0, top - avatar.position.z)
-  // Once a rise stops, the avatar leaves at the speed the motion last rose at. A floor still below
-  // the avatar carries it at no speed.
-  if (up) lift(avatar, up)
-  const speed = top < avatar.position.z - 1e-3 ? 0 : motionOfFloor ? motionOfFloor.rising : ground.speed
-  const under = playing && standsOnIt()
-  if (!under) {
-    grounds.delete(avatar)
-    // A rise that stops throws the avatar on up; a floor that leaves it in the air on the way down
-    // leaves it falling from the speed it was carried at.
-    const aloft = world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH).z < avatar.position.z - 1e-3
-    if (speed > 0 || aloft) {
-      // The throw's frames start with it, however the clock reached this moment.
-      const motion = motionOf(avatar, now)
-      motion.ticking?.()
-      motion.at = now
-      motion.drop = { since: now, vz: speed > 0 ? speed : Math.min(0, speed, ground.speed) }
-      scheduleTick(world, avatar, motion)
-    }
-    return
-  }
-  grounds.set(avatar, {
-    floors: floors.map(f => placed(f.prim)), top, keyframed: true, speed, from: avatar.position, at: now,
-  })
+  const held = support.z > top + 1e-3
+  if (held) top = support.z
+  // Motion carries the avatar up or down with its floor, but not down while it steps up off it.
+  if (top > avatar.position.z || top < avatar.position.z && !motion?.lift) lift(avatar, top - avatar.position.z)
+  // Once a rise stops, the avatar leaves at the speed the motion last rose at. A floor that doesn't
+  // hold the avatar carries it at no speed.
+  const speed = held || top < avatar.position.z - 1e-3 ? 0 : keyframes(highest)?.rising ?? highest.rising ?? ground.speed
+  if (!floors.some(f => keyframes(f)?.playing)) return leave(speed)
+  const kept = floors.map((f, i) => placed(f.prim, tops[i]!, keyframes(f)?.rising ?? f.rising))
+  if (held) kept.push(...support.prims.filter(key => !kept.some(f => f.prim.key === key)).flatMap(key => primOf(world, key) ?? []).map(prim => placed(prim, support.z, 0)))
+  grounds.set(avatar, { floors: kept, keyframed: true, speed, from: avatar.position, at: now })
   const carried = wake(world, avatar)
   // The avatar moves at the floor's speed from the moment it is carried, before its next frame.
   if (carried.carry !== speed) {
@@ -810,7 +847,8 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
   const moving = !!(dir.x || dir.y)
   const drop = motion.drop
   // In the air the ground's states and flags give way to the fall's.
-  const aloft = !!drop && world.clock.now - drop.since >= STRIDING_AFTER_MS
+  const airAfter = drop?.crouched ? CROUCHED_STRIDING_AFTER_MS : STRIDING_AFTER_MS
+  const aloft = !!drop && world.clock.now - drop.since >= airAfter
   const show = (state: AnimationState) => { if (!aloft) setState(world, avatar, state) }
   const flags = (on: number, off: number) => { if (!aloft) setFlags(avatar, on, off) }
   const claim = () => { if (!aloft) takeOver(world, avatar) }
@@ -918,7 +956,7 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
     motion.velocity = v
     setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
     setState(world, avatar, 'Falling Down')
-  } else if (t >= STRIDING_AFTER_MS) {
+  } else if (t >= airAfter) {
     setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
     setState(world, avatar, 'Striding')
   }
@@ -1174,15 +1212,18 @@ function settle(world: World, avatar: WorldAvatar, motion: Motion): void {
   const { x, y, z } = motion.velocity
   // Turning in place counts as moving, and so does riding a floor up.
   const moving = !!(x || y || z) || motion.rotating || motion.carry !== 0 || motion.pushed
+  if (x || y || motion.rotating) motion.sank = false
   if (moving === motion.moving) return
   motion.moving = moving
   motion.movingTask?.()
   motion.movingTask = null
   // A move that ends before its moving_start is due, or starts again before its moving_end, tells nothing.
   if (moving === motion.announced) return
-  motion.movingTask = world.clock.scheduleTask(presence(world, avatar), world.clock.now + (moving ? MOVING_START_MS : MOVING_END_MS), () => {
+  const delay = motion.sank ? FRAME_MS : moving ? MOVING_START_MS : MOVING_END_MS
+  motion.movingTask = world.clock.scheduleTask(presence(world, avatar), world.clock.now + delay, () => {
     motion.movingTask = null
     motion.announced = moving
+    if (!moving) motion.sank = false
     tellWornMoving(world, avatar, moving ? 'moving_start' : 'moving_end')
   })
 }

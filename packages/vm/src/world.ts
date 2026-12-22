@@ -833,6 +833,14 @@ export class World {
     return { z: hit.position.z + STANDING_OFFSET, normal: hit.normal, prims }
   }
 
+  /** @internal The keys of the solid prims straight below an avatar at `position`, from above the height `above` it stands at down to the terrain. */
+  primsBeneath(region: string, position: Vector, above: number): Set<string> {
+    const below = this.standingHeight(region, position) - STANDING_OFFSET
+    const hits = castRayBoxes(this.linksets.filter(l => l.region === region), this.objects.filter(o => o.region === region),
+      { x: position.x, y: position.y, z: above + 1 }, { x: position.x, y: position.y, z: below }, { rejectTypes: 1, detectPhantom: false })
+    return new Set(hits.map(h => h.key))
+  }
+
   /** @internal The avatar's llGetAnimation state in its region, if one is recorded. */
   locomotion(avatar: WorldAvatar): AnimationState | undefined {
     return this.animationState(avatar)
