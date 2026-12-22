@@ -172,10 +172,14 @@ export function walkAvatar(world: World, avatar: WorldAvatar, to: Vector, opts: 
     const coast = () => speed() * STOP_MS / 2000
     const walk = () => {
       move.hold(['forward'])
-      move.after(Math.max(0, ahead(avatar, to) - coast()) / speed() * 1000, () => {
+      // A climb slows the avatar, so it keeps forward held until it is a coast from the goal.
+      const release = () => {
+        const pace = Math.hypot(avatar.velocity.x, avatar.velocity.y)
+        if (ahead(avatar, to) - pace * STOP_MS / 2000 > pace * FRAME_MS / 1000) return move.after(FRAME_MS, release)
         move.release(['forward'])
         move.when(() => standing(world, avatar), move.done)
-      })
+      }
+      move.after(Math.max(0, ahead(avatar, to) - coast()) / speed() * 1000, release)
     }
     const go = () => {
       if (opts.run && !(avatar.info & AGENT_ALWAYS_RUN)) ran = world.attemptAvatarMovement(avatar, 'alwaysrun').allowed

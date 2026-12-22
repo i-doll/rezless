@@ -517,8 +517,8 @@ describe('walking down an object ramp', () => {
   // In-world: walking up 30°, 44°, 55° and 70° box ramps -> "Walking" up the surface at 2.89, 2.47,
   // 2.06 and 1.51 m/s along it (2.5, 1.78, 1.17 and 0.51 m/s across), two runs each at 30°, 44° and
   // 55°; an 80° ramp it climbed 2 m and slid back off. It also stepped straight up onto boxes 0.2,
-  // 0.35 and 0.5 m high. rezless walks up a rise of up to 45° at the 3.2 m/s across of level ground;
-  // steeper rises and steps count as walking into the object's side, which it doesn't model.
+  // 0.35 and 0.5 m high. The speeds, the steepest climb and the step height are pinned in
+  // walk-up-objects.test.ts.
   it('walks up a ramp on its surface', async () => {
     const f = await ramp(30)
     f.world.relocateAvatar(f.avatar, 'home', v(EDGE + 6.5, 100, FLOOR + STAND))

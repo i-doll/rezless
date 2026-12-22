@@ -797,13 +797,23 @@ export class World {
    * the terrain or the top of an object that is neither phantom nor volume detect.
    */
   floorHeight(region: string, position: Vector): number {
+    return this.floorUnder(region, position, 0.1).z
+  }
+
+  /**
+   * @internal The floor an avatar at `position` stands on, looking from `reach` above its feet and
+   * passing through object surfaces above its feet that `climbable` refuses, given their normal and
+   * the height the avatar would stand at. `normal` is the object surface's, or null on the terrain.
+   */
+  floorUnder(region: string, position: Vector, reach: number, climbable: (normal: Vector, z: number) => boolean = () => true): { z: number, normal: Vector | null } {
     const terrain = this.standingHeight(region, position)
-    const feet = position.z - STANDING_OFFSET + 0.1
+    const feet = position.z - STANDING_OFFSET + reach
     const below = terrain - STANDING_OFFSET
-    if (feet <= below) return terrain
-    const [hit] = castRayBoxes(this.linksets.filter(l => l.region === region), this.objects.filter(o => o.region === region),
+    if (feet <= below) return { z: terrain, normal: null }
+    const hits = castRayBoxes(this.linksets.filter(l => l.region === region), this.objects.filter(o => o.region === region),
       { x: position.x, y: position.y, z: feet }, { x: position.x, y: position.y, z: below }, { rejectTypes: 1, detectPhantom: false })
-    return hit ? Math.max(terrain, hit.position.z + STANDING_OFFSET) : terrain
+    const hit = hits.find(h => h.position.z + STANDING_OFFSET <= position.z || climbable(h.normal, h.position.z + STANDING_OFFSET))
+    return hit && hit.position.z + STANDING_OFFSET > terrain ? { z: hit.position.z + STANDING_OFFSET, normal: hit.normal } : { z: terrain, normal: null }
   }
 
   /** @internal The avatar's llGetAnimation state in its region, if one is recorded. */
