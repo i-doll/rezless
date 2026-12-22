@@ -2,7 +2,7 @@ import { viewer } from './viewer.js'
 import type { ObjectSale, AvatarPayAction, AvatarPayOptions, AvatarBuyAction } from './rlv/pay.js'
 import type { AvatarGroup } from './rlv/group.js'
 import { flyAvatar, jumpAvatar, moveInterrupted, walkAvatar, type WalkAvatarOptions } from './avatar-moves.js'
-import { flyingChanged, forgetMotion, heldKeys, holdKeys, noteFloor, releaseKeys, stopMotion, watchFloor, type MovementKey } from './avatar-motion.js'
+import { flyingChanged, forgetMotion, heldKeys, holdKeys, noteFloor, pushAvatar, releaseKeys, stopMotion, watchFloor, type MovementKey } from './avatar-motion.js'
 import type { AvatarMovement, AvatarMovementAction, AvatarMovementState } from './rlv/movement.js'
 import type { AvatarDropAction, AvatarDuplicateAction, AvatarEditAction, AvatarRezAction, AvatarTakeAction, AvatarTakeOptions } from './rlv/edit.js'
 import type { AvatarTeleportRequest, TeleportOffer, TeleportOfferDecision } from './rlv/tpoffers.js'
@@ -794,6 +794,15 @@ export class World {
    */
   flyAvatar(avatar: WorldAvatar, to: Vector): Promise<void> {
     return flyAvatar(this, avatar, to)
+  }
+
+  /**
+   * Change the avatar's velocity by `change`, in m/s in the region frame, as a push does, and let
+   * its motion play it out once the clock moves: a push across an avatar on its feet fades within
+   * 0.4 s, one up throws it into the air, and one in the air or in flight adds to its speed.
+   */
+  pushAvatar(avatar: WorldAvatar, change: Vector): void {
+    pushAvatar(this, avatar, change)
   }
 
   /** Jump once with a tap of up. Resolves once the avatar stands again. */

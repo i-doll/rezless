@@ -141,12 +141,31 @@ const AUTO_LAND_BELOW = 4
 const MOVING_START_MS = 220
 const MOVING_END_MS = 120
 
+/**
+ * A push across an avatar on its feet fades with this time constant and stops SHOVE_MS after the
+ * last push; one standing reads "Walking" from SHOVE_WALKING_MS after the first.
+ */
+const SHOVE_TAU = 0.27
+const SHOVE_MS = 400
+const SHOVE_WALKING_MS = 350
+
 type Phase = 'idle' | 'walk' | 'stop' | 'crouch' | 'preJump' | 'jump' | 'fall' | 'land' | 'landed' | 'softLand' | 'standUp' | 'takeOff' | 'fly'
 
 /** A fall that started under a walker, while it still moves as on the ground. */
 interface Drop {
   readonly since: number
   vz: number
+  /** Whether a push threw the avatar up, so it lands as from a jump. */
+  readonly thrown?: boolean
+}
+
+/** A push across an avatar on its feet, at its speed `from` at the last push `since`, in a run of pushes that `began`. */
+interface Shove {
+  readonly from: Vector
+  readonly since: number
+  readonly began: number
+  /** Whether the avatar showed a turn when the run of pushes began. */
+  readonly turning: boolean
 }
 
 interface Turn {
@@ -214,6 +233,7 @@ interface Motion {
   carry: number
   /** Whether a floor pushed the avatar up this frame. */
   pushed: boolean
+  shove: Shove | null
 }
 
 /** A prim an avatar stands on, and its and its root's height when the avatar last looked. */
@@ -250,7 +270,7 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
       turns: [], turnShown: false, rotating: false, grounded: null, flyTried: false, upHeld: false,
       walkKeys: new Set(), settling: null, settleAt: 0, settleShown: false, carried: 0,
       drop: null, fellOff: false, downIgnored: false, climb: 0, pace: 1, lastPace: 1, steep: false, lift: 0, footing: null,
-      lag: 0, carry: 0, pushed: false,
+      lag: 0, carry: 0, pushed: false, shove: null,
     }
     motions.set(avatar, motion)
   }
@@ -379,7 +399,7 @@ function needsTicks(avatar: WorldAvatar, motion: Motion): boolean {
   const { x, y, z } = motion.velocity
   return motion.phase !== 'idle' && motion.phase !== 'fly' || !!(x || y || z) || motion.keys.size > 0 || motion.pressed.size > 0 ||
     motion.turns.length > 0 || motion.turnShown || motion.rotating || motion.settling !== null || motion.drop !== null || motion.lift > 0 ||
-    motion.lag > 0 || motion.pushed || motion.carry !== 0 || !!grounds.get(avatar)?.keyframed
+    motion.lag > 0 || motion.pushed || motion.carry !== 0 || motion.shove !== null || !!grounds.get(avatar)?.keyframed
 }
 
 /** Start or end a turn when the turning keys that reach the avatar change. */
@@ -420,7 +440,7 @@ function turn(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
 }
 
 function standing(world: World, avatar: WorldAvatar, motion: Motion): boolean {
-  return motion.phase === 'idle' && !motion.drop && !(avatar.info & (AGENT_FLYING | AGENT_IN_AIR | AGENT_CROUCHING)) && !world.landing(avatar)
+  return motion.phase === 'idle' && !motion.drop && !motion.shove && !(avatar.info & (AGENT_FLYING | AGENT_IN_AIR | AGENT_CROUCHING)) && !world.landing(avatar)
 }
 
 /** How a walk on `keys` settles once it stops, if it does. */
@@ -488,6 +508,7 @@ function enter(world: World, motion: Motion, phase: Phase): void {
   if (phase !== 'walk' && phase !== 'stop' && phase !== 'crouch' && phase !== 'idle') motion.drop = null
   if (phase !== 'fall' && phase !== 'land' && phase !== 'softLand' && phase !== 'standUp') motion.fellOff = false
   if (phase !== 'walk' && phase !== 'stop') motion.carried = 0
+  if (phase !== 'idle' && phase !== 'walk' && phase !== 'stop' && phase !== 'crouch') motion.shove = null
   motion.phase = phase
   motion.since = world.clock.now
 }
@@ -498,6 +519,7 @@ function step(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
   motion.pressed.clear()
   if (avatar.info & AGENT_SITTING) {
     motion.velocity = { x: 0, y: 0, z: 0 }
+    motion.shove = null
     if (motion.phase !== 'fly') enter(world, motion, 'idle')
     // A sitter doesn't turn; a turning key still held turns it afresh once it stands.
     motion.turns = []
@@ -521,8 +543,8 @@ function step(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
   else walk(world, avatar, motion, keys, pressed, dt)
   turn(world, avatar, motion, dt)
   settleTurn(world, avatar, motion)
-  const v = motion.velocity
-  avatar.velocity = { x: v.x * motion.pace, y: v.y * motion.pace, z: v.z + motion.carry }
+  const v = motion.velocity, shoved = scaled(shoveVelocity(world, motion), motion.pace)
+  avatar.velocity = { x: v.x * motion.pace + shoved.x, y: v.y * motion.pace + shoved.y, z: v.z + motion.carry }
   settle(world, avatar, motion)
   if (!onItsFeet(avatar, motion)) grounds.delete(avatar)
   else if (!grounds.get(avatar)?.keyframed) lookDown(world, avatar)
@@ -783,8 +805,14 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
   if (!keys.has('down')) motion.downIgnored = false
   else if (aloft) motion.downIgnored = true
   const down = keys.has('down') && !motion.downIgnored
+  // A push across fades on, unless the avatar's own keys move it.
+  if (moving) motion.shove = null
+  const across = shoveStep(world, motion, dt)
   let stepped = false
-  const step = (delta: Vector) => { stepped = true; footstep(world, avatar, motion, delta, dt) }
+  const step = (delta: Vector) => {
+    stepped = true
+    footstep(world, avatar, motion, { x: delta.x + across.x, y: delta.y + across.y, z: delta.z }, dt)
+  }
   const ground = (): void => {
     if (!drop && pressed.has('up') && world.attemptAvatarMovement(avatar, 'jump').allowed) {
       takeOver(world, avatar)
@@ -868,7 +896,18 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
   ground()
   if (motion.phase === 'preJump') return
   // A step-up cut short with nothing carrying it on falls back to the floor.
-  if ((motion.drop || motion.lift > 0) && !stepped) step({ x: 0, y: 0, z: 0 })
+  if ((motion.drop || motion.lift > 0 || across.x || across.y) && !stepped) step({ x: 0, y: 0, z: 0 })
+  const shove = motion.shove
+  if (shove && motion.phase === 'idle' && !motion.drop) {
+    // A standing avatar slid by a push reads "Walking" near the end of the slide, one that was
+    // turning all the way, and the turn shows again once it stops.
+    const over = world.clock.now - shove.since >= SHOVE_MS
+    if (over || shove.turning || world.clock.now - shove.began >= SHOVE_WALKING_MS) {
+      setFlags(avatar, over ? 0 : AGENT_WALKING, over ? AGENT_WALKING : 0)
+      setState(world, avatar, over ? 'Standing' : 'Walking')
+    }
+  }
+  if (shove && world.clock.now - shove.since >= SHOVE_MS) motion.shove = null
   motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: motion.drop ? motion.drop.vz : motion.climb }
   if (!motion.drop) {
     // Landed before it read "Falling Down": it walks on, slows or stands as on the ground.
@@ -878,9 +917,10 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
   const t = world.clock.now - motion.drop.since
   if (t >= FALLING_DOWN_AFTER_MS) {
     const v = motion.velocity
+    const thrown = !!motion.drop.thrown
     enter(world, motion, 'fall')
     motion.floor = null
-    motion.fellOff = true
+    motion.fellOff = !thrown
     motion.velocity = v
     setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
     setState(world, avatar, 'Falling Down')
@@ -917,9 +957,16 @@ function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vect
   if (!dt && motion.lift > 0) return
   const p = avatar.position
   let x = Math.min(255.999, Math.max(0, p.x + delta.x)), y = Math.min(255.999, Math.max(0, p.y + delta.y))
-  // The region edge stops the avatar.
-  if (x !== p.x + delta.x) motion.velocity = { ...motion.velocity, x: 0 }
-  if (y !== p.y + delta.y) motion.velocity = { ...motion.velocity, y: 0 }
+  // The region edge stops the avatar, and what is left of a push that way.
+  const shove = motion.shove
+  if (x !== p.x + delta.x) {
+    motion.velocity = { ...motion.velocity, x: 0 }
+    if (shove) motion.shove = { ...shove, from: { ...shove.from, x: 0 } }
+  }
+  if (y !== p.y + delta.y) {
+    motion.velocity = { ...motion.velocity, y: 0 }
+    if (motion.shove) motion.shove = { ...motion.shove, from: { ...motion.shove.from, y: 0 } }
+  }
   let z = p.z
   let footed = false
   motion.pace = 1
@@ -986,7 +1033,8 @@ function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vect
     z = p.z + (drop.vz + vz) / 2 * dt
     drop.vz = vz
     const floor = world.floorHeight(avatar.region, { x, y, z: p.z })
-    if (z <= floor) {
+    // A throw up leaves the floor before it can land on it.
+    if (z <= floor && vz <= 0) {
       z = floor
       footed = true
       motion.drop = null
@@ -1139,7 +1187,7 @@ function fly(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Moveme
 function settle(world: World, avatar: WorldAvatar, motion: Motion): void {
   const { x, y, z } = motion.velocity
   // Turning in place counts as moving, and so does riding a floor up.
-  const moving = !!(x || y || z) || motion.rotating || motion.carry !== 0 || motion.pushed
+  const moving = !!(x || y || z) || motion.rotating || motion.carry !== 0 || motion.pushed || motion.shove !== null
   if (moving === motion.moving) return
   motion.moving = moving
   motion.movingTask?.()
@@ -1186,6 +1234,70 @@ export function flyingChanged(world: World, avatar: WorldAvatar, flying: boolean
   startTicking(world, avatar, motion)
 }
 
+/** A push's speed across now. */
+function shoveVelocity(world: World, motion: Motion): Vector {
+  const shove = motion.shove
+  const t = shove ? world.clock.now - shove.since : SHOVE_MS
+  return t < SHOVE_MS ? scaled(shove!.from, Math.exp(-t / 1000 / SHOVE_TAU)) : { x: 0, y: 0, z: 0 }
+}
+
+/** How far a push carries the avatar across over the frame that just ended, `dt` long. */
+function shoveStep(world: World, motion: Motion, dt: number): Vector {
+  const shove = motion.shove
+  if (!shove) return { x: 0, y: 0, z: 0 }
+  const end = world.clock.now - shove.since, start = Math.max(0, end - dt * 1000)
+  const fade = (ms: number) => Math.exp(-ms / 1000 / SHOVE_TAU)
+  const a = fade(start), b = fade(Math.min(end, SHOVE_MS))
+  return b < a ? scaled(shove.from, SHOVE_TAU * (a - b)) : { x: 0, y: 0, z: 0 }
+}
+
+/**
+ * Change an avatar's velocity by `change` at once, as a push does, and let its motion play it out.
+ * In-world, a push across an avatar standing or slowing from a walk faded and stopped within 0.4 s,
+ * and one up threw it into the air without "PreJumping"; a walker's own keys kept its pace across. A push in the air or in flight added to its speed. A seated avatar, one getting
+ * ready to jump and one landing didn't move.
+ */
+export function pushAvatar(world: World, avatar: WorldAvatar, change: Vector): void {
+  if (!world.avatars.includes(avatar) || avatar.info & AGENT_SITTING) return
+  const now = world.clock.now
+  const motion = motionOf(avatar, now)
+  // Play out the frame so far, so the push starts from now.
+  if (motion.ticking) {
+    const dt = (now - motion.at) / 1000
+    motion.ticking()
+    motion.ticking = null
+    motion.at = now
+    step(world, avatar, motion, dt)
+  }
+  const add = (v: Vector) => ({ x: v.x + change.x, y: v.y + change.y, z: v.z + change.z })
+  const phase = motion.phase
+  if (avatar.info & AGENT_FLYING || phase === 'fly' || phase === 'takeOff' || phase === 'jump' || phase === 'fall') {
+    motion.velocity = add(motion.velocity)
+  } else if (phase === 'idle' || phase === 'walk' || phase === 'stop' || phase === 'crouch' || phase === 'landed') {
+    // A push ends the moment of "Walking" after a fall's landing.
+    if (phase === 'landed') {
+      enter(world, motion, 'idle')
+      setFlags(avatar, 0, AGENT_WALKING)
+      setState(world, avatar, 'Standing')
+    }
+    const dir = direction(avatar, effectiveKeys(world, avatar, motion.keys))
+    if (!dir.x && !dir.y && (change.x || change.y)) {
+      const v = shoveVelocity(world, motion)
+      const turning = motion.shove?.turning ?? (motion.turnShown || motion.settleShown)
+      motion.shove = { from: { x: v.x + change.x, y: v.y + change.y, z: 0 }, since: now, began: motion.shove?.began ?? now, turning }
+    }
+    if (motion.drop) motion.drop.vz += change.z
+    else if (change.z > 0) {
+      takeOver(world, avatar)
+      grounds.delete(avatar)
+      motion.lift = 0
+      motion.lag = 0
+      motion.drop = { since: now, vz: change.z, thrown: true }
+    }
+  }
+  startTicking(world, avatar, motion)
+}
+
 /** Stop an avatar's movement where it is, as a sit or teleport does; held keys stay held. */
 export function stopMotion(world: World, avatar: WorldAvatar): void {
   avatar.velocity = { x: 0, y: 0, z: 0 }
@@ -1203,6 +1315,7 @@ export function stopMotion(world: World, avatar: WorldAvatar): void {
   motion.lag = 0
   motion.carry = 0
   motion.pushed = false
+  motion.shove = null
   motion.downIgnored = false
   setFlags(avatar, 0, AGENT_CROUCHING | AGENT_WALKING)
   motion.turns = motion.turns.filter(t => t.released === null)
