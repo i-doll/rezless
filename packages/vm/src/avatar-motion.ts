@@ -84,7 +84,7 @@ const STAND_UP_MS = 2800
  * with AGENT_IN_AIR from 0.3 s and "Falling Down" from 0.55 s. From then a held direction key
  * pushes it across toward 14.4 m/s; without one it keeps its speed.
  */
-const FOLLOW_DOWN_SPEED = 3.6
+export const FOLLOW_DOWN_SPEED = 3.6
 /**
  * Up an object's surface a walker slows with the slope: its speed along its path, walking, running
  * and crouch-walking, as measured at these slopes (in degrees) and straight between them. Past 75°

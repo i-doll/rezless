@@ -269,6 +269,17 @@ describe('walking up an object ramp', () => {
     expect(f.avatar.position.z).toBe(40)
   })
 
+  it('walks a walkAvatar off a platform to a goal over a ramp below', async () => {
+    const f = await ramp(60)
+    await box(f.world, v(FOOT - 3, 100, FLOOR + 1), v(6, 3, 2))
+    f.avatar.position = v(FOOT - 2, 100, FLOOR + 2 + STAND)
+    const goal = v(FOOT + 0.3, 100, 0)
+    const walk = f.world.walkAvatar(f.avatar, goal)
+    f.world.advanceTime(6000)
+    await walk
+    expect(Math.abs(f.avatar.position.x - goal.x)).toBeLessThan(0.1)
+  })
+
   it('walks a walkAvatar to a goal up a ramp', async () => {
     const f = await ramp(44)
     const goal = v(FOOT + 2, 100, 0)
