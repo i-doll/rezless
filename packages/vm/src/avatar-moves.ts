@@ -189,8 +189,11 @@ function coastAlong(world: World, avatar: WorldAvatar, p: Vector, to: Vector, sp
       if (z <= floor) { z = floor; fall = null; rise = 0 }
       continue
     }
-    // As a step does, it reads the slope just ahead of the feet.
-    const ahead = climbPace(world, avatar, { x: p.x + dir.x * (d + 0.01), y: p.y + dir.y * (d + 0.01), z }, dir)
+    // As a step does, it reads the slope just ahead of the feet, or else where the step ends.
+    const at = (s: number) => climbPace(world, avatar, { x: p.x + dir.x * (d + s), y: p.y + dir.y * (d + s), z }, dir)
+    const near = at(0.01)
+    const end = near.rise ? null : at(step)
+    const ahead = end?.rise ? { ...near, pace: end.pace, rise: end.rise } : near
     // A coasting avatar doesn't go up a step, so the coast ends at its foot.
     if (ahead.object && ahead.z - z > (step + 0.01) * Math.max(rise, ahead.rise) + 1e-3) { stepped = true; continue }
     if (ahead.z < z - FOLLOW_DOWN_SPEED * dt) { fall = 0; d += step; continue }
@@ -216,10 +219,11 @@ export function walkAvatar(world: World, avatar: WorldAvatar, to: Vector, opts: 
       const release = () => {
         const p = avatar.position
         const moved = !last || p.x !== last.x || p.y !== last.y || p.z !== last.z
+        // Another frame held is worth it while the coast falls short by more than a frame's travel.
+        const travel = last ? Math.hypot(p.x - last.x, p.y - last.y) : speed() * FRAME_MS / 1000
         last = p
         const left = ahead(avatar, to) - coastAlong(world, avatar, p, to, speed(), coast())
-        const pace = followsFloor(world, avatar) ? climbPace(world, avatar, p, { x: to.x - p.x, y: to.y - p.y }).pace : 1
-        if (moved && left > speed() * pace * FRAME_MS / 1000) return move.after(FRAME_MS, release)
+        if (moved && left > travel) return move.after(FRAME_MS, release)
         move.release(['forward'])
         move.when(() => standing(world, avatar), move.done)
       }
