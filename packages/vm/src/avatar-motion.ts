@@ -756,8 +756,8 @@ function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vect
     // An object's top reads a few micrometres off in single precision; that keeps the height.
     if (Math.abs(next - p.z) < 1e-5) next = p.z
     // Up a step the walker rises in place, while a key pushes it on; coasting, it drops back.
-    const moved = Math.hypot(x - p.x, y - p.y)
-    const slopes = [ahead.normal, up, standingOn].map(n => n ? rise(n, moved) : 0)
+    const along = (n: Vector) => Math.max(0, -(n.x * (x - p.x) + n.y * (y - p.y)) / n.z)
+    const slopes = [ahead.normal, up, standingOn].map(n => n ? along(n) : 0)
     if (ahead.normal && next - base > Math.max(...slopes) + 1e-3) {
       next = motion.phase === 'stop' ? under : Math.min(next, base + STEP_RISE_SPEED * dt)
       motion.lift = next - under
@@ -842,10 +842,11 @@ export function climbPace(world: World, avatar: WorldAvatar, at: Vector, dir: { 
   const { z, normal } = world.floorUnder(avatar.region, at, STEP_HEIGHT + 0.01, (n, top) =>
     n.z > steepest - 1e-6 && top - at.z <= STEP_HEIGHT + 1e-3)
   const length = Math.hypot(dir.x, dir.y)
-  if (!normal || normal.z >= 1 || !length) return { z, pace: 1, rise: 0 }
+  const object = !!normal
+  if (!normal || normal.z >= 1 || !length) return { z, object, pace: 1, rise: 0 }
   const path = Math.atan2(-(normal.x * dir.x + normal.y * dir.y) / length, normal.z)
-  if (path <= 0) return { z, pace: 1, rise: 0 }
-  return { z, pace: climbSpeed(gait, Math.acos(normal.z)) / climbSpeed(gait, 0) * Math.cos(path), rise: Math.tan(path) }
+  if (path <= 0) return { z, object, pace: 1, rise: 0 }
+  return { z, object, pace: climbSpeed(gait, Math.acos(normal.z)) / climbSpeed(gait, 0) * Math.cos(path), rise: Math.tan(path) }
 }
 
 /** The walker's speed along an object's surface `slope` radians steep. */

@@ -280,6 +280,17 @@ describe('walking up an object ramp', () => {
     expect(Math.abs(f.avatar.position.x - goal.x)).toBeLessThan(0.1)
   })
 
+  it('walks a walkAvatar up rising terrain', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: (x: number) => 22 + 0.2 * (x - 100) })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'walker', position: v(100, 100, 22 + STAND) })
+    const goal = v(106, 100, 0)
+    const walk = world.walkAvatar(avatar, goal)
+    world.advanceTime(6000)
+    await walk
+    expect(Math.abs(avatar.position.x - goal.x)).toBeLessThan(0.1)
+  })
+
   it('walks a walkAvatar to a goal up a ramp', async () => {
     const f = await ramp(44)
     const goal = v(FOOT + 2, 100, 0)
@@ -386,6 +397,17 @@ describe('stepping onto a box', () => {
     expect(f.avatar.position.z).toBeLessThan(FLOOR + STAND + 0.75)
     f.world.relocateAvatar(f.avatar, 'home', v(FOOT - 0.03, 110, FLOOR + STAND))
     for (const s of f.trace(2000)) expect(s.pos.z).toBeCloseTo(FLOOR + STAND, 5)
+  })
+
+  it('rises in place onto a box from along a steep ramp', async () => {
+    const f = await ramp(80)
+    const surface = f.surface(FOOT + 0.1)
+    await box(f.world, v(FOOT, 100.75, (FLOOR + surface + 0.35) / 2), v(1, 1.5, surface + 0.35 - FLOOR))
+    f.avatar.position = v(FOOT + 0.1, 99, surface + STAND)
+    f.world.holdKeys(f.avatar, ['left'])
+    const samples = f.trace(1500)
+    expect(highest(samples)).toBeCloseTo(surface + 0.35 + STAND, 4)
+    for (const s of samples) expect(s.vel.z).toBeLessThan(3.3)
   })
 
   // Being stopped by the side isn't modelled: the avatar walks on through the box.
