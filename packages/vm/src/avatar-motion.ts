@@ -70,7 +70,7 @@ const JUMP_SPEED = 8.82
 /** In the air a held direction key pushes the avatar toward 5 m/s; without one it keeps its speed. */
 const AIR_SPEED = 5
 const AIR_TAU = 0.53
-const GRAVITY = 9.8
+export const GRAVITY = 9.8
 /** A fall lands "Landing" below 11.6 m/s, "Soft Landing" below 16.4 m/s and "Standing Up" from then on. */
 const LANDING_MS = 650
 const SOFT_LANDING_SPEED = 11.6
@@ -84,7 +84,24 @@ const STAND_UP_MS = 2800
  * with AGENT_IN_AIR from 0.3 s and "Falling Down" from 0.55 s. From then a held direction key
  * pushes it across toward 14.4 m/s; without one it keeps its speed.
  */
-const FOLLOW_DOWN_SPEED = 3.6
+export const FOLLOW_DOWN_SPEED = 3.6
+/**
+ * Up an object's surface a walker slows with the slope: its speed along its path, walking, running
+ * and crouch-walking, as measured at these slopes (in degrees) and straight between them. Past 75°
+ * Second Life climbs in surges; the speed is held at 75°'s.
+ */
+const CLIMB_SPEEDS = {
+  walk: [[0, WALK_SPEED], [10, 3.17], [20, 3.07], [30, 2.89], [44, 2.47], [55, 2.06], [60, 1.85], [65, 1.66], [70, 1.51], [75, 1.36]],
+  run: [[0, RUN_SPEED], [10, 5.08], [20, 4.89], [30, 4.55], [35, 4.31], [40, 4.04], [44, 3.79], [55, 3.03], [65, 2.37], [70, 2.09], [75, 1.86]],
+  crouch: [[0, CROUCH_WALK_SPEED], [44, 1.6], [60, 1.26], [70, 1.04]],
+} as const
+/** The steepest object surface a walker climbs, in degrees. */
+const STEEPEST_CLIMB = { walk: 80, run: 84, crouch: 70 } as const
+/** Running up an object's surface at least this steep, in degrees, or up a step, reads "Walking". */
+const RUN_READS_WALKING = 40
+/** A walker steps up onto an object's top up to this far above its feet, rising at STEP_RISE_SPEED in place. */
+const STEP_HEIGHT = 0.75
+const STEP_RISE_SPEED = 2
 const STRIDING_AFTER_MS = 300
 const FALLING_DOWN_AFTER_MS = 550
 const FALL_AIR_SPEED = 14.4
@@ -173,6 +190,13 @@ interface Motion {
   downIgnored: boolean
   /** The vertical speed of following the floor in the last frame. */
   climb: number
+  /** How much of its pace across the walker kept going up an object's surface in this frame and the last. */
+  pace: number
+  lastPace: number
+  /** Whether the walker went up a step or a surface steep enough to read "Walking" running in the last frame. */
+  steep: boolean
+  /** How far up a step the walker has risen above the floor under its feet. */
+  lift: number
   /** Where the last step left the walker on its floor, until something else moves it. */
   footing: Vector | null
 }
@@ -187,7 +211,7 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
       stopFrom: { x: 0, y: 0, z: 0 }, crouchMoving: null, ticking: null, updating: null, moving: false, announced: false, movingTask: null, at: now,
       turns: [], turnShown: false, rotating: false, grounded: null, flyTried: false, upHeld: false,
       walkKeys: new Set(), settling: null, settleAt: 0, settleShown: false, carried: 0,
-      drop: null, fellOff: false, downIgnored: false, climb: 0, footing: null,
+      drop: null, fellOff: false, downIgnored: false, climb: 0, pace: 1, lastPace: 1, steep: false, lift: 0, footing: null,
     }
     motions.set(avatar, motion)
   }
@@ -315,7 +339,7 @@ function needsTicks(avatar: WorldAvatar, motion: Motion): boolean {
   if (avatar.info & AGENT_SITTING) return motion.keys.size > 0
   const { x, y, z } = motion.velocity
   return motion.phase !== 'idle' && motion.phase !== 'fly' || !!(x || y || z) || motion.keys.size > 0 || motion.pressed.size > 0 ||
-    motion.turns.length > 0 || motion.turnShown || motion.rotating || motion.settling !== null || motion.drop !== null
+    motion.turns.length > 0 || motion.turnShown || motion.rotating || motion.settling !== null || motion.drop !== null || motion.lift > 0
 }
 
 /** Start or end a turn when the turning keys that reach the avatar change. */
@@ -449,12 +473,14 @@ function step(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
   }
   if (keys.has('up') && !motion.upHeld) pressed.add('up')
   motion.upHeld = keys.has('up')
+  motion.lastPace = motion.pace
+  motion.pace = 1
   if (avatar.info & AGENT_FLYING) fly(world, avatar, motion, keys, dt)
   else walk(world, avatar, motion, keys, pressed, dt)
   turn(world, avatar, motion, dt)
   settleTurn(world, avatar, motion)
   const v = motion.velocity
-  avatar.velocity = { x: v.x, y: v.y, z: v.z }
+  avatar.velocity = { x: v.x * motion.pace, y: v.y * motion.pace, z: v.z }
   settle(world, avatar, motion)
 }
 
@@ -514,10 +540,12 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
     }
     const falling = motion.drop?.vz ?? 0
     enter(world, motion, 'jump')
-    // A jump from the terrain or a solid object, or from a fall off one, lands on what is under it;
+    // A jump from the terrain or a solid object, partway up a step or from a fall off one, lands on what is under it;
     // one from anything else lands back at its height. A jump while falling adds to the fall's speed.
-    motion.floor = falling || Math.abs(avatar.position.z - world.floorHeight(avatar.region, avatar.position)) < 0.05 ? null : avatar.position.z
-    motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: falling + JUMP_SPEED }
+    motion.floor = falling || motion.lift > 0 || Math.abs(avatar.position.z - world.floorHeight(avatar.region, avatar.position)) < 0.05 ? null : avatar.position.z
+    motion.lift = 0
+    // A jump up an object's surface leaves at the climb's slowed pace.
+    motion.velocity = { x: motion.velocity.x * motion.lastPace, y: motion.velocity.y * motion.lastPace, z: falling + JUMP_SPEED }
     setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
     setState(world, avatar, 'Jumping')
     return airborne(world, avatar, motion, dir, dt)
@@ -600,8 +628,8 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
       }
       motion.velocity = scaled(dir, groundSpeed(avatar))
       flags(AGENT_WALKING, AGENT_CROUCHING)
-      show(walkState(world, avatar, motion))
       step(scaled(motion.velocity, dt))
+      show(walkState(world, avatar, motion))
       return
     }
     if (motion.phase === 'walk' || motion.phase === 'crouch' && (motion.velocity.x || motion.velocity.y)) {
@@ -639,7 +667,8 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
   motion.climb = 0
   ground()
   if (motion.phase === 'preJump') return
-  if (motion.drop && !stepped) step({ x: 0, y: 0, z: 0 })
+  // A step-up cut short with nothing carrying it on falls back to the floor.
+  if ((motion.drop || motion.lift > 0) && !stepped) step({ x: 0, y: 0, z: 0 })
   motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: motion.drop ? motion.drop.vz : motion.climb }
   if (!motion.drop) {
     // Landed before it read "Falling Down": it walks on, slows or stands as on the ground.
@@ -662,7 +691,7 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
 }
 
 function walkState(world: World, avatar: WorldAvatar, motion: Motion): AnimationState {
-  return avatar.info & AGENT_ALWAYS_RUN && elapsed(world, motion) >= RUNNING_AFTER_MS ? 'Running' : 'Walking'
+  return avatar.info & AGENT_ALWAYS_RUN && elapsed(world, motion) >= RUNNING_AFTER_MS && !motion.steep ? 'Running' : 'Walking'
 }
 
 /** Show the ground's state again after a fall that ended while it read "Striding". */
@@ -678,23 +707,68 @@ function groundAgain(world: World, avatar: WorldAvatar, motion: Motion): void {
 
 /**
  * Move a walker across by `delta` on its floor. On the terrain or a solid object it keeps to the
- * floor up a rise of up to 45° (any rise of the terrain) and down where that takes at most
- * FOLLOW_DOWN_SPEED, and falls where the floor drops away faster; an avatar standing anywhere else
- * keeps its height.
+ * floor up any rise of the terrain, up an object's surface no steeper than STEEPEST_CLIMB (slowing
+ * as CLIMB_SPEEDS sets), straight up onto an object's top up to STEP_HEIGHT above its feet, and
+ * down where that takes at most FOLLOW_DOWN_SPEED, and falls where the floor drops away faster; an
+ * avatar standing anywhere else keeps its height.
  */
 function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vector, dt: number): void {
+  // No time passing leaves a step partway up where it is.
+  if (!dt && motion.lift > 0) return
   const p = avatar.position
-  const x = Math.min(255.999, Math.max(0, p.x + delta.x)), y = Math.min(255.999, Math.max(0, p.y + delta.y))
+  let x = Math.min(255.999, Math.max(0, p.x + delta.x)), y = Math.min(255.999, Math.max(0, p.y + delta.y))
   // The region edge stops the avatar.
   if (x !== p.x + delta.x) motion.velocity = { ...motion.velocity, x: 0 }
   if (y !== p.y + delta.y) motion.velocity = { ...motion.velocity, y: 0 }
   let z = p.z
   let footed = false
-  if (!motion.drop && (p === motion.footing || Math.abs(p.z - world.floorHeight(avatar.region, p)) < 0.05)) {
-    // Look from as high as a 45° rise, so a floor rising under the step counts.
-    let next = world.floorHeight(avatar.region, { x, y, z: p.z + Math.hypot(x - p.x, y - p.y) })
+  motion.pace = 1
+  motion.steep = false
+  if (followsFloor(world, avatar)) {
+    const gait = motion.phase === 'crouch' ? 'crouch' : avatar.info & AGENT_ALWAYS_RUN ? 'run' : 'walk'
+    const limit = STEEPEST_CLIMB[gait] * Math.PI / 180
+    const rise = (n: Vector, across: number) => across * Math.sqrt(1 - n.z * n.z) / n.z
+    const across = Math.hypot(x - p.x, y - p.y)
+    // A floor that rose under the feet since the last frame lifts the walker with it.
+    const { z: under, normal: standingOn } = world.floorUnder(avatar.region, p, 0.1 + across)
+    const base = Math.max(p.z, under + motion.lift)
+    motion.lift = 0
+    // Look from as high as the steepest climb rises over the step, taking a surface that rises from
+    // the feet no steeper than that, or anything up to STEP_HEIGHT.
+    const floor = (tx: number, ty: number) => {
+      const across = Math.hypot(tx - p.x, ty - p.y)
+      return world.floorUnder(avatar.region, { x: tx, y: ty, z: base }, Math.max(STEP_HEIGHT, across * Math.tan(limit)) + 0.01, (n, top) =>
+        n.z > Math.cos(limit) - 1e-6 && (top - base <= STEP_HEIGHT + 1e-3 || top - base <= rise(n, across) + 1e-3))
+    }
+    const rising = (f: ReturnType<typeof floor>) => f.normal && f.z - base > 1e-5 && f.normal.z < 1 ? f.normal : null
+    let ahead = floor(x, y)
+    // The slope comes from just ahead of the feet, so a step past the top of a climb doesn't miss it.
+    const near = across > 0.01 ? rising(floor(p.x + (x - p.x) * 0.01 / across, p.y + (y - p.y) * 0.01 / across)) : null
+    const up = across ? near ?? rising(ahead) : null
+    if (up) {
+      const slope = Math.acos(up.z)
+      // Across the fall line the path rises less steeply than the surface.
+      const path = Math.atan2(-(up.x * (x - p.x) + up.y * (y - p.y)) / across, up.z)
+      motion.pace = climbSpeed(gait, slope) / climbSpeed(gait, 0) * Math.cos(path)
+      motion.steep = slope * 180 / Math.PI >= RUN_READS_WALKING
+      x = p.x + (x - p.x) * motion.pace
+      y = p.y + (y - p.y) * motion.pace
+      ahead = floor(x, y)
+    }
+    let next = ahead.z
     // An object's top reads a few micrometres off in single precision; that keeps the height.
     if (Math.abs(next - p.z) < 1e-5) next = p.z
+    // Up a step the walker rises in place, while a key pushes it on; coasting, it drops back.
+    const along = (n: Vector) => Math.max(0, -(n.x * (x - p.x) + n.y * (y - p.y)) / n.z)
+    const slopes = [ahead.normal, up, standingOn].map(n => n ? along(n) : 0)
+    if (ahead.normal && next - base > Math.max(...slopes) + 1e-3) {
+      next = motion.phase === 'stop' ? under : Math.min(next, base + STEP_RISE_SPEED * dt)
+      motion.lift = next - under
+      x = p.x
+      y = p.y
+      motion.pace = 0
+      motion.steep = true
+    }
     // A step that goes nowhere settles onto the floor it already stands on.
     if (next >= p.z - FOLLOW_DOWN_SPEED * dt || x === p.x && y === p.y && p.z - next < 0.05) {
       z = next
@@ -753,6 +827,46 @@ function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector
   motion.velocity = { x: 0, y: 0, z: 0 }
   setFlags(avatar, 0, AGENT_IN_AIR | AGENT_WALKING)
   setState(world, avatar, hard ? 'Standing Up' : soft ? 'Soft Landing' : 'Landing')
+}
+
+/** Whether a walker keeps to the floor under it, rather than keeping its height or falling. */
+export function followsFloor(world: World, avatar: WorldAvatar) {
+  const motion = motions.get(avatar), p = avatar.position
+  return !motion?.drop && (p === motion?.footing || Math.abs(p.z - world.floorHeight(avatar.region, p)) < 0.05)
+}
+
+/** How fast a walker falling off an edge is falling, or null if it isn't. */
+export function fallSpeed(avatar: WorldAvatar) {
+  return motions.get(avatar)?.drop?.vz ?? null
+}
+
+/**
+ * Where a walker heading along `dir` would stand on reaching `at` (from about `at.z`), and how much of
+ * its pace across it keeps there, for walkAvatar to judge its coast.
+ */
+export function climbPace(world: World, avatar: WorldAvatar, at: Vector, dir: { x: number, y: number }, across = 0) {
+  const gait = avatar.info & AGENT_ALWAYS_RUN ? 'run' : 'walk'
+  const limit = STEEPEST_CLIMB[gait] * Math.PI / 180
+  // As a step does, it reaches as high as the steepest climb rises over `across`.
+  const { z, normal } = world.floorUnder(avatar.region, at, Math.max(STEP_HEIGHT, across * Math.tan(limit)) + 0.01, (n, top) =>
+    n.z > Math.cos(limit) - 1e-6 && (top - at.z <= STEP_HEIGHT + 1e-3 || top - at.z <= across * Math.sqrt(1 - n.z * n.z) / n.z + 1e-3))
+  const length = Math.hypot(dir.x, dir.y)
+  const object = !!normal
+  if (!normal || normal.z >= 1 || !length) return { z, object, pace: 1, rise: 0 }
+  const path = Math.atan2(-(normal.x * dir.x + normal.y * dir.y) / length, normal.z)
+  if (path <= 0) return { z, object, pace: 1, rise: 0 }
+  return { z, object, pace: climbSpeed(gait, Math.acos(normal.z)) / climbSpeed(gait, 0) * Math.cos(path), rise: Math.tan(path) }
+}
+
+/** The walker's speed along an object's surface `slope` radians steep. */
+function climbSpeed(gait: keyof typeof CLIMB_SPEEDS, slope: number): number {
+  const table = CLIMB_SPEEDS[gait]
+  const degrees = slope * 180 / Math.PI
+  const i = table.findIndex(([d]) => d >= degrees)
+  if (i < 0) return table.at(-1)![1]
+  if (i === 0) return table[0][1]
+  const [[d0, s0], [d1, s1]] = [table[i - 1]!, table[i]!]
+  return s0 + (s1 - s0) * (degrees - d0) / (d1 - d0)
 }
 
 function approach(from: number, to: number, dt: number, tau: number): number {
@@ -882,6 +996,7 @@ export function stopMotion(world: World, avatar: WorldAvatar): void {
   motion.floor = null
   enter(world, motion, 'idle')
   motion.drop = null
+  motion.lift = 0
   motion.downIgnored = false
   setFlags(avatar, 0, AGENT_CROUCHING | AGENT_WALKING)
   motion.turns = motion.turns.filter(t => t.released === null)
