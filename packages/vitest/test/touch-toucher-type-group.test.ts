@@ -78,15 +78,25 @@ describe.each(['LSL', 'SLua'] as const)('%s touch toucher type and group', (lang
     ['a group the toucher does not have active', GROUP, NULL_KEY, 0],
     ['no group, with the toucher in one', NULL_KEY, GROUP, 0],
     ['no group on either side', NULL_KEY, NULL_KEY, 1],
-    // Not measured: the probe avatars have one group between them, and the viewer tools can't
-    // create or join a group, so two different groups could not be set up. The wiki gives TRUE
-    // only for the same active group.
     ['another group', GROUP, SECOND, 0],
   ])('reads group by the object and toucher groups: %s', async (_, object, active, expected) => {
     const { owner, linkset, script } = await fixture(language, { group: object })
     owner.group = active
     linkset.touch(0)
     expect(read(script)).toEqual(['start', 3, expected, 'touch', 3, expected, 'end', 3, expected])
+  })
+
+  it.each([[GROUP, SECOND], [SECOND, GROUP]])('reads group 0 for another avatar with a different group active', async (object, active) => {
+    // In-world (Aditi, SLua Tideland, 2026-12-22, LSL and SLua): two avatars, each with its own
+    // group active, touched each other's objects, with each object set to its owner's group.
+    // Type read 3 and group 0 in touch_start, touch and touch_end both ways, and
+    // llSameGroup(toucher) read 0.
+    const { world, owner, linkset, script } = await fixture(language, { group: object })
+    owner.group = object
+    const other = world.addAvatar({ key: OTHER, username: 'other', region: 'SLua Tideland', position: { x: 118, y: 48, z: 1997.25 } })
+    other.group = active
+    linkset.touch(0, { avatar: { key: OTHER, name: 'other' } })
+    expect(read(script)).toEqual(['start', 3, 0, 'touch', 3, 0, 'end', 3, 0])
   })
 
   it('compares the toucher with the active group of the avatar wearing the object', async () => {
