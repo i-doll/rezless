@@ -228,6 +228,16 @@ describe('walking up an object ramp', () => {
     }
   })
 
+  it('walks a walkAvatar up a ramp under a ceiling', async () => {
+    const f = await ramp(44)
+    await box(f.world, v(FOOT + 2, 100, 38.25), v(12, 12, 0.5))
+    const goal = v(FOOT + 2, 100, 0)
+    const walk = f.world.walkAvatar(f.avatar, goal)
+    f.world.advanceTime(8000)
+    await walk
+    expect(Math.abs(f.avatar.position.x - goal.x)).toBeLessThan(0.1)
+  })
+
   it('ends a walkAvatar when a script holds the avatar\'s forward key', async () => {
     const f = await fixture()
     const { linkset, scripts } = await loadLinkset({

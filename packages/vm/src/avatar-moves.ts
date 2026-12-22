@@ -171,11 +171,13 @@ function coastAlong(world: World, avatar: WorldAvatar, p: Vector, to: Vector, sp
   const length = Math.hypot(to.x - p.x, to.y - p.y)
   if (!length) return 0
   const dir = { x: (to.x - p.x) / length, y: (to.y - p.y) / length }
-  let d = 0, level = 0
+  let d = 0, level = 0, z = p.z
   for (let t = FRAME_MS / 2; t < STOP_MS; t += FRAME_MS) {
     const step = speed * (1 - t / STOP_MS) * FRAME_MS / 1000
     // As a step does, it reads the slope just ahead of the feet.
-    d += step * climbPace(world, avatar, { x: p.x + dir.x * (d + 0.01), y: p.y + dir.y * (d + 0.01), z: p.z }, dir)
+    const ahead = climbPace(world, avatar, { x: p.x + dir.x * (d + 0.01), y: p.y + dir.y * (d + 0.01), z }, dir)
+    d += step * ahead.pace
+    z = ahead.z
     level += step
   }
   return coast * d / level
@@ -198,7 +200,7 @@ export function walkAvatar(world: World, avatar: WorldAvatar, to: Vector, opts: 
         const moved = !last || p.x !== last.x || p.y !== last.y || p.z !== last.z
         last = p
         const left = ahead(avatar, to) - coastAlong(world, avatar, p, to, speed(), coast())
-        if (moved && left > speed() * climbPace(world, avatar, p, { x: to.x - p.x, y: to.y - p.y }) * FRAME_MS / 1000) return move.after(FRAME_MS, release)
+        if (moved && left > speed() * climbPace(world, avatar, p, { x: to.x - p.x, y: to.y - p.y }).pace * FRAME_MS / 1000) return move.after(FRAME_MS, release)
         move.release(['forward'])
         move.when(() => standing(world, avatar), move.done)
       }

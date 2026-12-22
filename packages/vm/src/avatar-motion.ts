@@ -828,17 +828,18 @@ function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector
 
 /** The walker's speed along an object's surface `slope` radians steep. */
 /**
- * How much of its pace across a walker heading along `dir` keeps on the object surface it would
- * stand on at `at`, for walkAvatar to judge its coast.
+ * Where a walker heading along `dir` would stand on reaching `at` (from about `at.z`), and how much of
+ * its pace across it keeps there, for walkAvatar to judge its coast.
  */
-export function climbPace(world: World, avatar: WorldAvatar, at: Vector, dir: { x: number, y: number }): number {
-  const { normal } = world.floorUnder(avatar.region, { x: at.x, y: at.y, z: avatar.position.z + 10 }, 0.1)
-  const length = Math.hypot(dir.x, dir.y)
-  if (!normal || normal.z >= 1 || !length) return 1
-  const path = Math.atan2(-(normal.x * dir.x + normal.y * dir.y) / length, normal.z)
-  if (path <= 0) return 1
+export function climbPace(world: World, avatar: WorldAvatar, at: Vector, dir: { x: number, y: number }): { z: number, pace: number } {
   const gait = avatar.info & AGENT_ALWAYS_RUN ? 'run' : 'walk'
-  return climbSpeed(gait, Math.acos(normal.z)) / climbSpeed(gait, 0) * Math.cos(path)
+  const steepest = Math.cos(STEEPEST_CLIMB[gait] * Math.PI / 180)
+  const { z, normal } = world.floorUnder(avatar.region, at, STEP_HEIGHT, n => n.z > steepest - 1e-6)
+  const length = Math.hypot(dir.x, dir.y)
+  if (!normal || normal.z >= 1 || !length) return { z, pace: 1 }
+  const path = Math.atan2(-(normal.x * dir.x + normal.y * dir.y) / length, normal.z)
+  if (path <= 0) return { z, pace: 1 }
+  return { z, pace: climbSpeed(gait, Math.acos(normal.z)) / climbSpeed(gait, 0) * Math.cos(path) }
 }
 
 function climbSpeed(gait: keyof typeof CLIMB_SPEEDS, slope: number): number {
