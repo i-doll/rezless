@@ -964,7 +964,8 @@ function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vect
   const shove = motion.shove
   if (shove && (stopX || stopY)) {
     const from = { x: stopX ? 0 : shove.from.x, y: stopY ? 0 : shove.from.y, z: 0 }
-    motion.shove = from.x || from.y ? { ...shove, from } : null
+    // A slide the edge stops ends as one that ran its course, so it reads its ground state again.
+    motion.shove = from.x || from.y ? { ...shove, from } : { ...shove, from, since: world.clock.now - SHOVE_MS }
   }
   let z = p.z
   let footed = false
@@ -1289,7 +1290,8 @@ export function pushAvatar(world: World, avatar: WorldAvatar, change: Vector): v
       const v = shoveVelocity(world, motion)
       const turning = motion.shove?.turning ?? (motion.turnShown || motion.settleShown)
       const from = { x: v.x + change.x, y: v.y + change.y, z: 0 }
-      motion.shove = from.x || from.y ? { from, since: now, began: motion.shove?.began ?? now, turning } : null
+      const shove = motion.shove
+      motion.shove = from.x || from.y ? { from, since: now, began: shove?.began ?? now, turning } : shove && { ...shove, from, since: now - SHOVE_MS }
     }
     if (motion.drop) motion.drop.vz += change.z
     else if (change.z > 0) {

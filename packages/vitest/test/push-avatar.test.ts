@@ -205,6 +205,26 @@ describe('a push across an avatar standing on its floor', () => {
       expect(f.marks()).toEqual([])
     }
   })
+
+  // In-world: a slide that came to rest went back to its ground state (see the standing slides
+  // above). A slide ended early, by a push back or by the region edge, comes to rest the same way.
+  it('reads its ground state again when a slide that reads "Walking" ends early', async () => {
+    const edge = await fixture(v(254.999, 100, 22 + STAND))
+    edge.push(5, 0, 0)
+    const cancelled = await fixture()
+    cancelled.push(0, 5, 0)
+    cancelled.world.advanceTime(374)
+    expect(cancelled.avatar.info & AGENT_WALKING).toBe(AGENT_WALKING)
+    cancelled.world.pushAvatar(cancelled.avatar, v(-cancelled.avatar.velocity.x, -cancelled.avatar.velocity.y, 0))
+    const samples = { edge: edge.trace(2500), cancelled: cancelled.trace(2500) }
+    expect(states(samples.edge)).toContain('Walking')
+    for (const trace of [samples.edge, samples.cancelled]) {
+      const end = trace.at(-1)!
+      expect(end.anim).toBe('Standing')
+      expect(end.info & AGENT_WALKING).toBe(0)
+      expect(end.vel).toEqual(v(0, 0, 0))
+    }
+  })
 })
 
 describe('a push across a walker', () => {
