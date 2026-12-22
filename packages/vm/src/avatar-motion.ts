@@ -1299,7 +1299,8 @@ export function pushAvatar(world: World, avatar: WorldAvatar, change: Vector): v
       grounds.delete(avatar)
       motion.lift = 0
       motion.lag = 0
-      motion.drop = { since: now, vz: change.z, thrown: true }
+      // The push adds to a climb or descent along a slope.
+      motion.drop = { since: now, vz: motion.velocity.z + change.z, thrown: true }
     }
   }
   startTicking(world, avatar, motion)

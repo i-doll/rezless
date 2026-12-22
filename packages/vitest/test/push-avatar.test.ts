@@ -345,6 +345,26 @@ describe('a push up', () => {
     expect(end.info & AGENT_WALKING).toBe(AGENT_WALKING)
   })
 
+  // In-world, on a 25° ramp: walking down it at -1.54 m/s up, 5 m/s up read 3.22 m/s up in the first
+  // sample, where on the flat it read 4.73, so the push added to the descent. Walking up it at
+  // 1.27 m/s up, 5 m/s up read 10.64 m/s up in the first sample and threw the walker 4.2 m (two runs
+  // alike), and 2 m/s up read 5.03 m/s; a standing avatar on the ramp read 4.70 for 5 m/s, as on the
+  // flat. rezless adds the push to the climb, which stays short of the extra throw up a slope.
+  it('adds a push up to a walker\'s climb or descent along a slope', async () => {
+    const slope = Math.tan(25 * Math.PI / 180)
+    for (const sign of [1, -1]) {
+      const world = new World()
+      world.addRegion('home', { x: 0, y: 0 }, { ground: (x: number) => 60 + sign * (x - 100) * slope, water: 20 })
+      const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'pushed', position: v(100, 100, 60 + STAND) })
+      world.holdKeys(avatar, ['forward'])
+      world.advanceTime(1000)
+      const climb = avatar.velocity.z
+      expect(Math.sign(climb)).toBe(sign)
+      world.pushAvatar(avatar, v(0, 0, 5))
+      expect(avatar.velocity.z).toBeCloseTo(climb + 5, 1)
+    }
+  })
+
   // Not measured: the moment of "Walking" lasts about 0.1 s, too short to aim a push at by chat.
   it('throws an avatar that reads "Walking" for a moment after landing a fall off an edge', async () => {
     const f = await fixture()
