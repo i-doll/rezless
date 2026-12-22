@@ -90,7 +90,7 @@ async function platform(gait: 'stand' | 'walk' | 'turn', source: string, child =
   }
   /** Samples just before each step after the first, as the in-world log took them. */
   const beforeSteps = (n: number) => run(199, 200, n * 200 + 3000)
-  return { world, avatar, run, beforeSteps }
+  return { world, avatar, lift, scripts, run, beforeSteps }
 }
 
 const gaits = ['stand', 'walk'] as const
@@ -177,6 +177,40 @@ default {
     scripts.lift!.start()
     world.advanceTime(4000)
     expect(avatar.position.z).toBeCloseTo(TOP + 0.2 + STAND, 3)
+  })
+
+  const once = 'default { state_entry() { llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_POSITION, llGetPos() + <0, 0, 0.2>]); } }'
+
+  it('pushes a standing avatar up a box loaded under it after it arrived, from the box\'s first rise', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'rider', position: v(75, 100, TOP + STAND) })
+    world.advanceTime(100)
+    const { linkset, scripts } = await loadLinkset({
+      world, region: 'home', owner: OWNER, position: v(100, 100, TOP - 0.25), prims: [{ scripts: [{ name: 'lift', source: { source: once } }] }],
+    })
+    linkset.prims[0]!.params.size = v(60, 10, 0.5)
+    scripts.lift!.start()
+    world.advanceTime(4000)
+    expect(avatar.position.z).toBeCloseTo(TOP + 0.2 + STAND, 3)
+  })
+
+  it('pushes every avatar on a box up when a reset script raises it', async () => {
+    const f = await platform('stand', once)
+    f.world.advanceTime(4000)
+    const newcomer = f.world.addAvatar({ region: 'home', key: '00000000-0000-4000-8000-000000002000', username: 'newcomer', position: v(80, 100, TOP + 0.2 + STAND) })
+    f.scripts.lift!.reset()
+    f.world.advanceTime(4000)
+    expect(f.avatar.position.z).toBeCloseTo(TOP + 0.4 + STAND, 3)
+    expect(newcomer.position.z).toBeCloseTo(TOP + 0.4 + STAND, 3)
+  })
+
+  it('pushes a standing avatar up a box the test raises directly', async () => {
+    const f = await platform('stand', 'default { state_entry() { } }')
+    f.world.advanceTime(100)
+    f.lift.params.position = v(100, 100, TOP - 0.25 + 0.2)
+    f.world.advanceTime(4000)
+    expect(f.avatar.position.z).toBeCloseTo(TOP + 0.2 + STAND, 3)
   })
 
   it('leaves an avatar turning a little low on a box that never moves where it is', async () => {

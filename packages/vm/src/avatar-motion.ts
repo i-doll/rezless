@@ -545,6 +545,24 @@ const placed = (prim: Prim) => ({ prim, z: height(prim), rootZ: rootHeight(prim)
 const keyframed = (floors: readonly Floor[]) => floors.some(f => f.prim.linkset?.prims[0]?.keyframedMotion?.playing)
 const rose = (floors: readonly Floor[]) => Math.max(-Infinity, ...floors.map(f => height(f.prim) - f.z))
 
+/**
+ * Remember the floor under an avatar on its feet before `prim` moves, unless it already stands on
+ * it. Whether the prim may carry the avatar.
+ */
+export function noteFloor(world: World, avatar: WorldAvatar, prim: Prim) {
+  const linkset = prim.linkset!
+  if (linkset.dead || linkset.attachment || linkset.region !== avatar.region) return false
+  if (avatar.info & (AGENT_SITTING | AGENT_FLYING | AGENT_IN_AIR) || world.landing(avatar)) return false
+  const motion = motions.get(avatar)
+  if (motion && !onItsFeet(avatar, motion)) return false
+  const ground = grounds.get(avatar)
+  if (ground?.floors.some(f => f.prim === prim)) return true
+  const at = prim.regionPosition(), reach = Math.hypot(prim.params.size.x, prim.params.size.y) / 2
+  if (Math.hypot(at.x - avatar.position.x, at.y - avatar.position.y) > reach) return false
+  if (!ground?.keyframed) lookDown(world, avatar)
+  return true
+}
+
 /** Remember the prims the avatar stands on, or is pushed out of. */
 function lookDown(world: World, avatar: WorldAvatar) {
   const p = avatar.position
@@ -619,16 +637,24 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   // avatar left above it only once it reaches it.
   const top = floors.length ? ground.top + rose(floors) : ground.top
   const up = Math.max(0, top - avatar.position.z)
-  let speed = now > ground.at && floors.length ? 0 : ground.speed
+  // Once the motion stops, the avatar leaves at the speed it rose at while the floor still moved.
+  let speed = playing && now > ground.at ? 0 : ground.speed
   if (up > 0) {
     lift(avatar, up)
-    if (now > ground.at) speed = up / ((now - ground.at) / 1000)
+    if (playing && now > ground.at) speed = up / ((now - ground.at) / 1000)
   }
   const under = playing && world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH).prims
     .some(key => floors.some(f => f.prim.key === key))
   if (!under) {
     grounds.delete(avatar)
-    if (speed > 0) wake(world, avatar).drop = { since: now, vz: speed }
+    if (speed > 0) {
+      // The throw's frames start with it, however the clock reached this moment.
+      const motion = motionOf(avatar, now)
+      motion.ticking?.()
+      motion.at = now
+      motion.drop = { since: now, vz: speed }
+      scheduleTick(world, avatar, motion)
+    }
     return
   }
   grounds.set(avatar, {

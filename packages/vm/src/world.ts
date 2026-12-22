@@ -2,7 +2,7 @@ import { viewer } from './viewer.js'
 import type { ObjectSale, AvatarPayAction, AvatarPayOptions, AvatarBuyAction } from './rlv/pay.js'
 import type { AvatarGroup } from './rlv/group.js'
 import { flyAvatar, jumpAvatar, moveInterrupted, walkAvatar, type WalkAvatarOptions } from './avatar-moves.js'
-import { flyingChanged, forgetMotion, heldKeys, holdKeys, releaseKeys, stopMotion, watchFloor, type MovementKey } from './avatar-motion.js'
+import { flyingChanged, forgetMotion, heldKeys, holdKeys, noteFloor, releaseKeys, stopMotion, watchFloor, type MovementKey } from './avatar-motion.js'
 import type { AvatarMovement, AvatarMovementAction, AvatarMovementState } from './rlv/movement.js'
 import type { AvatarDropAction, AvatarDuplicateAction, AvatarEditAction, AvatarRezAction, AvatarTakeAction, AvatarTakeOptions } from './rlv/edit.js'
 import type { AvatarTeleportRequest, TeleportOffer, TeleportOfferDecision } from './rlv/tpoffers.js'
@@ -452,6 +452,19 @@ export class World {
    */
   advanceTime(ms: number): void {
     advanceTime(this.clock, this.linksets, ms)
+  }
+
+  #watching: (() => void) | null = null
+
+  /** @internal A prim in this world is about to move or change size: follow the avatars it may carry once it has. */
+  primMoving(prim: Prim): void {
+    let near = false
+    for (const avatar of this.avatars) near = noteFloor(this, avatar, prim) || near
+    if (!near || this.#watching) return
+    this.#watching = this.clock.scheduleTask({ dead: false }, this.clock.now, () => {
+      this.#watching = null
+      for (const avatar of this.avatars) watchFloor(this, avatar)
+    })
   }
 
   /** @internal Record a linkset deleted from this world. */
