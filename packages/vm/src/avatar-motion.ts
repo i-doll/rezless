@@ -872,13 +872,13 @@ export function flyingChanged(world: World, avatar: WorldAvatar, flying: boolean
 
 /** Stop an avatar's movement where it is, as a sit or teleport does; held keys stay held. */
 export function stopMotion(world: World, avatar: WorldAvatar): void {
+  avatar.velocity = { x: 0, y: 0, z: 0 }
   const motion = motions.get(avatar)
   if (!motion) return
   motion.ticking?.()
   motion.ticking = null
   motion.at = world.clock.now
   motion.velocity = { x: 0, y: 0, z: 0 }
-  avatar.velocity = { x: 0, y: 0, z: 0 }
   motion.floor = null
   enter(world, motion, 'idle')
   motion.drop = null
