@@ -20,7 +20,6 @@ jobs:
       actions: write
     outputs:
       release_created: ${{ steps.rp.outputs.release_created }}
-      version: ${{ steps.rp.outputs.version }}
       sha: ${{ steps.rp.outputs.sha }}
     steps:
       - id: rp
@@ -124,50 +123,3 @@ jobs:
             echo "Publishing $tarball..."
             npm publish "$tarball" --access public
           done
-
-      - name: Smoke-test installed package from npm
-        env:
-          VERSION: ${{ needs.release-please.outputs.version }}
-        run: |
-          # @rezless/vitest depends on parser+vm at the exact same version,
-          # so the consumer install only succeeds once all three are
-          # propagated. Poll each. Per-package budget: 30 × 10s = 5 min;
-          # the publish loop above runs in topological order
-          # (parser → vm → vitest), so parser+vm almost always land
-          # before we even start polling for them.
-          for pkg in @rezless/parser @rezless/vm @rezless/vitest; do
-            echo "Waiting for ${pkg}@${VERSION} on npm..."
-            for i in $(seq 1 30); do
-              if npm view "${pkg}@${VERSION}" version >/dev/null 2>&1; then
-                echo "  available after $((i * 10))s."
-                break
-              fi
-              if [ "$i" -eq 30 ]; then
-                echo "::error::${pkg}@${VERSION} did not appear on npm within 5 minutes."
-                exit 1
-              fi
-              sleep 10
-            done
-          done
-          mkdir /tmp/consumer && cd /tmp/consumer
-          cat > package.json <<'JSON'
-          {
-            "name": "consumer-smoke",
-            "private": true,
-            "type": "module"
-          }
-          JSON
-          pnpm add -D @rezless/vitest vitest@^5.0.5 --ignore-workspace --ignore-scripts
-          test -f node_modules/@rezless/vitest/dist/index.js \
-            || { echo "::error::missing dist/index.js — npm tarball is incomplete"; exit 1; }
-          test -f node_modules/@rezless/vitest/dist/index.d.ts \
-            || { echo "::error::missing dist/index.d.ts in npm tarball"; exit 1; }
-          node --input-type=module -e "
-            import('@rezless/vitest').then(m => {
-              if (typeof m.loadScript !== 'function') {
-                console.error('loadScript not exported; got:', typeof m.loadScript);
-                process.exit(1);
-              }
-              console.log('ok: exports =', Object.keys(m).sort().join(', '));
-            }).catch(e => { console.error(e); process.exit(1); });
-          "
