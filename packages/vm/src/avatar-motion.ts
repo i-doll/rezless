@@ -721,7 +721,7 @@ function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vect
   let footed = false
   motion.pace = 1
   motion.steep = false
-  if (!motion.drop && (p === motion.footing || Math.abs(p.z - world.floorHeight(avatar.region, p)) < 0.05)) {
+  if (followsFloor(world, avatar)) {
     const gait = motion.phase === 'crouch' ? 'crouch' : avatar.info & AGENT_ALWAYS_RUN ? 'run' : 'walk'
     const limit = STEEPEST_CLIMB[gait] * Math.PI / 180
     const rise = (n: Vector, across: number) => across * Math.sqrt(1 - n.z * n.z) / n.z
@@ -826,7 +826,12 @@ function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector
   setState(world, avatar, hard ? 'Standing Up' : soft ? 'Soft Landing' : 'Landing')
 }
 
-/** The walker's speed along an object's surface `slope` radians steep. */
+/** Whether a walker keeps to the floor under it, rather than keeping its height or falling. */
+export function followsFloor(world: World, avatar: WorldAvatar) {
+  const motion = motions.get(avatar), p = avatar.position
+  return !motion?.drop && (p === motion?.footing || Math.abs(p.z - world.floorHeight(avatar.region, p)) < 0.05)
+}
+
 /**
  * Where a walker heading along `dir` would stand on reaching `at` (from about `at.z`), and how much of
  * its pace across it keeps there, for walkAvatar to judge its coast.
@@ -834,7 +839,8 @@ function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector
 export function climbPace(world: World, avatar: WorldAvatar, at: Vector, dir: { x: number, y: number }) {
   const gait = avatar.info & AGENT_ALWAYS_RUN ? 'run' : 'walk'
   const steepest = Math.cos(STEEPEST_CLIMB[gait] * Math.PI / 180)
-  const { z, normal } = world.floorUnder(avatar.region, at, STEP_HEIGHT + 0.01, n => n.z > steepest - 1e-6)
+  const { z, normal } = world.floorUnder(avatar.region, at, STEP_HEIGHT + 0.01, (n, top) =>
+    n.z > steepest - 1e-6 && top - at.z <= STEP_HEIGHT + 1e-3)
   const length = Math.hypot(dir.x, dir.y)
   if (!normal || normal.z >= 1 || !length) return { z, pace: 1, rise: 0 }
   const path = Math.atan2(-(normal.x * dir.x + normal.y * dir.y) / length, normal.z)
@@ -842,6 +848,7 @@ export function climbPace(world: World, avatar: WorldAvatar, at: Vector, dir: { 
   return { z, pace: climbSpeed(gait, Math.acos(normal.z)) / climbSpeed(gait, 0) * Math.cos(path), rise: Math.tan(path) }
 }
 
+/** The walker's speed along an object's surface `slope` radians steep. */
 function climbSpeed(gait: keyof typeof CLIMB_SPEEDS, slope: number): number {
   const table = CLIMB_SPEEDS[gait]
   const degrees = slope * 180 / Math.PI
@@ -979,6 +986,7 @@ export function stopMotion(world: World, avatar: WorldAvatar): void {
   motion.floor = null
   enter(world, motion, 'idle')
   motion.drop = null
+  motion.lift = 0
   motion.downIgnored = false
   setFlags(avatar, 0, AGENT_CROUCHING | AGENT_WALKING)
   motion.turns = motion.turns.filter(t => t.released === null)

@@ -258,6 +258,17 @@ describe('walking up an object ramp', () => {
     expect(f.avatar.position.x).toBe(FOOT - 4)
   })
 
+  it('walks a walkAvatar above a ramp it isn\'t standing on', async () => {
+    const f = await ramp(44)
+    f.avatar.position = v(FOOT - 4, 100, 40)
+    const goal = v(FOOT + 2, 100, 0)
+    const walk = f.world.walkAvatar(f.avatar, goal)
+    f.world.advanceTime(8000)
+    await walk
+    expect(Math.abs(f.avatar.position.x - goal.x)).toBeLessThan(0.1)
+    expect(f.avatar.position.z).toBe(40)
+  })
+
   it('walks a walkAvatar to a goal up a ramp', async () => {
     const f = await ramp(44)
     const goal = v(FOOT + 2, 100, 0)
@@ -342,6 +353,28 @@ describe('stepping onto a box', () => {
     expect(f.avatar.position.z).toBeCloseTo(FLOOR + 0.75 + STAND, 5)
     expect(f.avatar.position.x).toBeGreaterThan(goal.x)
     expect(f.avatar.position.x - goal.x).toBeLessThan(3.2 * 0.42 / 2)
+  })
+
+  it('walks a walkAvatar through a box too high to step onto, to a goal past its edge', async () => {
+    const f = await fixture()
+    await box(f.world, v(FOOT + 1.5, 100, FLOOR + 0.3775), v(3, 3, 0.755))
+    const goal = v(FOOT + 0.3, 100, 0)
+    const walk = f.world.walkAvatar(f.avatar, goal)
+    f.world.advanceTime(6000)
+    await walk
+    expect(Math.abs(f.avatar.position.x - goal.x)).toBeLessThan(0.1)
+    expect(f.avatar.position.z).toBeCloseTo(FLOOR + STAND, 5)
+  })
+
+  it('doesn\'t carry a step partway up across a teleport', async () => {
+    const f = await fixture()
+    await box(f.world, v(FOOT + 1.5, 100, FLOOR + 0.375), v(3, 3, 0.75))
+    await box(f.world, v(FOOT + 1.5, 110, FLOOR + 0.475), v(3, 3, 0.95))
+    f.go()
+    for (let t = 0; t < 1500 && f.avatar.position.z < FLOOR + STAND + 0.2; t += 22) f.world.advanceTime(22)
+    expect(f.avatar.position.z).toBeLessThan(FLOOR + STAND + 0.75)
+    f.world.relocateAvatar(f.avatar, 'home', v(FOOT - 0.03, 110, FLOOR + STAND))
+    for (const s of f.trace(2000)) expect(s.pos.z).toBeCloseTo(FLOOR + STAND, 5)
   })
 
   // Being stopped by the side isn't modelled: the avatar walks on through the box.

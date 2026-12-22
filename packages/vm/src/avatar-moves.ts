@@ -1,7 +1,7 @@
 import { AGENT_ALWAYS_RUN, AGENT_FLYING, AGENT_IN_AIR, AGENT_SITTING } from './generated/constants.js'
 import {
   COAST_TAU, FLY_DOWN_SPEED, FLY_DOWN_TAU, FLY_SPEED, FLY_TAU, FLY_UP_SPEED, FLY_UP_TAU, FRAME_MS, REST_SPEED, RUN_SPEED,
-  STOP_MS, TURN_FROM_MS, TURN_RATE, TURN_UNTIL_MS, WALK_SPEED, climbPace, heldKeys, turning, type MovementKey,
+  STOP_MS, TURN_FROM_MS, TURN_RATE, TURN_UNTIL_MS, WALK_SPEED, climbPace, followsFloor, heldKeys, turning, type MovementKey,
 } from './avatar-motion.js'
 import { rotateVector } from './values/ops.js'
 import type { Vector } from './values/types.js'
@@ -170,6 +170,7 @@ function holdFor(distance: number, speed: number, top: number, tau: number): num
 function coastAlong(world: World, avatar: WorldAvatar, p: Vector, to: Vector, speed: number, coast: number): number {
   const length = Math.hypot(to.x - p.x, to.y - p.y)
   if (!length) return 0
+  if (!followsFloor(world, avatar)) return coast
   const dir = { x: (to.x - p.x) / length, y: (to.y - p.y) / length }
   let d = 0, level = 0, z = p.z, rise = 0, stepped = false
   for (let t = FRAME_MS / 2; t < STOP_MS; t += FRAME_MS) {
@@ -204,7 +205,8 @@ export function walkAvatar(world: World, avatar: WorldAvatar, to: Vector, opts: 
         const moved = !last || p.x !== last.x || p.y !== last.y || p.z !== last.z
         last = p
         const left = ahead(avatar, to) - coastAlong(world, avatar, p, to, speed(), coast())
-        if (moved && left > speed() * climbPace(world, avatar, p, { x: to.x - p.x, y: to.y - p.y }).pace * FRAME_MS / 1000) return move.after(FRAME_MS, release)
+        const pace = followsFloor(world, avatar) ? climbPace(world, avatar, p, { x: to.x - p.x, y: to.y - p.y }).pace : 1
+        if (moved && left > speed() * pace * FRAME_MS / 1000) return move.after(FRAME_MS, release)
         move.release(['forward'])
         move.when(() => standing(world, avatar), move.done)
       }
