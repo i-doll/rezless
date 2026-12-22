@@ -456,7 +456,7 @@ export class World {
 
   #watching: (() => void) | null = null
 
-  /** @internal A prim in this world is about to move or change size: follow the avatars it may carry once it has. */
+  /** @internal A prim in this world is about to move, change size or go: follow the avatars it may carry once it has. */
   primMoving(prim: Prim): void {
     let near = false
     for (const avatar of this.avatars) near = noteFloor(this, avatar, prim) || near

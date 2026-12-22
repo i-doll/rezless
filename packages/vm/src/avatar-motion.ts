@@ -6,6 +6,7 @@ import { moveWearerQuietly, tellWornMoving } from './builtins/motion.js'
 import type { AnimationState } from './builtins/animation.js'
 import { mulRotation, rotateVector } from './values/ops.js'
 import type { Rotation, Vector } from './values/types.js'
+import type { Linkset } from './linkset.js'
 import type { Prim } from './prim.js'
 import { STANDING_OFFSET, type World, type WorldAvatar } from './world.js'
 
@@ -216,11 +217,12 @@ interface Motion {
   pushed: boolean
 }
 
-/** A prim an avatar stands on, and its and its root's height when the avatar last looked. */
+/** A prim an avatar stands on, its object, and its height and its root's position when the avatar last looked. */
 interface Floor {
   readonly prim: Prim
+  readonly linkset: Linkset | undefined
   readonly z: number
-  readonly rootZ: number
+  readonly root: Vector | undefined
 }
 
 /**
@@ -543,8 +545,13 @@ function primOf(world: World, key: string) {
 }
 
 const height = (prim: Prim) => prim.regionPosition().z
-const rootHeight = (prim: Prim) => prim.linkset?.prims[0]?.params.position.z ?? 0
-const placed = (prim: Prim) => ({ prim, z: height(prim), rootZ: rootHeight(prim) })
+const rootPosition = (prim: Prim) => prim.linkset?.prims[0]?.params.position
+const placed = (prim: Prim): Floor => ({ prim, linkset: prim.linkset, z: height(prim), root: rootPosition(prim) })
+/** Whether the floor's object moved or went since the avatar looked, or the prim left it. */
+const shifted = (f: Floor) => {
+  const now = rootPosition(f.prim), was = f.root
+  return f.prim.linkset !== f.linkset || !!f.linkset?.dead || !now || !was || now.x !== was.x || now.y !== was.y || now.z !== was.z
+}
 const keyframed = (floors: readonly Floor[]) => floors.some(f => f.prim.linkset?.prims[0]?.keyframedMotion?.playing)
 const rose = (floors: readonly Floor[]) => Math.max(-Infinity, ...floors.map(f => height(f.prim) - f.z))
 
@@ -595,7 +602,10 @@ function lift(avatar: WorldAvatar, dz: number) {
   moveWearerQuietly(() => { avatar.position = { ...avatar.position, z: avatar.position.z + dz } })
 }
 
-/** Push the avatar back out of a floor stepped up into it, or let it fall once that leaves it in the air. */
+/**
+ * Push the avatar back out of a floor stepped up into it, or let it fall once that leaves it in the
+ * air, or once a floor it stands still on stops holding it up.
+ */
 function ride(world: World, avatar: WorldAvatar, motion: Motion, dt: number) {
   const ground = grounds.get(avatar)
   const pushed = motion.lag > 0
@@ -611,7 +621,14 @@ function ride(world: World, avatar: WorldAvatar, motion: Motion, dt: number) {
     motion.lag = gap - rise
     motion.pushed = true
     lift(avatar, rise)
-  } else if (rose(ground.floors) > 0 && -gap > 0.05) motion.drop = { since: world.clock.now, vz: 0 }
+  } else if (rose(ground.floors) > 0 && -gap > 0.05 || still(motion) && gap < -1e-3 && ground.from === avatar.position) {
+    motion.drop = { since: world.clock.now, vz: 0 }
+  }
+}
+
+/** Whether the avatar stands or crouches in place, rather than walking or slowing to a stop. */
+function still(motion: Motion) {
+  return motion.phase === 'idle' || motion.phase === 'crouch' && !motion.velocity.x && !motion.velocity.y
 }
 
 /** Keep a motion ticking, starting it at the current time if it isn't. */
@@ -627,11 +644,12 @@ function wake(world: World, avatar: WorldAvatar) {
 
 /**
  * Follow the prims an avatar on its feet stands on, whenever the clock moves and after each script
- * runs. Keyframed motion carries the avatar up with them at once; once it stops, or the floor is
- * gone from under the avatar, the avatar goes on up at the speed it was carried at. An avatar that
- * isn't moving wakes once its floor's root rises, to be pushed out of it frame by frame. In-world, a
- * child prim raised under a standing avatar passed up through it, while one raised under a walker or
- * a turning avatar pushed it up.
+ * runs. Keyframed motion carries the avatar up or down with them at once; once a rise stops, or the
+ * floor is gone from under the avatar, the avatar goes on up at the speed it was carried at. An
+ * avatar that isn't moving wakes once its floor's root moves or its floor goes, to be pushed out of
+ * it frame by frame or to fall. In-world, a child prim raised or lowered under a standing avatar, or
+ * a floor made phantom or thinner, left it where it was, while a walker or a turning avatar was
+ * pushed up or fell.
  */
 export function watchFloor(world: World, avatar: WorldAvatar) {
   if (avatar.info & (AGENT_SITTING | AGENT_FLYING | AGENT_IN_AIR) || world.landing(avatar)) return
@@ -646,20 +664,23 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   const motionOfFloor = floors.map(f => f.prim.linkset?.prims[0]?.keyframedMotion).find(m => m)
   const playing = !!motionOfFloor?.playing
   if (!ground.keyframed && !playing && motionOfFloor?.placedAt !== world.clock.now) {
-    if (!motion?.ticking && floors.some(f => rootHeight(f.prim) > f.rootZ)) wake(world, avatar)
+    if (!motion?.ticking && ground.floors.some(shifted)) wake(world, avatar)
     return
   }
   const now = world.clock.now
-  // The floor's top follows the floor down too, so a floor that sinks and rises again carries an
-  // avatar left above it only once it reaches it.
+  // The floor's top follows the floor down too.
   const top = floors.length ? ground.top + rose(floors) : ground.top
-  const up = Math.max(0, top - avatar.position.z)
-  // Once the motion stops, the avatar leaves at the speed the motion last rose at. A floor still
-  // below the avatar carries it at no speed.
-  const speed = top < avatar.position.z - 1e-3 ? 0 : motionOfFloor ? Math.max(0, motionOfFloor.rising) : ground.speed
-  if (up > 0) lift(avatar, up)
-  const under = playing && world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH).prims
+  const standsOnIt = () => world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH).prims
     .some(key => floors.some(f => f.prim.key === key))
+  // Motion carries the avatar down with it too, to where its last frame leaves the floor, while it
+  // stands on it and isn't stepping up off it.
+  const down = top < avatar.position.z && (playing || motionOfFloor?.placedAt === now) && !motion?.lift && standsOnIt()
+  const up = down ? top - avatar.position.z : Math.max(0, top - avatar.position.z)
+  // Once a rise stops, the avatar leaves at the speed the motion last rose at. A floor still below
+  // the avatar carries it at no speed.
+  if (up) lift(avatar, up)
+  const speed = top < avatar.position.z - 1e-3 ? 0 : motionOfFloor ? motionOfFloor.rising : ground.speed
+  const under = playing && standsOnIt()
   if (!under) {
     grounds.delete(avatar)
     if (speed > 0) {
