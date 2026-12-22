@@ -61,7 +61,7 @@ default {
 interface Sample { top: number, pos: Vector, vel: Vector, anim: string | undefined }
 
 /** An avatar 25 m along a 60 × 10 m box whose top is TOP, standing or walking along it. */
-async function platform(gait: 'stand' | 'walk' | 'turn', source: string, child = false) {
+async function platform(gait: 'stand' | 'walk' | 'turn', source: string, child = false, upright = false) {
   const world = new World()
   world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
   const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'rider', position: v(75, 100, TOP + STAND) })
@@ -70,7 +70,9 @@ async function platform(gait: 'stand' | 'walk' | 'turn', source: string, child =
     prims: child ? [{ scripts: [{ name: 'lift', source: { source } }] }, {}] : [{ scripts: [{ name: 'lift', source: { source } }] }],
   })
   const lift = linkset.prims.at(-1)!
-  lift.params.size = v(60, 10, 0.5)
+  lift.params.size = upright ? v(0.5, 10, 60) : v(60, 10, 0.5)
+  // Its long side turned to lie along x.
+  if (upright) lift.params.rotation = { x: 0, y: Math.SQRT1_2, z: 0, s: Math.SQRT1_2 }
   if (child) lift.params.position = v(0, 0, 1)
   scripts.lift!.start()
   if (gait === 'walk') world.holdKeys(avatar, ['forward'])
@@ -486,5 +488,47 @@ default {
     const f = await platform('stand', keyframed(2, 1000, 'KFM_PING_PONG'))
     const samples = f.run(0, 22, 9000)
     for (const s of samples) expect(s.pos.z).toBeLessThan(TOP + 2 + STAND + 1e-6)
+  })
+})
+
+describe('an avatar a keyframed floor carries, in further ways', () => {
+  const sleeping = (stop: string) => `default { state_entry() { llSetTimerEvent(1); } timer() { llSetTimerEvent(0);
+    llSetPrimitiveParams([PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);
+    llSetKeyframedMotion([<0, 0, 20>, 2.0], [KFM_DATA, KFM_TRANSLATION]); llSleep(0.5); ${stop} } }`
+
+  it.each([['KFM_CMD_STOP', 'llSetKeyframedMotion([], [KFM_COMMAND, KFM_CMD_STOP]);'], ['an empty list', 'llSetKeyframedMotion([], []);']])(
+    'throws an avatar on up when a fast rise is stopped with %s', async (_how, stop) => {
+      const f = await platform('stand', sleeping(stop))
+      const samples = f.run(0, 22, 3000)
+      const last = samples.at(-1)!
+      expect(last.top).toBeGreaterThan(TOP + 5)
+      expect(Math.max(...samples.map(s => s.pos.z))).toBeGreaterThan(last.top + STAND + 1)
+      expect(last.pos.z).toBeCloseTo(last.top + STAND, 3)
+    })
+
+  it('gives an avatar the floor\'s speed in one advance ending partway through a rise the script sleeps through', async () => {
+    const f = await platform('stand', sleeping('llSleep(2);'))
+    f.world.advanceTime(1500)
+    expect(f.lift.regionPosition().z + 0.25).toBeGreaterThan(TOP + 1)
+    expect(f.avatar.position.z).toBeCloseTo(f.lift.regionPosition().z + 0.25 + STAND, 3)
+    expect(f.avatar.velocity.z).toBeCloseTo(10, 3)
+  })
+
+  it('carries an avatar on a long box turned to lie flat, raised before the clock moves', async () => {
+    const f = await platform('stand', 'default { state_entry() { llSetPos(llGetPos() + <0, 0, 0.2>); } }', false, true)
+    f.world.advanceTime(4000)
+    expect(f.avatar.position.z).toBeCloseTo(TOP + 0.2 + STAND, 3)
+  })
+
+  it('leaves an avatar that logged off a rising floor on the ground where it logs back on', async () => {
+    const f = await platform('stand', keyframed(10, 1000))
+    f.world.advanceTime(1500)
+    f.world.logOffAvatar(f.avatar)
+    f.world.logOnAvatar(f.avatar, { position: v(200, 200, GROUND + STAND) })
+    for (let t = 0; t < 3000; t += 100) {
+      f.world.advanceTime(100)
+      expect(f.avatar.position.z).toBeLessThan(GROUND + STAND + 0.5)
+    }
+    expect(f.avatar.position).toEqual(v(200, 200, GROUND + STAND))
   })
 })

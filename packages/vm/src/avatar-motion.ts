@@ -561,12 +561,12 @@ export function noteFloor(world: World, avatar: WorldAvatar, prim: Prim) {
   const ground = grounds.get(avatar)
   const root = prim === linkset.prims[0]
   if (ground?.noted && ground.floors.length || ground?.floors.some(f => f.prim === prim || root && f.prim.linkset === linkset)) return true
-  // Moving the root moves every prim in the object. An avatar outside a prim's bounds, plus its own
-  // height, can't be standing on it.
+  // Moving the root moves every prim in the object. An avatar outside a prim's bounds, whichever way
+  // it is turned, plus its own height, can't be standing on it.
   const near = (p: Prim) => {
-    const at = p.regionPosition(), { x, y, z } = p.params.size
-    return Math.hypot(at.x - avatar.position.x, at.y - avatar.position.y) <= Math.hypot(x, y) / 2 &&
-      Math.abs(at.z - avatar.position.z) <= Math.hypot(x, y, z) / 2 + STANDING_OFFSET + PUSH_REACH
+    const at = p.regionPosition(), { x, y, z } = p.params.size, reach = Math.hypot(x, y, z) / 2
+    return Math.hypot(at.x - avatar.position.x, at.y - avatar.position.y) <= reach &&
+      Math.abs(at.z - avatar.position.z) <= reach + STANDING_OFFSET + PUSH_REACH
   }
   if (!(root ? linkset.prims.some(near) : near(prim))) return false
   if (!ground?.keyframed) {
@@ -655,7 +655,7 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   const top = floors.length ? ground.top + rose(floors) : ground.top
   const up = Math.max(0, top - avatar.position.z)
   // Once the motion stops, the avatar leaves at the speed the motion last rose at.
-  const speed = floors.length ? Math.max(0, motionOfFloor?.rising ?? 0) : ground.speed
+  const speed = motionOfFloor ? Math.max(0, motionOfFloor.rising) : ground.speed
   if (up > 0) lift(avatar, up)
   const under = playing && world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH).prims
     .some(key => floors.some(f => f.prim.key === key))
@@ -1212,6 +1212,7 @@ export function stopMotion(world: World, avatar: WorldAvatar): void {
 
 /** Forget a logged-off avatar's keys and movement. */
 export function forgetMotion(avatar: WorldAvatar): void {
+  grounds.delete(avatar)
   const motion = motions.get(avatar)
   if (!motion) return
   motion.ticking?.()

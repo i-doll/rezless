@@ -11,7 +11,10 @@ export function advanceTime(clock: LinksetClock, peers: Linkset[], ms: number): 
   if (ms < 0) throw new Error('cannot advance time backwards')
   const until = clock.now + ms
   drainQueue(clock, peers, until)
-  if (clock.now < until) clock.now = until
+  if (clock.now >= until) return
+  clock.now = until
+  // Simulator work the new time sets going, such as an avatar a floor starts to carry, runs now.
+  drainQueue(clock, peers, until)
 }
 
 /**
