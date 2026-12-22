@@ -339,7 +339,7 @@ function needsTicks(avatar: WorldAvatar, motion: Motion): boolean {
   if (avatar.info & AGENT_SITTING) return motion.keys.size > 0
   const { x, y, z } = motion.velocity
   return motion.phase !== 'idle' && motion.phase !== 'fly' || !!(x || y || z) || motion.keys.size > 0 || motion.pressed.size > 0 ||
-    motion.turns.length > 0 || motion.turnShown || motion.rotating || motion.settling !== null || motion.drop !== null
+    motion.turns.length > 0 || motion.turnShown || motion.rotating || motion.settling !== null || motion.drop !== null || motion.lift > 0
 }
 
 /** Start or end a turn when the turning keys that reach the avatar change. */
@@ -666,7 +666,8 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
   motion.climb = 0
   ground()
   if (motion.phase === 'preJump') return
-  if (motion.drop && !stepped) step({ x: 0, y: 0, z: 0 })
+  // A step-up cut short with nothing carrying it on falls back to the floor.
+  if ((motion.drop || motion.lift > 0) && !stepped) step({ x: 0, y: 0, z: 0 })
   motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: motion.drop ? motion.drop.vz : motion.climb }
   if (!motion.drop) {
     // Landed before it read "Falling Down": it walks on, slows or stands as on the ground.
@@ -726,7 +727,7 @@ function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vect
     const rise = (n: Vector, across: number) => across * Math.sqrt(1 - n.z * n.z) / n.z
     const across = Math.hypot(x - p.x, y - p.y)
     // A floor that rose under the feet since the last frame lifts the walker with it.
-    const under = world.floorUnder(avatar.region, p, 0.1 + across).z
+    const { z: under, normal: standingOn } = world.floorUnder(avatar.region, p, 0.1 + across)
     const base = Math.max(p.z, under + motion.lift)
     motion.lift = 0
     // Look from as high as the steepest climb rises over the step, taking a surface that rises from
@@ -754,9 +755,11 @@ function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vect
     let next = ahead.z
     // An object's top reads a few micrometres off in single precision; that keeps the height.
     if (Math.abs(next - p.z) < 1e-5) next = p.z
-    // Up a step the walker rises in place.
-    if (ahead.normal && next - base > rise(ahead.normal, Math.hypot(x - p.x, y - p.y)) + 1e-3) {
-      next = Math.min(next, base + STEP_RISE_SPEED * dt)
+    // Up a step the walker rises in place, while a key pushes it on; coasting, it drops back.
+    const moved = Math.hypot(x - p.x, y - p.y)
+    const slopes = [ahead.normal, up, standingOn].map(n => n ? rise(n, moved) : 0)
+    if (ahead.normal && next - base > Math.max(...slopes) + 1e-3) {
+      next = motion.phase === 'stop' ? under : Math.min(next, base + STEP_RISE_SPEED * dt)
       motion.lift = next - under
       x = p.x
       y = p.y
@@ -824,6 +827,20 @@ function airborne(world: World, avatar: WorldAvatar, motion: Motion, dir: Vector
 }
 
 /** The walker's speed along an object's surface `slope` radians steep. */
+/**
+ * How much of its pace across a walker heading along `dir` keeps on the object surface it would
+ * stand on at `at`, for walkAvatar to judge its coast.
+ */
+export function climbPace(world: World, avatar: WorldAvatar, at: Vector, dir: { x: number, y: number }): number {
+  const { normal } = world.floorUnder(avatar.region, { x: at.x, y: at.y, z: avatar.position.z + 10 }, 0.1)
+  const length = Math.hypot(dir.x, dir.y)
+  if (!normal || normal.z >= 1 || !length) return 1
+  const path = Math.atan2(-(normal.x * dir.x + normal.y * dir.y) / length, normal.z)
+  if (path <= 0) return 1
+  const gait = avatar.info & AGENT_ALWAYS_RUN ? 'run' : 'walk'
+  return climbSpeed(gait, Math.acos(normal.z)) / climbSpeed(gait, 0) * Math.cos(path)
+}
+
 function climbSpeed(gait: keyof typeof CLIMB_SPEEDS, slope: number): number {
   const table = CLIMB_SPEEDS[gait]
   const degrees = slope * 180 / Math.PI

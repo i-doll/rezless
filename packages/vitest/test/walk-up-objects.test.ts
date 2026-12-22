@@ -216,6 +216,38 @@ describe('walking up an object ramp', () => {
     }
   })
 
+  it('walks a walkAvatar to a goal just past the top of a ramp', async () => {
+    for (const degrees of [44, 60]) {
+      const f = await ramp(degrees)
+      const goal = v(FOOT + 3 / Math.tan(rad(degrees)) + 0.3, 100, 0)
+      const walk = f.world.walkAvatar(f.avatar, goal)
+      f.world.advanceTime(9000)
+      await walk
+      // It lets go of forward between frames of the slow climb, so it can stop a little past.
+      expect(Math.abs(f.avatar.position.x - goal.x)).toBeLessThan(0.1)
+    }
+  })
+
+  it('ends a walkAvatar when a script holds the avatar\'s forward key', async () => {
+    const f = await fixture()
+    const { linkset, scripts } = await loadLinkset({
+      world: f.world, region: 'home', owner: OWNER, position: v(100, 101, 23),
+      prims: [{ scripts: [{ name: 'taker', source: { source: `default {
+        state_entry() { llRequestPermissions(llGetOwner(), PERMISSION_TAKE_CONTROLS); }
+        run_time_permissions(integer p) { if (p & PERMISSION_TAKE_CONTROLS) llTakeControls(CONTROL_FWD, TRUE, FALSE); }
+      }` } }] }],
+    })
+    linkset.attachToAvatar(OWNER, 2)
+    scripts.taker!.start()
+    linkset.advanceTime(100)
+    let done = false
+    const walk = f.world.walkAvatar(f.avatar, v(FOOT, 100, 0)).then(() => { done = true })
+    f.world.advanceTime(5000)
+    await walk
+    expect(done).toBe(true)
+    expect(f.avatar.position.x).toBe(FOOT - 4)
+  })
+
   it('walks a walkAvatar to a goal up a ramp', async () => {
     const f = await ramp(44)
     const goal = v(FOOT + 2, 100, 0)
@@ -271,6 +303,22 @@ describe('stepping onto a box', () => {
     const samples = f.trace(3500)
     expect(samples.filter(s => s.pos.x > FOOT + 0.3 && s.pos.x < FOOT + 2.7).every(s => Math.abs(s.pos.z - (FLOOR + height + STAND)) < 1e-4)).toBe(true)
     expect(highest(samples)).toBeCloseTo(FLOOR + height + STAND, 4)
+  })
+
+  // In-world: forward let go while rising onto a 0.75 m box -> once it stood on the box's edge 0.61 m
+  // up; once it slid back down to the floor; with the rise done, it coasted onto the box. rezless
+  // drops back to the floor.
+  it('falls back to the floor when forward comes up partway up a step', async () => {
+    const f = await fixture()
+    await box(f.world, v(FOOT + 1.5, 100, FLOOR + 0.375), v(3, 3, 0.75))
+    f.go()
+    const samples = f.trace(1500)
+    const rising = samples.findIndex(s => s.vel.z > 0)
+    expect(rising).toBeGreaterThan(0)
+    f.world.releaseKeys(f.avatar)
+    const after = f.trace(3000)
+    expect(after.at(-1)!.pos.z).toBeCloseTo(FLOOR + STAND, 5)
+    expect(after.at(-1)!.anim).toBe('Standing')
   })
 
   // Being stopped by the side isn't modelled: the avatar walks on through the box.
