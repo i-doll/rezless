@@ -712,7 +712,7 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   const touched = ground.touched
   ground.touched = false
   const now = world.clock.now
-  const alive = ground.floors.filter(f => f.prim.linkset && !f.prim.linkset.dead)
+  const alive = ground.floors.filter(f => f.prim.linkset && !f.prim.linkset.dead && f.prim.linkset.region === avatar.region)
   const keyframes = (f: Floor) => f.prim.linkset?.prims[0]?.keyframedMotion
   if (!ground.keyframed && !alive.some(f => keyframes(f)?.playing || keyframes(f)?.placedAt === now)) {
     // A floor that moved, or that changed and now holds the avatar lower, wakes it to be pushed out or to fall.

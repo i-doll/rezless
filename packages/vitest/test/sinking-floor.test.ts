@@ -440,6 +440,23 @@ describe('a floor keyframed down under an avatar', () => {
     expect(got().filter(g => typeof g === 'string').slice(0, 2)).toEqual(['ms', 'me'])
   })
 
+  it('leaves an avatar at the region edge when its keyframed floor carries on into the next region', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
+    world.addRegion('east', { x: 256, y: 0 }, { ground: GROUND, water: 20 })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'stander', position: v(250, 100, TOP + STAND) })
+    const { linkset, scripts } = await loadLinkset({
+      world, region: 'home', owner: OWNER, position: v(234, 100, TOP - 0.25),
+      prims: [{ scripts: [{ name: 'change', source: { source: keyframed('<40, 0, 0>', 40) } }] }],
+    })
+    linkset.prims[0]!.params.size = v(40, 40, 0.5)
+    scripts.change!.start()
+    world.advanceTime(CHANGE_MS + 30000)
+    expect(linkset.region).toBe('east')
+    expect(avatar.region).toBe('home')
+    expect(avatar.position.x).toBeGreaterThan(255)
+  })
+
   it('carries an avatar across at its height past a fixed box that is too high to step onto', async () => {
     const world = new World()
     world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })

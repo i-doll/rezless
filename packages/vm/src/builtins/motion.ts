@@ -547,6 +547,7 @@ export class KeyframedMotion {
     const all=(segments: Segment[])=>segments.map(s=>({...s,from:move(s.from),to:move(s.to)}))
     this.segments=all(this.segments)
     this.held=move(this.held)
+    if (this.placed) this.placed=addVec(this.placed,delta)
     if (this.restored) this.restored.segments=all(this.restored.segments)
     if (this.repeating && this.playing) {
       // In-world: a loop that crossed went on from where its cycle ended, not from its first start.
