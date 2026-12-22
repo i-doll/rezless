@@ -620,10 +620,11 @@ export class KeyframedMotion {
       this.rising=(s.to.position.z-s.from.position.z)/s.duration*1000
       this.across={ x:(s.to.position.x-s.from.position.x)/s.duration*1000,y:(s.to.position.y-s.from.position.y)/s.duration*1000 }
       this.placedAt=now
-      const next=approach(s.from.position,s.to.position,t), was=this.placed ?? segments[0]!.from.position
+      // Travel counts from where the prim was first placed, and only once its move has been seen.
+      const next=approach(s.from.position,s.to.position,t), was=this.placed ?? { ...this.prim.params.position }
+      this.prim.params.position=next
       this.carried={ x:this.carried.x+next.x-was.x,y:this.carried.y+next.y-was.y,z:this.carried.z+next.z-was.z }
       this.placed=next
-      this.prim.params.position=next
       this.prim.params.rotation=interpolate(s.from.rotation,s.to.rotation,t)
       // The end can come before the wake for an edge passed in its last moment.
       if (ended && this.prim.linkset?.prims[0]===this.prim) this.prim.linkset.rootPlaced()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AGENT_CROUCHING, AGENT_FLYING, AGENT_IN_AIR, loadLinkset, STATUS_PHANTOM, World } from '../src/index.js'
+import { AGENT_CROUCHING, AGENT_FLYING, AGENT_IN_AIR, loadLinkset, PERM_ALL, PERM_COPY, seedRlvInventory, STATUS_PHANTOM, World } from '../src/index.js'
 import type { Prim, Vector, WorldAvatar } from '../src/index.js'
 
 // https://wiki.secondlife.com/wiki/LlDie
@@ -438,6 +438,49 @@ describe('a floor keyframed down under an avatar', () => {
     f.world.advanceTime(5000)
     expect(f.avatar.velocity.x).toBe(0)
     expect(got().filter(g => typeof g === 'string').slice(0, 2)).toEqual(['ms', 'me'])
+  })
+
+  it('carries an avatar added onto a small box already keyframed across', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
+    const { linkset, scripts } = await loadLinkset({
+      world, region: 'home', owner: OWNER, position: v(100, 100, TOP - 0.25),
+      prims: [{ scripts: [{ name: 'change', source: { source: keyframed('<10, 0, 0>', 2) } }] }],
+    })
+    linkset.prims[0]!.params.size = v(0.5, 0.5, 0.5)
+    scripts.change!.start()
+    world.advanceTime(CHANGE_MS + 500)
+    const at = linkset.prims[0]!.regionPosition()
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'stander', position: v(at.x, at.y, TOP + STAND) })
+    world.advanceTime(500)
+    expect(avatar.position.x).toBeCloseTo(linkset.prims[0]!.regionPosition().x, 3)
+    expect(avatar.position.z).toBeCloseTo(TOP + STAND, 3)
+  })
+
+  it('carries an avatar on a moving copy of a box keyframed across only as far as the copy moves', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND, water: 20 })
+    const taker = world.addAvatar({ region: 'home', key: '00000000-0000-4000-8000-000000003000', username: 'taker', position: v(10, 10, GROUND + STAND) })
+    const { linkset, scripts } = await loadLinkset({
+      world, region: 'home', owner: OWNER, position: v(100, 60, TOP - 0.25),
+      prims: [{ scripts: [{ name: 'change', source: { source: keyframed('<10, 0, 0>', 10) } }] }],
+    })
+    const prim = linkset.prims[0]!
+    prim.params.size = v(40, 40, 0.5)
+    prim.permMask = { ...prim.permMask, everyone: PERM_COPY, next: PERM_ALL }
+    for (const item of prim.inventory) item.permMask = { ...item.permMask, everyone: PERM_COPY, next: PERM_ALL }
+    scripts.change!.start()
+    world.advanceTime(CHANGE_MS + 3000)
+    // Another avatar's Take Copy saves the object moving.
+    const taken = world.attemptAvatarTake(taker, prim, { copy: true }).object!
+    seedRlvInventory(taker, { sharedRootId: null, entries: [{ id: 'taken', kind: 'item', parentId: null, name: 'platform', object: taken, assetType: 'object' }] })
+    const copy = world.attemptAvatarRez(taker, 'taken', v(100, 160, TOP - 0.25)).object!.prims[0]!
+    const at = copy.regionPosition()
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'stander', position: v(at.x, at.y, TOP + STAND) })
+    copy.params.size = v(40, 40, 0.6)
+    world.advanceTime(500)
+    expect(copy.regionPosition().x).toBeGreaterThan(at.x)
+    expect(avatar.position.x - at.x).toBeCloseTo(copy.regionPosition().x - at.x, 3)
   })
 
   it('leaves an avatar at the region edge when its keyframed floor carries on into the next region', async () => {
