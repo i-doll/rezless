@@ -1,6 +1,6 @@
 import type { Script } from './script.js'
 import { copyTouches, detachTouches, forgetHeldTouches, resumeHeldTouches } from './touch.js'
-import { copySensors, delaySensors, pauseSensors, resumeSensors, stopSensors } from './builtins/sensor.js'
+import { copySensors, delaySensors, pauseSensors, resumeSensors, runMissedSensor, stopSensors } from './builtins/sensor.js'
 import { clearTargets, copyTargets, pauseTargets, resumeTargets } from './builtins/targets.js'
 import { copyMovingState, forgetMoving } from './builtins/motion.js'
 
@@ -30,6 +30,11 @@ export interface ScriptFeature {
    * at a rez, or releases a state_entry parked while it was stopped. One start can run it twice.
    */
   readonly begin: (script: Script) => void
+  /**
+   * A stopped script starts running again, once its waiting events are queued and, outside
+   * inventory, its owed timer tick. The script may be in inventory.
+   */
+  readonly resume: (script: Script) => void
   /** A reset, before the script starts again. */
   readonly reset: (script: Script) => void
   /** A state change, after state_exit and before the new state's state_entry. */
@@ -53,6 +58,7 @@ const touch: ScriptFeature = {
   copy: (from, to, { taken, spun }) => copyTouches(from, to, taken, spun),
   copied: nothing,
   begin: nothing,
+  resume: (script) => resumeHeldTouches(script),
   reset: (script) => forgetHeldTouches(script, true),
   stateChange: (script) => forgetHeldTouches(script, false),
   detach: (script) => detachTouches(script),
@@ -67,6 +73,8 @@ const sensors: ScriptFeature = {
   copy: (from, to) => copySensors(from, to),
   copied: nothing,
   begin: nothing,
+  // A detached object's scan waits for it to be worn again.
+  resume: (script) => { if (!script.clockView.inInventory) runMissedSensor(script) },
   reset: (script) => stopSensors(script),
   stateChange: (script) => stopSensors(script),
   detach: (script) => pauseSensors(script),
@@ -80,6 +88,7 @@ const targets: ScriptFeature = {
   copy: (from, to) => copyTargets(from, to),
   copied: nothing,
   begin: nothing,
+  resume: nothing,
   reset: (script) => clearTargets(script),
   // Registrations and their handle counter survive a state change.
   stateChange: nothing,
@@ -95,6 +104,7 @@ const moving: ScriptFeature = {
   copy: nothing,
   copied: (from, to) => copyMovingState(from, to),
   begin: (script) => forgetMoving(script),
+  resume: nothing,
   // The reset's next start from the top forgets what the script was told.
   reset: nothing,
   stateChange: nothing,
@@ -107,7 +117,14 @@ const moving: ScriptFeature = {
 }
 
 /**
- * The features each lifecycle step runs, in this order. Script and Linkset go through the list
- * rather than naming a feature.
+ * The features each lifecycle step runs, in this order, except a restart (see
+ * {@link resumeOrder}). Script and Linkset go through the list rather than naming a feature.
  */
 export const scriptFeatures: ScriptFeature[] = [touch, sensors, targets, moving]
+
+/**
+ * The features a restart runs, in this order: sensors first, then the rest as listed. A scan
+ * missed while stopped and a held click's repeat can fall due at the same instant, and the one
+ * scheduled first runs first.
+ */
+export const resumeOrder = (): ScriptFeature[] => [sensors, ...scriptFeatures.filter((feature) => feature !== sensors)]

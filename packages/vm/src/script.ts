@@ -56,8 +56,8 @@ import { Env } from './env.js'
 import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptClockView, cameUp, marksOf, toMicroseconds, type DamageDelivery, type EventMarks } from './clock.js'
 import type { Carried, QueuedEvent } from './clock.js'
 import { Linkset } from './linkset.js'
-import { losesNewClickTouch, handlerMoved, heldAsBegan, resumeHeldTouches, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, type HeldTouch } from './touch.js'
-import { scriptFeatures } from './script-features.js'
+import { losesNewClickTouch, handlerMoved, heldAsBegan, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, type HeldTouch } from './touch.js'
+import { resumeOrder, scriptFeatures } from './script-features.js'
 import { Prim } from './prim.js'
 import { EVENT_SPECS } from './generated/events.js'
 import type { EventSpec } from './generated/events.js'
@@ -2223,22 +2223,11 @@ export class Script {
     }
     if (starting) {
       slackenTargetMotion(this, false)
-      this.catchUp()
-      resumeHeldTouches(this)
+      this.resumeParked()
+      // A detached object's timer waits for it to be worn again.
+      if (!this.clockView.inInventory) this.clockView.catchUpTimer()
+      for (const feature of resumeOrder()) feature.resume(this)
     }
-  }
-
-  /**
-   * What a stopped script gets when it starts: the events that were waiting
-   * when it stopped, one timer tick if any fell due, and a sensor scan if one
-   * fell due.
-   */
-  private catchUp(): void {
-    this.resumeParked()
-    // A detached object's timer and sensor wait for it to be worn again.
-    if (this.clockView.inInventory) return
-    this.clockView.catchUpTimer()
-    runMissedSensor(this)
   }
 
   /** Stop the script after a fatal run-time error, reporting it on DEBUG_CHANNEL. */
