@@ -117,7 +117,14 @@ const moving: ScriptFeature = {
 }
 
 /**
- * The features each lifecycle step runs, in this order. Script and Linkset go through the list
- * rather than naming a feature.
+ * The features each lifecycle step runs, in this order, except a restart (see
+ * {@link resumeOrder}). Script and Linkset go through the list rather than naming a feature.
  */
 export const scriptFeatures: ScriptFeature[] = [touch, sensors, targets, moving]
+
+/**
+ * The features a restart runs, in this order: sensors first, then the rest as listed. A scan
+ * missed while stopped and a held click's repeat can fall due at the same instant, and the one
+ * scheduled first runs first.
+ */
+export const resumeOrder = (): ScriptFeature[] => [sensors, ...scriptFeatures.filter((feature) => feature !== sensors)]

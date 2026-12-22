@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { Script } from '@rezless/vm'
 import { loadLinkset, World } from '../src/index.js'
 import { scriptFeatures, type CopyHow, type ScriptFeature } from '../../vm/src/script-features.js'
+import { TOUCH_REPEAT_MS } from '../../vm/src/touch.js'
 
 // Per-script state kept outside the script goes through one list of features, and each
 // lifecycle step of a script runs every feature on it. A fake feature records what reaches it.
@@ -189,38 +190,38 @@ describe('script feature lifecycle', () => {
     expect(seen).toEqual([true])
   })
 
-  it('raises the same events at a restart with touch and sensors swapped in the list', async () => {
-    const source = `
-      list log;
-      default {
-        state_entry() { llSensorRepeat("", NULL_KEY, AGENT, 20.0, PI, 1.0); }
-        touch(integer n) { log += "touch " + (string)llGetTime(); }
-        sensor(integer n) { log += "sensor " + (string)llGetTime(); }
-        no_sensor() { log += "no_sensor " + (string)llGetTime(); }
-      }
-    `
-    const run = async () => {
-      const { linkset, script } = await fixture({ source })
-      linkset.press(0)
-      linkset.advanceTime(300)
-      script.running = false
-      linkset.advanceTime(1500)
-      script.running = true
-      linkset.advanceTime(300)
-      linkset.release()
-      return script.global('log')
-    }
-    const listed = await run()
-    // The scan missed while stopped runs as the script starts, as script-lifecycle.test.ts pins in-world.
-    expect(listed).toContain('sensor 1.900000')
-    expect(listed.filter((line) => line.startsWith('touch ') && line > 'touch 1.9')).not.toEqual([])
-    const swap = () => { [scriptFeatures[0], scriptFeatures[1]] = [scriptFeatures[1]!, scriptFeatures[0]!] }
-    swap()
-    try {
-      expect(await run()).toEqual(listed)
-    } finally {
-      swap()
-    }
+  it('schedules a scan missed while stopped before held clicks resume at a restart', async () => {
+    // A's held click repeat stays armed while A is stopped, and the clock moves past it without
+    // running it. A's restart moves it to when B's click is due, the instant of A's missed scan, so
+    // the scan must be scheduled first to see B by name.
+    const world = new World()
+    world.addRegion('West', { x: 0, y: 0 })
+    world.addAvatar({ region: 'West', key: OWNER, username: 'owner.resident', position: { x: 50, y: 128, z: 21 } })
+    const load = (x: number, name: string, source: string) => loadLinkset({ world, region: 'West', owner: OWNER, position: { x, y: 128, z: 21 },
+      prims: [{ name, scripts: [{ name: 'main', source: { source } }] }] })
+    const a = await load(51, 'A', `list got; default {
+      state_entry() { llSensorRepeat("B", "", SCRIPTED | PASSIVE | ACTIVE, 20.0, PI, 1.0); }
+      touch(integer n) {}
+      sensor(integer n) { got += "found"; }
+      no_sensor() { got += "none"; }
+    }`)
+    const b = await load(52, 'B', `default { touch(integer n) { llSetObjectName("C"); } }`)
+    const scanner = a.scripts['main']!
+    scanner.start()
+    b.scripts['main']!.start()
+    const at = (ms: number) => world.advanceTime(ms - world.clock.now)
+    at(990)
+    a.linkset.press(0)
+    at(995)
+    b.linkset.press(0)
+    at(996)
+    scanner.running = false
+    at(1000)
+    world.clock.advance(995 + TOUCH_REPEAT_MS / 2 - world.clock.now)
+    scanner.running = true
+    world.advanceTime(300)
+    expect(scanner.global('got')).toEqual(['found'])
+    expect(b.linkset.prims[0]!.name).toBe('C')
   })
 
   it('reaches a feature at a region crossing with the pause it gets', async () => {

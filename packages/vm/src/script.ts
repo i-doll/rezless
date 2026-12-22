@@ -57,7 +57,7 @@ import { DELAYED_EVENTS, HELD_CONTROL, MAX_PENDING_EVENTS, SIM_FRAME_MS, ScriptC
 import type { Carried, QueuedEvent } from './clock.js'
 import { Linkset } from './linkset.js'
 import { losesNewClickTouch, handlerMoved, heldAsBegan, runsForEndedClick, stickDroppedClicks, touchDelivered, touchHandlerEnded, touchStartCarried, touchStartSpun, type HeldTouch } from './touch.js'
-import { scriptFeatures } from './script-features.js'
+import { resumeOrder, scriptFeatures } from './script-features.js'
 import { Prim } from './prim.js'
 import { EVENT_SPECS } from './generated/events.js'
 import type { EventSpec } from './generated/events.js'
@@ -2226,7 +2226,7 @@ export class Script {
       this.resumeParked()
       // A detached object's timer waits for it to be worn again.
       if (!this.clockView.inInventory) this.clockView.catchUpTimer()
-      for (const feature of scriptFeatures) feature.resume(this)
+      for (const feature of resumeOrder()) feature.resume(this)
     }
   }
 
