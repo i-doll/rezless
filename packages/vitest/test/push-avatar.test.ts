@@ -181,14 +181,29 @@ describe('a push across an avatar standing on its floor', () => {
   // rezless stops an avatar at the edge of its region, as it does a walker; walking or sliding into
   // the next region isn't modelled.
   it('stops at the region edge with no speed left that way', async () => {
-    const at = v(255.5, 100, 22 + STAND)
-    const f = await fixture(at)
-    f.push(5, 0, 0)
-    f.world.advanceTime(300)
-    expect(f.avatar.position.x).toBe(255.999)
-    expect(f.read().vel.x).toBe(0)
-    f.world.advanceTime(1000)
-    expect(f.avatar.position.x).toBe(255.999)
+    for (const [at, change, axis] of [[v(255.5, 100, 22 + STAND), v(5, 0, 0), 'x'], [v(100, 255.5, 22 + STAND), v(0, 5, 0), 'y']] as const) {
+      const f = await fixture(at)
+      f.push(change.x, change.y, 0)
+      f.world.advanceTime(300)
+      expect(f.avatar.position[axis]).toBe(255.999)
+      expect(f.read().vel[axis]).toBe(0)
+      f.world.advanceTime(1000)
+      expect(f.avatar.position[axis]).toBe(255.999)
+    }
+  })
+
+  it('leaves an avatar at rest when the push goes nowhere', async () => {
+    const edge = await fixture(v(255.999, 100, 22 + STAND))
+    edge.push(5, 0, 0)
+    const cancelled = await fixture()
+    cancelled.push(0, 5, 0)
+    cancelled.push(0, -5, 0)
+    for (const f of [edge, cancelled]) {
+      const samples = f.trace(1500)
+      expect(states(samples)).toEqual(['Standing'])
+      expect(samples.every(s => !(s.info & AGENT_WALKING))).toBe(true)
+      expect(f.marks()).toEqual([])
+    }
   })
 })
 
@@ -400,6 +415,48 @@ describe('a push on a flying avatar', () => {
       expect(went).toBeLessThan(1.45)
       expect(end.vel).toEqual(v(0, 0, 0))
     }
+  })
+})
+
+describe('a push during a take-off', () => {
+  // In-world: 5 m/s up 0.3 s into a take-off from the ground added to its climb (5.73 to 8.33 m/s),
+  // which then faded as a flight let go coasts, stopping from about 1.2 m/s 4.2 m above the floor,
+  // where a take-off alone rises about 2.7 m. 5 m/s across faded the same way, 1.41 m across, while
+  // the take-off rose its usual 2.7 m. Second Life read "FlyingSlow" while it went across fast; rezless
+  // reads the take-off's "Hovering Up" and "Hovering".
+  it('adds a push up to the climb and coasts it out, and coasts out a push across', async () => {
+    const plain = await fixture()
+    plain.world.setFlying(plain.avatar, true)
+    plain.world.advanceTime(4000)
+    const risen = plain.avatar.position.z - START.z
+    for (const change of [v(0, 0, 5), v(0, 5, 0)]) {
+      const f = await fixture()
+      f.world.setFlying(f.avatar, true)
+      f.world.advanceTime(300)
+      const before = f.avatar.velocity.z
+      f.world.pushAvatar(f.avatar, change)
+      expect(f.avatar.velocity.z).toBeCloseTo(before + change.z, 0)
+      const samples = f.trace(5000)
+      for (const s of samples) expect(s.info & AGENT_FLYING).toBe(AGENT_FLYING)
+      const end = samples.at(-1)!
+      expect(end.vel).toEqual(v(0, 0, 0))
+      if (change.z) {
+        expect(end.pos.z - START.z).toBeGreaterThan(3.6)
+        expect(end.pos.z - START.z).toBeLessThan(4.8)
+      } else {
+        expect(end.pos.z - START.z).toBeCloseTo(risen, 3)
+        expect(end.pos.y - START.y).toBeGreaterThan(1.41 * 0.85)
+        expect(end.pos.y - START.y).toBeLessThan(1.41 * 1.15)
+      }
+    }
+  })
+
+  it('adds to the velocity a test gave a flying avatar', async () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: 22, water: 20 })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'pushed', position: v(100, 100, 60), info: AGENT_FLYING, velocity: v(3, 0, 0) })
+    world.pushAvatar(avatar, v(0, 4, 0))
+    expect(avatar.velocity).toEqual(v(3, 4, 0))
   })
 })
 

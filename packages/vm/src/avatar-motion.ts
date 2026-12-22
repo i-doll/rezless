@@ -958,14 +958,13 @@ function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vect
   const p = avatar.position
   let x = Math.min(255.999, Math.max(0, p.x + delta.x)), y = Math.min(255.999, Math.max(0, p.y + delta.y))
   // The region edge stops the avatar, and what is left of a push that way.
+  const stopX = x !== p.x + delta.x, stopY = y !== p.y + delta.y
+  if (stopX) motion.velocity = { ...motion.velocity, x: 0 }
+  if (stopY) motion.velocity = { ...motion.velocity, y: 0 }
   const shove = motion.shove
-  if (x !== p.x + delta.x) {
-    motion.velocity = { ...motion.velocity, x: 0 }
-    if (shove) motion.shove = { ...shove, from: { ...shove.from, x: 0 } }
-  }
-  if (y !== p.y + delta.y) {
-    motion.velocity = { ...motion.velocity, y: 0 }
-    if (motion.shove) motion.shove = { ...motion.shove, from: { ...motion.shove.from, y: 0 } }
+  if (shove && (stopX || stopY)) {
+    const from = { x: stopX ? 0 : shove.from.x, y: stopY ? 0 : shove.from.y, z: 0 }
+    motion.shove = from.x || from.y ? { ...shove, from } : null
   }
   let z = p.z
   let footed = false
@@ -1146,7 +1145,7 @@ function fly(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Moveme
     const t = elapsed(world, motion) / 1000
     const target = base + TAKE_OFF_HEIGHT * (1 - Math.exp(-t / TAKE_OFF_TAU))
     dz = target - avatar.position.z
-    vz = dt ? dz / dt : 0
+    vz = dt ? dz / dt : v.z
     if (TAKE_OFF_HEIGHT * Math.exp(-t / TAKE_OFF_TAU) < 0.05) {
       dz = base + TAKE_OFF_HEIGHT - avatar.position.z
       vz = 0
@@ -1260,7 +1259,10 @@ function shoveStep(world: World, motion: Motion, dt: number): Vector {
 export function pushAvatar(world: World, avatar: WorldAvatar, change: Vector): void {
   if (!world.avatars.includes(avatar) || avatar.info & AGENT_SITTING) return
   const now = world.clock.now
+  const fresh = !motions.has(avatar)
   const motion = motionOf(avatar, now)
+  // A flying avatar the test gave a velocity keeps it.
+  if (fresh && avatar.info & AGENT_FLYING) motion.velocity = { ...avatar.velocity }
   // Play out the frame so far, so the push starts from now.
   if (motion.ticking) {
     const dt = (now - motion.at) / 1000
@@ -1272,6 +1274,8 @@ export function pushAvatar(world: World, avatar: WorldAvatar, change: Vector): v
   const add = (v: Vector) => ({ x: v.x + change.x, y: v.y + change.y, z: v.z + change.z })
   const phase = motion.phase
   if (avatar.info & AGENT_FLYING || phase === 'fly' || phase === 'takeOff' || phase === 'jump' || phase === 'fall') {
+    // A push up or down ends a take-off's climb, and the flight coasts on from the sum.
+    if (phase === 'takeOff' && change.z) enter(world, motion, 'fly')
     motion.velocity = add(motion.velocity)
   } else if (phase === 'idle' || phase === 'walk' || phase === 'stop' || phase === 'crouch' || phase === 'landed') {
     // A push ends the moment of "Walking" after a fall's landing.
@@ -1284,7 +1288,8 @@ export function pushAvatar(world: World, avatar: WorldAvatar, change: Vector): v
     if (!dir.x && !dir.y && (change.x || change.y)) {
       const v = shoveVelocity(world, motion)
       const turning = motion.shove?.turning ?? (motion.turnShown || motion.settleShown)
-      motion.shove = { from: { x: v.x + change.x, y: v.y + change.y, z: 0 }, since: now, began: motion.shove?.began ?? now, turning }
+      const from = { x: v.x + change.x, y: v.y + change.y, z: 0 }
+      motion.shove = from.x || from.y ? { from, since: now, began: motion.shove?.began ?? now, turning } : null
     }
     if (motion.drop) motion.drop.vz += change.z
     else if (change.z > 0) {
