@@ -454,6 +454,34 @@ describe('stepping onto a box', () => {
     for (const s of samples) expect(s.vel.z).toBeLessThan(3.3)
   })
 
+  it('keeps stepping up when another key comes down partway up', async () => {
+    const f = await fixture()
+    await box(f.world, v(FOOT + 0.2, 100, FLOOR + 0.375), v(0.4, 3, 0.75))
+    f.go()
+    for (let t = 0; t < 1500 && f.avatar.position.z < FLOOR + STAND + 0.1; t += 22) f.world.advanceTime(22)
+    expect(f.avatar.position.z).toBeLessThan(FLOOR + STAND + 0.75)
+    f.world.holdKeys(f.avatar, ['turnLeft'])
+    f.world.releaseKeys(f.avatar, ['turnLeft'])
+    expect(highest(f.trace(500))).toBeCloseTo(FLOOR + 0.75 + STAND, 5)
+  })
+
+  it('lands on a floor after a jump from partway up a step', async () => {
+    for (let wait = 0; wait <= 330; wait += 22) {
+      const f = await fixture()
+      await box(f.world, v(FOOT + 1.5, 100, FLOOR + 0.375), v(3, 3, 0.75))
+      f.avatar.position = v(FOOT - 1.5, 100, FLOOR + STAND)
+      f.go()
+      f.world.advanceTime(wait)
+      f.world.holdKeys(f.avatar, ['up'])
+      f.world.advanceTime(22)
+      f.world.releaseKeys(f.avatar, ['up'])
+      for (let t = 0; t < 1500 && f.trace(22)[0]!.anim !== 'Jumping'; t += 22);
+      f.world.releaseKeys(f.avatar, ['forward'])
+      const z = f.trace(4000).at(-1)!.pos.z
+      expect([FLOOR + STAND, FLOOR + 0.75 + STAND].some(floor => Math.abs(z - floor) < 1e-4)).toBe(true)
+    }
+  })
+
   // Being stopped by the side isn't modelled: the avatar walks on through the box.
   it.each([[0.78, 'walk'], [0.8, 'run']] as const)('does not step onto a %f m box (%s)', async (height, gait) => {
     const f = await fixture()

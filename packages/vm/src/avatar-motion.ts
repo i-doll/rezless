@@ -540,9 +540,10 @@ function walk(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Movem
     }
     const falling = motion.drop?.vz ?? 0
     enter(world, motion, 'jump')
-    // A jump from the terrain or a solid object, or from a fall off one, lands on what is under it;
+    // A jump from the terrain or a solid object, partway up a step or from a fall off one, lands on what is under it;
     // one from anything else lands back at its height. A jump while falling adds to the fall's speed.
-    motion.floor = falling || Math.abs(avatar.position.z - world.floorHeight(avatar.region, avatar.position)) < 0.05 ? null : avatar.position.z
+    motion.floor = falling || motion.lift > 0 || Math.abs(avatar.position.z - world.floorHeight(avatar.region, avatar.position)) < 0.05 ? null : avatar.position.z
+    motion.lift = 0
     // A jump up an object's surface leaves at the climb's slowed pace.
     motion.velocity = { x: motion.velocity.x * motion.lastPace, y: motion.velocity.y * motion.lastPace, z: falling + JUMP_SPEED }
     setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
@@ -712,6 +713,8 @@ function groundAgain(world: World, avatar: WorldAvatar, motion: Motion): void {
  * avatar standing anywhere else keeps its height.
  */
 function footstep(world: World, avatar: WorldAvatar, motion: Motion, delta: Vector, dt: number): void {
+  // No time passing leaves a step partway up where it is.
+  if (!dt && motion.lift > 0) return
   const p = avatar.position
   let x = Math.min(255.999, Math.max(0, p.x + delta.x)), y = Math.min(255.999, Math.max(0, p.y + delta.y))
   // The region edge stops the avatar.
