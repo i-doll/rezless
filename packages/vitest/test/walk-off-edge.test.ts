@@ -313,6 +313,24 @@ describe('walking off the edge of a solid object', () => {
     expect(end.info & AGENT_CROUCHING).toBe(AGENT_CROUCHING)
   })
 
+  // In-world: crouch-walking off a 6.5 m drop with down and forward held, both released during
+  // "Falling Down" (or the last frame of "Striding") and down pressed again 0.27-0.49 s later, still
+  // in "Falling Down" (three runs, the key changes logged by a worn script's control events) -> it
+  // landed "Landing", "Walking" at rest, then "Standing", and didn't crouch though down stayed held
+  // for another 2.2-2.5 s.
+  it('stands after landing when down comes up and goes down again during the fall', async () => {
+    const f = await fixture()
+    f.hold('down', 'forward')
+    f.trace(2000)
+    expect(f.read().anim).toBe('Falling Down')
+    f.release()
+    f.at(2050)
+    f.hold('down')
+    const samples = f.trace(3500)
+    expect(states(samples).slice(-3)).toEqual(['Landing', 'Walking', 'Standing'])
+    expect(samples.at(-1)!.info & AGENT_CROUCHING).toBe(0)
+  })
+
   it('falls onto the terrain past the edge of the object below', async () => {
     const f = await fixture({ drop: 2, noBoxes: false })
     f.avatar.rotation = { x: 0, y: 0, z: 1, s: 0 }
