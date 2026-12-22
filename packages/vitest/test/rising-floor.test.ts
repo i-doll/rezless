@@ -384,6 +384,49 @@ describe('an avatar on a rising floor, however the clock is stepped', () => {
   })
 })
 
+describe('a floor raised under a standing avatar in any way', () => {
+  const root = (rise: string) => `llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_POSITION, llGetPos() + <0, 0, ${rise}>]);`
+  const nudge = 'llSetLinkPrimitiveParamsFast(2, [PRIM_POS_LOCAL, llList2Vector(llGetLinkPrimitiveParams(2, [PRIM_POS_LOCAL]), 0) + <0.1, 0, 0>]);'
+  const at = (when: 'now' | 'later', body: string) => when === 'now'
+    ? `default { state_entry() { ${body} } }`
+    : `default { state_entry() { llSetTimerEvent(1); } timer() { llSetTimerEvent(0); ${body} } }`
+  const raises = [
+    ['once', root('0.2')],
+    ['twice in one handler', root('0.1') + root('0.1')],
+    ['in steps with sleeps', 'integer i; for (i = 0; i < 2; ++i) { llSetPos(llGetPos() + <0, 0, 0.1>); llSleep(0.3); }'],
+  ] as const
+  const cases = [false, true].flatMap(child => (['now', 'later'] as const).flatMap(when => raises.map(([how, body]) => [child ? 'a wide child of a small root' : 'a root', how, when, child, body] as const)))
+
+  it.each(cases)('carries an avatar on %s raised %s, %s, to the same height however the clock is stepped', async (_floor, _how, when, child, body) => {
+    const whole = await platform('stand', at(when, body), child)
+    whole.world.advanceTime(6000)
+    const framed = await platform('stand', at(when, body), child)
+    for (let t = 0; t < 6000; t += 22) framed.world.advanceTime(Math.min(22, 6000 - t))
+    expect(whole.avatar.position.z).toBeCloseTo(TOP + 0.2 + STAND, 3)
+    expect(framed.avatar.position.z).toBeCloseTo(TOP + 0.2 + STAND, 3)
+  })
+
+  it.each(['now', 'later'] as const)('carries an avatar on a child when the root rises and the child then moves in the same handler, %s', async when => {
+    const f = await platform('stand', at(when, root('0.2') + nudge), true)
+    f.world.advanceTime(6000)
+    expect(f.avatar.position.z).toBeCloseTo(TOP + 0.2 + STAND, 3)
+  })
+
+  it.each([false, true])('throws an avatar on up from a 1 s keyframed rise the script sleeps through, child floor %s', async child => {
+    const source = `default { state_entry() { llSetTimerEvent(1); } timer() { llSetTimerEvent(0);
+      llSetLinkPrimitiveParamsFast(LINK_SET, [PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);
+      llSetKeyframedMotion([<0, 0, 5>, 1.0], [KFM_DATA, KFM_TRANSLATION]); llSleep(2); } }`
+    const whole = await platform('stand', source, child)
+    whole.world.advanceTime(2500)
+    const framed = await platform('stand', source, child)
+    for (let t = 0; t < 2500; t += 22) framed.world.advanceTime(Math.min(22, 2500 - t))
+    expect(framed.avatar.position.z).toBeGreaterThan(TOP + 5 + STAND + 0.5)
+    expect(whole.avatar.position.z).toBeCloseTo(framed.avatar.position.z, 6)
+    whole.world.advanceTime(4000)
+    expect(whole.avatar.position.z).toBeCloseTo(TOP + 5 + STAND, 3)
+  })
+})
+
 describe('a keyframed floor rising under an avatar', () => {
   it.each(gaits.flatMap(gait => [[3, 3000], [3, 600], [10, 1000]].map(([rise, ms]) => [gait, rise!, ms!] as const)))(
     'carries a %s avatar %f m up in %i ms at its height', async (gait, rise, ms) => {

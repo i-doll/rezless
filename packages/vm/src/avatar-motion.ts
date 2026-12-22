@@ -230,10 +230,11 @@ interface Floor {
 interface Ground {
   readonly floors: readonly Floor[]
   readonly top: number
-  readonly at: number
   readonly keyframed: boolean
   readonly speed: number
   readonly from: Vector
+  /** Whether a prim's move recorded these floors since the avatar last looked; a found floor stays recorded until it looks again. */
+  noted?: boolean
 }
 
 const grounds = new WeakMap<WorldAvatar, Ground>()
@@ -558,10 +559,20 @@ export function noteFloor(world: World, avatar: WorldAvatar, prim: Prim) {
   const motion = motions.get(avatar)
   if (motion && !onItsFeet(avatar, motion)) return false
   const ground = grounds.get(avatar)
-  if (ground?.floors.some(f => f.prim === prim)) return true
-  const at = prim.regionPosition(), reach = Math.hypot(prim.params.size.x, prim.params.size.y) / 2
-  if (Math.hypot(at.x - avatar.position.x, at.y - avatar.position.y) > reach) return false
-  if (!ground?.keyframed) lookDown(world, avatar)
+  const root = prim === linkset.prims[0]
+  if (ground?.noted && ground.floors.length || ground?.floors.some(f => f.prim === prim || root && f.prim.linkset === linkset)) return true
+  // Moving the root moves every prim in the object. An avatar outside a prim's bounds, plus its own
+  // height, can't be standing on it.
+  const near = (p: Prim) => {
+    const at = p.regionPosition(), { x, y, z } = p.params.size
+    return Math.hypot(at.x - avatar.position.x, at.y - avatar.position.y) <= Math.hypot(x, y) / 2 &&
+      Math.abs(at.z - avatar.position.z) <= Math.hypot(x, y, z) / 2 + STANDING_OFFSET + PUSH_REACH
+  }
+  if (!(root ? linkset.prims.some(near) : near(prim))) return false
+  if (!ground?.keyframed) {
+    lookDown(world, avatar)
+    grounds.get(avatar)!.noted = true
+  }
   return true
 }
 
@@ -576,7 +587,7 @@ function lookDown(world: World, avatar: WorldAvatar) {
   const floors = prims.map(placed)
   const carried = keyframed(floors)
   grounds.set(avatar, {
-    floors, top: floor.z, at: world.clock.now, keyframed: carried, speed: carried && known ? before!.speed : 0, from: p,
+    floors, top: floor.z, keyframed: carried, speed: carried && known ? before!.speed : 0, from: p,
   })
 }
 
@@ -631,8 +642,10 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   // A walker whose keyframed floor stopped since it last moved goes on up at the speed it was carried at.
   const ground = before?.keyframed && !grounds.get(avatar)!.keyframed ? before : grounds.get(avatar)!
   const floors = ground.floors.filter(f => f.prim.linkset && !f.prim.linkset.dead)
-  const playing = keyframed(floors)
-  if (!ground.keyframed && !playing) {
+  ground.noted = false
+  const motionOfFloor = floors.map(f => f.prim.linkset?.prims[0]?.keyframedMotion).find(m => m)
+  const playing = !!motionOfFloor?.playing
+  if (!ground.keyframed && !playing && motionOfFloor?.placedAt !== world.clock.now) {
     if (!motion?.ticking && floors.some(f => rootHeight(f.prim) > f.rootZ)) wake(world, avatar)
     return
   }
@@ -641,12 +654,9 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
   // avatar left above it only once it reaches it.
   const top = floors.length ? ground.top + rose(floors) : ground.top
   const up = Math.max(0, top - avatar.position.z)
-  // Once the motion stops, the avatar leaves at the speed it rose at while the floor still moved.
-  let speed = playing && now > ground.at ? 0 : ground.speed
-  if (up > 0) {
-    lift(avatar, up)
-    if (playing && now > ground.at) speed = up / ((now - ground.at) / 1000)
-  }
+  // Once the motion stops, the avatar leaves at the speed the motion last rose at.
+  const speed = floors.length ? Math.max(0, motionOfFloor?.rising ?? 0) : ground.speed
+  if (up > 0) lift(avatar, up)
   const under = playing && world.floorUnder(avatar.region, avatar.position, STANDING_OFFSET + PUSH_REACH).prims
     .some(key => floors.some(f => f.prim.key === key))
   if (!under) {
@@ -662,7 +672,7 @@ export function watchFloor(world: World, avatar: WorldAvatar) {
     return
   }
   grounds.set(avatar, {
-    floors: floors.map(f => placed(f.prim)), top, at: now, keyframed: true, speed, from: avatar.position,
+    floors: floors.map(f => placed(f.prim)), top, keyframed: true, speed, from: avatar.position,
   })
   wake(world, avatar)
 }
