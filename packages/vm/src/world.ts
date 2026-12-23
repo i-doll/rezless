@@ -185,6 +185,8 @@ export interface WorldOptions {
   readonly startUnixTime?: number
   /** Which llRequestPermissions requests are granted without a dialog, for scripts that don't set their own. Default 'sl'. */
   readonly autoGrantPermissions?: import('./builtins/permissions.js').AutoGrantPermissions
+  /** Whether answering an outdated permission dialog warns, stays silent or fails, for scripts that don't set their own. Default 'warn'. */
+  readonly outdatedDialogs?: import('./builtins/permissions.js').OutdatedDialogs
   /** Crash scripts that outgrow their memory limit, for scripts loaded without their own `memoryLimit`. Default false. */
   readonly memoryLimit?: boolean
   /**
@@ -445,6 +447,8 @@ export class World {
   readonly sensorProperties = new Map<Linkset, SensorObjectProperties>()
   private readonly regions = new Map<string, Region>()
   autoGrantPermissions: import('./builtins/permissions.js').AutoGrantPermissions
+  /** Whether answering an outdated permission dialog warns, stays silent or fails, for scripts that don't set their own. */
+  outdatedDialogs: import('./builtins/permissions.js').OutdatedDialogs
   /** Whether scripts loaded without their own `memoryLimit` crash when they outgrow their memory limit. */
   readonly memoryLimit: boolean
   /** Whether an avatar on its feet that a test puts in the air falls once the clock moves. */
@@ -454,6 +458,7 @@ export class World {
     this.clock = new LinksetClock(opts.startUnixTime)
     this.clock.onAdvanced(() => { for (const avatar of this.avatars) watchFloor(this, avatar) })
     this.autoGrantPermissions = opts.autoGrantPermissions ?? 'sl'
+    this.outdatedDialogs = opts.outdatedDialogs ?? 'warn'
     this.memoryLimit = opts.memoryLimit ?? false
     this.placedAvatarsFall = opts.placedAvatarsFall ?? false
   }

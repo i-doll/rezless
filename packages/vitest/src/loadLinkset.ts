@@ -8,6 +8,7 @@ import {
   type InventoryItem,
   type Vector,
   type AutoGrantPermissions,
+  type OutdatedDialogs,
   type Experience,
   makeInventoryItem,
   InventoryType,
@@ -56,6 +57,8 @@ export interface LinksetInput extends LinksetOptions {
   readonly position?: Vector
   /** Permission auto-grant rule inherited by scripts and inventory objects that don't set their own. */
   readonly autoGrantPermissions?: AutoGrantPermissions
+  /** `outdatedDialogs` setting inherited by scripts and inventory objects that don't set their own. */
+  readonly outdatedDialogs?: OutdatedDialogs
   /** Memory-limit setting inherited by scripts and inventory objects that don't set their own; overrides the world's. */
   readonly memoryLimit?: boolean
   /** Experience inherited by scripts in this linkset that don't set their own. */
@@ -84,13 +87,19 @@ export interface LoadedLinkset {
   readonly scriptsByPrim: ReadonlyArray<Readonly<Record<string, Script>>>
 }
 
+/** Settings a linkset passes to its scripts and inventory objects that don't set their own. */
+interface Inherited {
+  readonly autoGrantPermissions?: AutoGrantPermissions | undefined
+  readonly outdatedDialogs?: OutdatedDialogs | undefined
+  readonly memoryLimit?: boolean | undefined
+}
+
 async function buildScript(
   prim: Prim,
   input: ScriptInput,
   numbered = false,
-  linksetAutoGrant?: ScriptInput['autoGrantPermissions'],
+  inherited: Inherited = {},
   linksetExp?: Experience,
-  linksetMemoryLimit?: boolean,
 ): Promise<Script> {
   const {
     source: src,
@@ -98,6 +107,7 @@ async function buildScript(
     language,
     functions,
     autoGrantPermissions: ownAutoGrant,
+    outdatedDialogs: ownOutdated,
     experience: ownExperience,
     memoryLimit: ownMemoryLimit,
     coverageAs,
@@ -105,9 +115,10 @@ async function buildScript(
   } = input
   const { source, filename } = await readSource(src)
   const ast = parseLslOrSlua(source, filename, languageWith(language, typeof src === 'string' ? src : src.filename, coverageAs), functions)
-  const autoGrantPermissions = ownAutoGrant ?? linksetAutoGrant
+  const autoGrantPermissions = ownAutoGrant ?? inherited.autoGrantPermissions
+  const outdatedDialogs = ownOutdated ?? inherited.outdatedDialogs
   const experience = ownExperience ?? linksetExp
-  const memoryLimit = ownMemoryLimit ?? linksetMemoryLimit
+  const memoryLimit = ownMemoryLimit ?? inherited.memoryLimit
   const given = invName ?? rest.scriptName
   const inventoryName = numbered
     ? prim.freeInventoryName(given ?? filename.split('/').pop()!.replace(/\.(lsl|luau?)$/i, ''))
@@ -121,6 +132,7 @@ async function buildScript(
     host: prim,
     ...(functions !== undefined ? { functions } : {}),
     ...(autoGrantPermissions !== undefined ? { autoGrantPermissions } : {}),
+    ...(outdatedDialogs !== undefined ? { outdatedDialogs } : {}),
     ...(experience ? { experience } : {}),
     ...(memoryLimit !== undefined ? { memoryLimit } : {}),
     ...(inventoryName !== undefined ? { scriptName: inventoryName } : {}),
@@ -158,9 +170,9 @@ export async function loadLinkset(input: LinksetInput): Promise<LoadedLinkset> {
   return build(input)
 }
 
-async function savedObject(definition: ObjectInput, holder: Prim, maker?: string, autoGrant?: AutoGrantPermissions, memoryLimit?: boolean) {
+async function savedObject(definition: ObjectInput, holder: Prim, maker?: string, inherited: Inherited = {}) {
   const { started, ...input } = definition
-  if (!started) return withMaker((await build(input, maker, autoGrant, memoryLimit, undefined, holder)).linkset, maker)
+  if (!started) return withMaker((await build(input, maker, inherited, undefined, holder)).linkset, maker)
   // A started object ran in the rezzer's region, beside the prim that holds it, under the owner who took it.
   const rezzer = holder.linkset!
   const { world, region } = rezzer
@@ -171,7 +183,7 @@ async function savedObject(definition: ObjectInput, holder: Prim, maker?: string
     ...(world && { world }),
     ...(region !== undefined && { region }),
   }
-  const object = withMaker((await build(placed, maker, autoGrant, memoryLimit, rezzer)).linkset, maker)
+  const object = withMaker((await build(placed, maker, inherited, rezzer)).linkset, maker)
   object.startAll()
   const taken = object.copy()
   object.remove()
@@ -203,20 +215,22 @@ function withMaker(object: Linkset, maker?: string) {
 async function build(
   input: LinksetInput,
   inheritedMaker?: string,
-  inheritedAutoGrant?: AutoGrantPermissions,
-  inheritedMemoryLimit?: boolean,
+  inherited: Inherited = {},
   rezzer?: Linkset,
   holder?: Prim,
 ): Promise<LoadedLinkset> {
-  const { prims: primInputs, position, autoGrantPermissions: ownAutoGrant, experience: linksetExp, memoryLimit: ownMemoryLimit } = input
+  const { prims: primInputs, position, autoGrantPermissions: ownAutoGrant, outdatedDialogs: ownOutdated, experience: linksetExp, memoryLimit: ownMemoryLimit } = input
   const linksetOpts: Record<string, unknown> = {}
   for (const key of LINKSET_OPTION_KEYS) {
     const value = input[key]
     if (value !== undefined) linksetOpts[key] = value
   }
   const maker = inheritedMaker ?? (linksetOpts['owner'] as string | undefined)
-  const linksetAutoGrant = ownAutoGrant ?? inheritedAutoGrant
-  const linksetMemoryLimit = ownMemoryLimit ?? inheritedMemoryLimit
+  const linksetInherited: Inherited = {
+    autoGrantPermissions: ownAutoGrant ?? inherited.autoGrantPermissions,
+    outdatedDialogs: ownOutdated ?? inherited.outdatedDialogs,
+    memoryLimit: ownMemoryLimit ?? inherited.memoryLimit,
+  }
   const linkset = new Linkset(linksetOpts as LinksetOptions, rezzer)
   seedLinksetData(linkset, input.linksetData ?? {})
   // Object.create(null) avoids prototype keys ('toString', 'constructor', …) tripping the duplicate checks.
@@ -234,7 +248,7 @@ async function build(
     for (const item of inventory ?? []) prim.placeInventory(item)
 
     for (const [name, definition] of Object.entries(objects ?? {})) {
-      const object = await savedObject(definition, holder ?? prim, maker, linksetAutoGrant, linksetMemoryLimit)
+      const object = await savedObject(definition, holder ?? prim, maker, linksetInherited)
       if (!object.prims.length) throw new Error(`loadLinkset: inventory object '${name}' has no prims`)
       prim.placeInventory(makeInventoryItem({ name, type: InventoryType.OBJECT, key: object.prims[0]!.key, object }))
     }
@@ -242,7 +256,7 @@ async function build(
     const own: Record<string, Script> = Object.create(null) as Record<string, Script>
     scriptsByPrim.push(own)
     for (const sInput of scriptInputs ?? []) {
-      const s = await buildScript(prim, sInput, false, linksetAutoGrant, linksetExp, linksetMemoryLimit)
+      const s = await buildScript(prim, sInput, false, linksetInherited, linksetExp)
       if (s.scriptName in own) {
         throw new Error(`loadLinkset: duplicate script name '${s.scriptName}' in one prim; a prim's inventory names are unique`)
       }

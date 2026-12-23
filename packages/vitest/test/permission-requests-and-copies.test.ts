@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MockInstance } from 'vitest'
 import { loadLinkset, loadRlvPair, loadScript, makeInventoryItem, InventoryType, seedRlvInventory, World } from '../src/index.js'
 import type { Linkset, Script } from '../src/index.js'
 
@@ -955,6 +956,15 @@ describe('taking an object that is sat on', () => {
 })
 
 describe('a dialog the script has stopped waiting for', () => {
+  let warn: MockInstance<typeof console.warn>
+  beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}) })
+  afterEach(() => vi.restoreAllMocks())
+  /** Why each warned answer did nothing, from the end of its message. */
+  const why = () => warn.mock.calls.map(([message]) => String(message).replace(/^.* because /, ''))
+  const STOOD = 'the avatar it held permissions for stood up'
+  const ANSWERED = 'another of its dialogs was answered first'
+  const INVENTORY = 'the object went into inventory after the dialog was raised'
+
   /** A seat that holds 16 for its sitter. `asks` go to dialogs, then the sitter stands. */
   async function stood(...asks: number[]) {
     const f = await fixture()
@@ -974,10 +984,13 @@ describe('a dialog the script has stopped waiting for', () => {
     f.script.grantPermissions(undefined, f.dialog(0))
     expect(f.probe.events()).toEqual([ANIMATION])
     expect(f.probe.held()).toEqual([ANIMATION, OWNER])
+    expect(why()).toEqual([STOOD])
+    expect(warn.mock.calls[0]![0]).toBe(`lsl: the answer to the permission dialog asking ${OWNER} for ${REMAP} does nothing, as in Second Life: the script no longer waits for it because ${STOOD}`)
     f.probe.ask(JOINTS)
     f.script.grantPermissions()
     expect(f.probe.events()).toEqual([ANIMATION, JOINTS])
     expect(() => f.script.grantPermissions(undefined, f.dialog(0))).toThrow('no pending permission request')
+    expect(why()).toEqual([STOOD])
   })
 
   // In-world: the same seat asked for 2 (A), the sitter stood, the seat asked for 128 (B), and
@@ -989,9 +1002,11 @@ describe('a dialog the script has stopped waiting for', () => {
     f.script.grantPermissions(undefined, f.dialog(0))
     expect(f.probe.events()).toEqual([ANIMATION, DEBIT])
     expect(f.probe.held()).toEqual([DEBIT, OWNER])
+    expect(why()).toEqual([])
     f.script.grantPermissions(undefined, f.dialog(1))
     expect(f.probe.events()).toEqual([ANIMATION, DEBIT])
     expect(f.probe.held()).toEqual([DEBIT, OWNER])
+    expect(why()).toEqual([ANSWERED])
   })
 
   // In-world: asked for 64 (A), stood, asked for 512 (B). Yes on B first fired
@@ -1004,6 +1019,7 @@ describe('a dialog the script has stopped waiting for', () => {
     f.script.grantPermissions(undefined, f.dialog(0))
     expect(f.probe.events()).toEqual([ANIMATION, MEDIA])
     expect(f.probe.held()).toEqual([MEDIA, OWNER])
+    expect(why()).toEqual([ANSWERED])
   })
 
   // In-world: asked for 8 (A), stood, asked for 256 (B). No on A fired run_time_permissions(0)
@@ -1014,8 +1030,10 @@ describe('a dialog the script has stopped waiting for', () => {
     f.script.denyPermissions(f.dialog(0))
     expect(f.probe.events()).toEqual([ANIMATION, 0])
     expect(f.probe.held()).toEqual([0, OWNER])
+    expect(why()).toEqual([])
     f.script.grantPermissions(undefined, f.dialog(1))
     expect(f.probe.events()).toEqual([ANIMATION, 0])
+    expect(why()).toEqual([ANSWERED])
   })
 
   // In-world: asked for 64 (A), stood, then asked NULL_KEY for 4 (the agent error), its standing
@@ -1030,6 +1048,7 @@ describe('a dialog the script has stopped waiting for', () => {
     f.script.grantPermissions(undefined, f.dialog(0))
     expect(f.probe.events()).toEqual([ANIMATION])
     expect(f.probe.held()).toEqual([ANIMATION, OWNER])
+    expect(why()).toEqual([STOOD])
   })
 
   // In-world: a probe asked its standing owner for 2 and for 8. Grant on the 2 fired
@@ -1044,8 +1063,10 @@ describe('a dialog the script has stopped waiting for', () => {
     f.lsl.script.grantPermissions(undefined, second)
     expect(f.lsl.events()).toEqual([DEBIT, REMAP])
     expect(f.lsl.held()).toEqual([REMAP, OWNER])
+    expect(why()).toEqual([])
     f.lsl.script.grantPermissions(undefined, f.lsl.script.permissionRequests[2])
     expect(f.lsl.events()).toEqual([DEBIT, REMAP])
+    expect(why()).toEqual([ANSWERED])
   })
 
   // In-world: a probe asked for 64, reset itself, and asked for 512. Yes on the 64 dialog, from
@@ -1061,8 +1082,10 @@ describe('a dialog the script has stopped waiting for', () => {
     probe.script.grantPermissions(undefined, probe.script.permissionRequests[0])
     expect(probe.events()).toEqual([RELEASE])
     expect(probe.held()).toEqual([RELEASE, OWNER])
+    expect(why()).toEqual([])
     probe.script.grantPermissions(undefined, probe.script.permissionRequests[1])
     expect(probe.events()).toEqual([RELEASE])
+    expect(why()).toEqual([ANSWERED])
   })
 
   // In-world: a probe asked for 64, reset itself, and Yes on the 64 dialog did nothing. It then
@@ -1074,6 +1097,7 @@ describe('a dialog the script has stopped waiting for', () => {
     f.lsl.script.grantPermissions(undefined, f.lsl.script.permissionRequests[0])
     expect(f.lsl.events()).toEqual([])
     expect(f.lsl.held()).toEqual([0, NULL_KEY])
+    expect(why()).toEqual(['the script was reset'])
     f.lsl.ask(MEDIA)
     f.lsl.script.grantPermissions()
     expect(f.lsl.events()).toEqual([MEDIA])
@@ -1090,14 +1114,17 @@ describe('a dialog the script has stopped waiting for', () => {
     f.lsl.script.grantPermissions(undefined, links)
     expect(f.lsl.events()).toEqual([ANIMATION, LINKS])
     expect(f.lsl.held()).toEqual([LINKS, OWNER])
+    expect(why()).toEqual([])
     f.lsl.script.grantPermissions(undefined, debit)
     expect(f.lsl.events()).toEqual([ANIMATION, LINKS])
+    expect(why()).toEqual([ANSWERED])
   })
 
   // In-world: a probe asked for 64 and was taken and rezzed with the dialog open. The rezzed
   // probe asked for 512. Yes on the 64 dialog did nothing, and Yes on the 512 then fired
   // run_time_permissions(512): a dialog raised by the object before it went into inventory is
-  // dead for good.
+  // dead for good. The old dialog belongs to the taken object, so it is answered there: the copy
+  // never made that request.
   it('stays dead once the object has been through inventory', async () => {
     const f = await fixture()
     f.lsl.ask(RELEASE)
@@ -1106,8 +1133,14 @@ describe('a dialog the script has stopped waiting for', () => {
     copy.lsl.ask(MEDIA)
     expect(copy.lsl.script.permissionRequests).toEqual([{ agent: OWNER, permissions: MEDIA, answered: false }])
     expect(() => copy.lsl.script.grantPermissions(undefined, old)).toThrow('no pending permission request')
+    f.lsl.script.grantPermissions(undefined, old)
+    expect(why()).toEqual(['its object was taken or deleted, or the script was removed'])
+    expect(f.lsl.events()).toEqual([])
+    expect(() => f.lsl.script.grantPermissions(undefined, old)).toThrow('no pending permission request')
+    expect(copy.lsl.events()).toEqual([])
     copy.lsl.script.grantPermissions()
     expect(copy.lsl.events()).toEqual([MEDIA])
+    expect(why()).toHaveLength(1)
   })
 
   // In-world: a worn probe holding 32 asked for 2 (dialog) and detached itself. Worn again, it
@@ -1125,9 +1158,14 @@ describe('a dialog the script has stopped waiting for', () => {
     f.linkset.attachToAvatar(OWNER, 5)
     f.linkset.advanceTime(0)
     f.lsl.ask(LINKS)
+    f.lsl.script.grantPermissions(undefined, old)
+    expect(f.lsl.events()).toEqual([ATTACH])
+    expect(f.lsl.held()).toEqual([ATTACH, OWNER])
+    expect(why()).toEqual([INVENTORY])
     expect(() => f.lsl.script.grantPermissions(undefined, old)).toThrow('no pending permission request')
     f.lsl.script.grantPermissions()
     expect(f.lsl.events()).toEqual([ATTACH, LINKS])
     expect(f.lsl.held()).toEqual([LINKS, OWNER])
+    expect(why()).toEqual([INVENTORY])
   })
 })

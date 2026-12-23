@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MockInstance } from 'vitest'
 import { loadLinkset, loadRlvPair, loadScript, makeInventoryItem, InventoryType, seedRlvInventory, World } from '../src/index.js'
 import type { Linkset, Script } from '../src/index.js'
+
+afterEach(() => vi.restoreAllMocks())
 
 // https://wiki.secondlife.com/wiki/LlRequestPermissions
 //
@@ -262,6 +265,8 @@ describe('camera control mixed with a dialog bit, asked of a wearer', () => {
 })
 
 describe('requests still waiting when the sitter stands', () => {
+  let warn: MockInstance<typeof console.warn>
+  beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}) })
   /** A seat whose script holds `holds` for its sitter from a dialog, or nothing. */
   async function seated(holds: number | null, ...asks: number[]) {
     const f = await fixture({ world: new World({ autoGrantPermissions: 'none' }) })
@@ -275,14 +280,19 @@ describe('requests still waiting when the sitter stands', () => {
     f.world.standAvatar(f.avatar)
     return f
   }
-  /** The script waits for no answer, and answering each dialog still on screen does nothing. */
-  const dropped = (f: Awaited<ReturnType<typeof fixture>>) => {
+  /**
+   * The script waits for no answer, and answering each dialog still on screen does nothing but
+   * warn that the wait ended because of `why`.
+   */
+  const dropped = (f: Awaited<ReturnType<typeof fixture>>, why = 'the avatar it held permissions for stood up') => {
     expect(() => f.script.grantPermissions()).toThrow('no pending permission request')
     expect(() => f.script.denyPermissions()).toThrow('no pending permission request')
     const before = [f.script.global('events'), f.held()]
-    for (const request of f.script.permissionRequests.filter(r => !r.answered)) f.script.grantPermissions(undefined, request)
+    const open = f.script.permissionRequests.filter(r => !r.answered)
+    for (const request of open) f.script.grantPermissions(undefined, request)
     expect([f.script.global('events'), f.held()]).toEqual(before)
     expect(f.script.permissionRequests.every(r => r.answered)).toBe(true)
+    expect(warn.mock.calls.map(([message]) => String(message).replace(/^.* because /, ''))).toEqual(open.map(() => why))
   }
 
   // In-world, each from a freshly reset probe that held nothing: the sitter was asked, stood, and
@@ -312,7 +322,7 @@ describe('requests still waiting when the sitter stands', () => {
     const f = await seated(null, ...asks)
     f.script.grantPermissions(undefined, f.script.permissionRequests[pick])
     expect(f.script.global('events')).toEqual([asks[pick]])
-    dropped(f)
+    dropped(f, 'another of its dialogs was answered first')
   })
 
   // In-world: a probe asked its standing owner for 4 and left the dialog open; the avatar sat on
@@ -586,19 +596,25 @@ describe('permissions on a rezzed copy', () => {
   // worn again -> Grant on the dialog did nothing; it still held 32. With 2304 (2048|256) the
   // dialog was answered Yes while the probe was in inventory -> nothing, and worn again it held 32.
   it.each([DEBIT, CAMERA | JOINTS])('stops waiting on a dialog for %i once the attachment is detached', async bits => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const f = await fixture()
     f.linkset.attachToAvatar(OWNER, 5)
     f.ask(ATTACH)
     f.ask(bits)
+    const dialog = f.script.permissionRequests.at(-1)!
     f.linkset.detachFromAvatar()
     f.linkset.advanceTime(0)
     expect(() => f.script.grantPermissions()).toThrow('no pending permission request')
+    if (bits !== DEBIT) f.script.grantPermissions(undefined, dialog)
     f.linkset.attachToAvatar(OWNER, 5)
     f.linkset.advanceTime(0)
     expect(f.script.permissionRequests.every(r => r.answered)).toBe(true)
     expect(() => f.script.grantPermissions()).toThrow('no pending permission request')
+    if (bits === DEBIT) f.script.grantPermissions(undefined, dialog)
     expect(f.held()).toEqual([ATTACH, OWNER])
     expect(f.script.global('events')).toEqual([ATTACH])
+    expect(warn).toHaveBeenCalledOnce()
+    expect(warn.mock.calls[0]![0]).toMatch(/because the object went into inventory after the dialog was raised$/)
   })
 
   // In-world: a probe asked for 16, and was taken and rezzed with the dialog still open. Yes on

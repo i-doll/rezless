@@ -17,6 +17,7 @@ await loadScript({
   scriptName: 'greeter',          // optional, derived from filename
   creator: 'eeee-ffff-...',       // optional, the key llGetInventoryCreator returns for the script, NULL_KEY default. Also a loadLinkset and addScript script option
   autoGrantPermissions: 'none',   // optional: 'sl', 'none' or (request) => boolean; default is the world's setting. Also a loadLinkset option, per linkset and per script
+  outdatedDialogs: 'allow',       // optional: 'warn' (default), 'allow' or 'throw' when a test answers a permission dialog the script no longer waits for; default is the world's setting. Also a loadLinkset option, per linkset and per script
   functions: {                    // optional, unlisted functions you'll mock
     llNewThing: { returns: 'integer', params: ['string'] },
   },
@@ -115,7 +116,7 @@ s.grantUrls() / s.denyUrls()                    // grant (default) or deny later
 s.deliverEmail({ from, subject, message })      // queue mail on the prim for llGetNextEmail; false when the queue is full
 s.respondToDataserver(key, value)               // fire `dataserver` for a captured llRequest*
 s.respondToLastDataserver(value)                // same, for the most recent
-s.grantPermissions(perms?, request?)            // answer the latest waiting llRequestPermissions, or the dialog of the given entry of s.permissionRequests; fires `run_time_permissions` if the script is waiting for an answer
+s.grantPermissions(perms?, request?)            // answer the latest waiting llRequestPermissions, or the dialog of the given entry of s.permissionRequests; fires `run_time_permissions` when the script is waiting for that dialog; answering a dialog it no longer waits for does nothing and warns (see s.outdatedDialogs)
 s.denyPermissions(request?)                     // answer it with No
 s.grantExperiencePermissions()                  // accept the latest llRequestExperiencePermissions; fires `experience_permissions`
 s.denyExperiencePermissions(reason?)            // decline it; fires `experience_permissions_denied` (XP_ERROR_NOT_PERMITTED by default)
@@ -151,6 +152,7 @@ s.inbox                                         // mail queued on the prim, olde
 s.dataserverRequests                            // [{ key, source, args, fulfilled }]
 s.permissionRequests                            // [{ agent, permissions, answered }]
 s.autoGrantPermissions = 'none'                 // 'sl' (default), 'none', or (request) => boolean: which requests the simulator grants itself
+s.outdatedDialogs = 'allow'                     // 'warn' (default), 'allow' or 'throw': whether answering a dialog the script no longer waits for warns, stays silent or fails
 s.experience                                    // the Experience the script was given, or null
 s.experienceRequests                            // [{ agent, answered }] from llRequestExperiencePermissions
 s.teleportRequests                              // teleport attempts, including denials, with time and destination
