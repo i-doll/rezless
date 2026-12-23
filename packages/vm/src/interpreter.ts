@@ -496,7 +496,7 @@ function* execFor(ctx: InterpreterContext, env: Env, stmt: ForStatement, resume:
   }
 }
 
-/** A loop's back-edge, where a script that called llDie or removed itself halts. */
+/** A loop's back-edge, where a script that called llDie in a rezzed object or removed itself halts. */
 function iterate(ctx: InterpreterContext): void {
   if (ctx.state.lifecycle.dying || ctx.state.lifecycle.removed) throw new HaltSignal()
 }
