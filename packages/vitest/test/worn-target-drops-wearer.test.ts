@@ -616,6 +616,23 @@ describe('a worn move target holding a wearer, however the clock steps and whate
     expect(seen.at(-1)).toBe('me')
   })
 
+  it('stands a wearer caught low as it falls, then lifts it back up', async () => {
+    const { world, avatar, script, ears } = await lifted(v(0, 0, 3))
+    world.advanceTime(2000)
+    script.running = false
+    while (avatar.position.z > ON_GROUND + 0.45) world.advanceTime(1)
+    const caught = avatar.position.z
+    expect(caught).toBeGreaterThan(ON_GROUND + 0.1)
+    script.running = true
+    expect(state(world, avatar)).toBe('Standing')
+    expect(avatar.info & AGENT_IN_AIR).toBe(0)
+    expect(avatar.position.z).toBe(caught)
+    world.advanceTime(3000)
+    expect(avatar.position.z).toBeCloseTo(ON_GROUND + 3, 3)
+    expect(state(world, avatar)).toBe('Falling Down')
+    expect(ears.global('seen')).toEqual(['ms', 'me', 'ms', 'me'])
+  })
+
   it('catches a falling wearer again when its script runs again', async () => {
     const { world, avatar, script, ears } = await lifted(v(0, 0, 3))
     world.advanceTime(2000)
