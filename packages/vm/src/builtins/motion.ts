@@ -7,13 +7,14 @@ import { conjugate, mulRotation } from '../values/ops.js'
 import { ruleElementType } from '../values/list-types.js'
 import { KFM_COMMAND, KFM_DATA, KFM_MODE, KFM_ROTATION, KFM_TRANSLATION,
   KFM_FORWARD, KFM_LOOP, KFM_REVERSE, KFM_PING_PONG,
-  KFM_CMD_PLAY, KFM_CMD_PAUSE, KFM_CMD_STOP, STATUS_PHYSICS, AGENT_SITTING,
+  KFM_CMD_PLAY, KFM_CMD_PAUSE, KFM_CMD_STOP, STATUS_PHYSICS, AGENT_SITTING, AGENT_IN_AIR,
   PRIM_PHYSICS_SHAPE_PRIM } from '../generated/constants.js'
 import { addVec, getOrInit, normalizeQuat, subVec } from './helpers.js'
 import { llGround } from './ground.js'
 import { matrixToRotation } from './math.js'
 import type { Script } from '../script.js'
 import { edgeChange, type Linkset } from '../linkset.js'
+import { FRAME_MS, wornPullCatches, wornPullHeld, wornPullHolds, wornPullLetGo } from '../avatar-motion.js'
 import type { World, WorldAvatar } from '../world.js'
 
 interface Frame { translation: Vector; rotation: Rotation; duration: number }
@@ -811,6 +812,13 @@ export function resetTargetMotion(script: Script): void {
   if (before && !root.targetMotion.move) holdWearer(script.linkset)
 }
 
+/** Clear targets owned by a script that goes; lets the wearer go only if no other worn target acts. */
+export function dropTargetMotion(script: Script): void {
+  const root = script.linkset.prims[0]!, before = acting(root.targetMotion.move)
+  clearTargetMotion(script)
+  if (before && !root.targetMotion.move) wornTargetGone(script.linkset)
+}
+
 function lookRotation(position: Vector, target: Vector): Rotation {
   const delta = subVec(target, position), length = Math.hypot(delta.x, delta.y, delta.z)
   const dir = length ? [delta.x / length, delta.y / length, delta.z / length] : [0, 0, 0]
@@ -903,7 +911,11 @@ function raiseWorn(world: World, avatar: WorldAvatar, event: MovingEvent, jump =
 }
 
 interface WearerPull { target: Vector, rate: number }
-interface WearerMotion { at: number; moving: boolean; dormant: boolean; pull?: WearerPull; settle?: (() => void) | undefined }
+interface WearerMotion {
+  at: number; moving: boolean; dormant: boolean; pull?: WearerPull; settle?: (() => void) | undefined
+  /** Where the pull had the wearer at the last frame. */
+  framed?: Vector | undefined
+}
 const wearerMotion = new WeakMap<WorldAvatar, WearerMotion>()
 const wearerMotionOf = (avatar: WorldAvatar): WearerMotion =>
   getOrInit(wearerMotion, avatar, () => ({ at: -Infinity, moving: false, dormant: false }))
@@ -927,6 +939,7 @@ function interruptWearer(avatar: WorldAvatar): void {
   const state = wearerMotionOf(avatar)
   state.dormant = false
   state.moving = false
+  state.framed = undefined
   cancelSettle(state)
 }
 
@@ -995,14 +1008,18 @@ function slack(position: number, target: number): number {
 }
 const samePull = (a: WearerPull | undefined, b: WearerPull) => !!a && a.rate === b.rate &&
   a.target.x === b.target.x && a.target.y === b.target.y && a.target.z === b.target.z
-const arrived = (position: Vector, target: Vector) =>
-  (['x', 'y', 'z'] as const).every(axis => Math.abs(target[axis] - position[axis]) <= slack(position[axis], target[axis]))
+/** A wearer a worn target holds off its floor comes to rest within this far of where it hangs. */
+const HANGS_STILL = 0.002
+/** How close on each axis counts as there for `wearer`. */
+const near = (wearer: WorldAvatar, position: number, target: number) => wornPullHeld(wearer) ? HANGS_STILL : slack(position, target)
+const arrived = (wearer: WorldAvatar, position: Vector, target: Vector) =>
+  (['x', 'y', 'z'] as const).every(axis => Math.abs(target[axis] - position[axis]) <= near(wearer, position[axis], target[axis]))
 
-/** The seconds until a wearer pulled at `rate` from `position` is at `target`. */
-function arrival(position: Vector, target: Vector, rate: number): number {
+/** The seconds until a wearer pulled at `rate` from `position` is within `close` of `target` on each axis. */
+function arrival(position: Vector, target: Vector, rate: number, close: (position: number, target: number) => number): number {
   let seconds = 0
   for (const axis of ['x', 'y', 'z'] as const) {
-    const left = Math.abs(target[axis] - position[axis]), half = slack(position[axis], target[axis])
+    const left = Math.abs(target[axis] - position[axis]), half = close(position[axis], target[axis])
     if (left > half) seconds = Math.max(seconds, Math.log(left / half) / rate)
   }
   return seconds
@@ -1013,56 +1030,103 @@ export function wornTargetPulls(world: World, avatar: WorldAvatar): boolean {
   return !!wearerPull(world, avatar)
 }
 
-/** Start telling the wearer's objects it moves, if a worn move target will move it. */
-function pullWearer(world: World, wearer: WorldAvatar): void {
+/** Start telling the wearer's objects it moves, if a worn move target will move it, from where it was at `at`. */
+function pullWearer(world: World, wearer: WorldAvatar, at = world.clock.now): void {
   const state = wearerMotionOf(wearer), pull = wearerPull(world, wearer)
   if (!pull) return
-  if (arrived(wearer.position, pull.target)) { settleWearer(world, wearer, state); return }
-  if (!state.moving) {
+  if (!state.moving && !arrived(wearer, wearer.position, pull.target)) {
     state.moving = true
-    raiseWorn(world, wearer, 'moving_start')
+    state.framed ??= wearer.position
+    // A wearer it catches as it falls already set off.
+    if (!wornPullCatches(world, wearer)) raiseWorn(world, wearer, 'moving_start')
+  } else if (!state.moving && wearer.info & AGENT_IN_AIR && wornPullCatches(world, wearer)) {
+    // Caught as it falls where the target already is, it comes to rest there.
+    state.moving = true
+  }
+  if (arrived(wearer, wearer.position, pull.target)) {
+    // There, give or take rounding or how still it hangs: put the wearer on the target.
+    if (state.moving) quietWearer(() => { wearer.position = { ...pull.target } })
+    settleWearer(world, wearer, state)
+    return
   }
   state.settle?.()
   state.pull = pull
-  const at = world.clock.now + Math.max(1, Math.ceil(arrival(wearer.position, pull.target, pull.rate) * 1000))
-  state.settle = world.clock.scheduleTask({ get dead() { return !world.avatars.includes(wearer) } }, at, () => {
+  const after = (close: (position: number, target: number) => number) =>
+    Math.max(world.clock.now, at + Math.max(1, Math.ceil(arrival(wearer.position, pull.target, pull.rate, close) * 1000)))
+  // A wearer the pull holds off its floor by then comes to rest once it hangs still; one it doesn't goes on to the target.
+  const still = after(() => HANGS_STILL), there = wornPullHeld(wearer) ? still : after(slack)
+  settleAt(world, wearer, state, pull, Math.min(still, there), there)
+}
+
+function settleAt(world: World, wearer: WorldAvatar, state: WearerMotion, pull: WearerPull, due: number, there: number): void {
+  state.settle = world.clock.scheduleTask({ get dead() { return !world.avatars.includes(wearer) } }, due, () => {
     state.settle = undefined
     const now = wearerPull(world, wearer)
     // Targets that changed since this end was set take their own time.
     if (now && !samePull(pull, now)) { pullWearer(world, wearer); return }
+    if (now && due < there && !wornPullHeld(wearer)) { settleAt(world, wearer, state, pull, there, there); return }
     // The pull is there by now, give or take rounding: put the wearer on the target.
-    if (now) quietWearer(() => { wearer.position = { ...now.target } })
+    if (now) {
+      const from = wearer.position
+      quietWearer(() => { wearer.position = { ...now.target } })
+      wornPullHolds(world, wearer, from)
+    }
     settleWearer(world, wearer, state)
   })
 }
 
+/** @internal Whether a move target in an object the avatar wears acts on it. */
+export const wornTargetHolds = (world: World, wearer: WorldAvatar) =>
+  wornBy(world, wearer).some(linkset => acting(linkset.prims[0]!.targetMotion.move))
+
 /**
  * Pull a standing wearer toward the 1/tau-weighted average of active worn move targets (ignored while seated);
- * emits moving_start on departure and moving_end at single-precision target (~3.2-7 s for 2 m with tau 0.3-1.5).
- * Second Life drops the wearer when the last worn move target stops; this VM leaves them in place.
+ * emits moving_start on departure and moving_end at single-precision target (~3.2-7 s for 2 m with tau 0.3-1.5),
+ * or within HANGS_STILL of it for a wearer it holds off its floor. A wearer the pull takes off its floor is held
+ * up until the last worn move target lets go, then falls.
  */
 function advanceWearer(world: World, wearer: WorldAvatar, from: number, now: number): void {
   const state = wearerMotionOf(wearer)
   if (now <= state.at) return
-  const seconds = (now - Math.max(from, state.at)) / 1000
+  let t = Math.max(from, state.at)
   state.at = now
-  if (!wornBy(world, wearer).some(linkset => acting(linkset.prims[0]!.targetMotion.move))) state.dormant = false
+  const held = wornTargetHolds(world, wearer)
+  if (!held) state.dormant = false
   const pull = wearerPull(world, wearer)
-  if (!pull) { settleWearer(world, wearer, state); return }
-  if (arrived(wearer.position, pull.target)) return
-  if (!state.moving || !samePull(state.pull, pull)) pullWearer(world, wearer)
-  const position = wearer.position
-  quietWearer(() => { wearer.position = approach(position, pull.target, -Math.expm1(-seconds * pull.rate)) })
+  if (!pull) {
+    settleWearer(world, wearer, state)
+    if (!held) letGo(world, wearer, state, ZERO_VECTOR, false)
+    return
+  }
+  if (!arrived(wearer, wearer.position, pull.target) && (!state.moving || !samePull(state.pull, pull))) pullWearer(world, wearer)
+  // The pull moves the wearer frame by frame on the clock's frame grid and looks at the floor under
+  // it at each frame, so how the clock steps doesn't change where it holds or drops the wearer.
+  while (t < now) {
+    const frame = (Math.floor(t / FRAME_MS) + 1) * FRAME_MS, to = Math.min(now, frame)
+    const position = wearer.position, resting = arrived(wearer, position, pull.target)
+    if (!resting) quietWearer(() => { wearer.position = approach(position, pull.target, -Math.expm1(-(to - t) / 1000 * pull.rate)) })
+    // Within reach by this frame, it comes to rest on the target, however far the clock jumps.
+    else if (state.moving) pullWearer(world, wearer, t)
+    t = to
+    if (to < frame && !resting) break
+    const was = state.framed ?? position
+    state.framed = wearer.position
+    wornPullHolds(world, wearer, was)
+    // At rest it stays where it is, and one look at the floor will do.
+    if (resting) break
+  }
 }
 
 export const llMoveToTarget: BuiltinImpl = (ctx, args) => {
   const root = ctx.linkset.prims[0]!, target = args[0] as Vector, tau = Number(args[1])
-  const held = root.targetMotion.move, initiator = held?.owner ?? owner(ctx)
+  const held = root.targetMotion.move, initiator = held?.owner ?? owner(ctx), before = acting(held)
   stopTargetMotion(root, 'move', owner(ctx))
-  if (!vector(target) || !Number.isFinite(tau) || tau < MIN_RESPONSE) return
+  // A target it ignores cancels the one before; if no other worn target acts, that lets the wearer go as a stop does.
+  const cancel = () => { if (before && !root.targetMotion.move) wornTargetGone(ctx.linkset) }
+  if (!vector(target) || !Number.isFinite(tau) || tau < MIN_RESPONSE) { cancel(); return }
   const delta = subVec(target, root.regionPosition())
   // Targets past 64.0 m (e.g. 64.01 or 64.9 m) are ignored.
-  if (Math.hypot(delta.x, delta.y, delta.z) > 64) return
+  if (Math.hypot(delta.x, delta.y, delta.z) > 64) { cancel(); return }
   root.targetMotion.move = { owner: initiator, target: { ...target }, tau, ...slackOf(held) }
   // A new target from either worn object wakes all held worn targets.
   wakeWearer(ctx.linkset)
@@ -1081,11 +1145,48 @@ export const llStopMoveToTarget: BuiltinImpl = ctx => {
  */
 function holdWearer(linkset: Linkset): void {
   const wearer = linkset.wearer, world = linkset.world
+  if (wearer && world) wornTargetLeft(world, wearer)
+}
+
+/** @internal A worn target went, with no stop: the others pull on from here, and if none acts the wearer goes. */
+export function wornTargetGone(linkset: Linkset, wearer = linkset.wearer): void {
+  const world = linkset.world
   if (!wearer || !world) return
+  if (wornTargetHolds(world, wearer)) pullWearer(world, wearer)
+  else wornTargetLeft(world, wearer)
+}
+
+/** @internal The wearer that a worn object's acting move target pulls, if any. */
+export function pulledWearer(linkset: Linkset): WorldAvatar | undefined {
+  return acting(linkset.prims[0]!.targetMotion.move) ? linkset.wearer : undefined
+}
+
+/**
+ * @internal A worn move target let go of `wearer`, or left with its object: one that let go on the
+ * way drops the wearer at the speed it last pulled at, once no other holds it.
+ */
+export function wornTargetLeft(world: World, wearer: WorldAvatar): void {
   const state = wearerMotionOf(wearer)
   if (state.moving && wearerPull(world, wearer)) { pullWearer(world, wearer); return }
-  if (wornBy(world, wearer).some(worn => acting(worn.prims[0]!.targetMotion.move))) state.dormant = true
+  const pull = state.moving ? state.pull : undefined, p = wearer.position
+  const velocity = pull ? { x: (pull.target.x - p.x) * pull.rate, y: (pull.target.y - p.y) * pull.rate, z: (pull.target.z - p.z) * pull.rate } : ZERO_VECTOR
+  if (wornTargetHolds(world, wearer)) state.dormant = true
+  // A wearer that falls on from its way there comes to rest only once it lands.
+  else if (letGo(world, wearer, state, velocity, state.moving)) {
+    state.moving = false
+    cancelSettle(state)
+  }
   settleWearer(world, wearer, state)
+}
+
+/**
+ * The last worn target let go of `wearer`: one it took off its floor since the last frame is held
+ * there first, so that it falls too.
+ */
+function letGo(world: World, wearer: WorldAvatar, state: WearerMotion, velocity: Vector, moving: boolean) {
+  if (state.framed) wornPullHolds(world, wearer, state.framed)
+  state.framed = undefined
+  return wornPullLetGo(world, wearer, velocity, moving)
 }
 
 /** A worn target acts again, and every held target with it. */

@@ -2,7 +2,7 @@ import {
   AGENT_ALWAYS_RUN, AGENT_CROUCHING, AGENT_FLYING, AGENT_IN_AIR, AGENT_SITTING, AGENT_WALKING,
   CONTROL_BACK, CONTROL_DOWN, CONTROL_FWD, CONTROL_LEFT, CONTROL_RIGHT, CONTROL_ROT_LEFT, CONTROL_ROT_RIGHT, CONTROL_UP,
 } from './generated/constants.js'
-import { moveWearerQuietly, tellWornMoving } from './builtins/motion.js'
+import { moveWearerQuietly, tellWornMoving, wornTargetHolds } from './builtins/motion.js'
 import type { KeyframedMotion } from './builtins/motion.js'
 import type { AnimationState } from './builtins/animation.js'
 import { mulRotation, rotateVector } from './values/ops.js'
@@ -121,6 +121,8 @@ const FALL_AIR_SPEED = 14.4
 const FALL_AIR_TAU = 3.7
 /** How far above its floor an avatar a test places settles onto it; higher up, it falls. */
 const SETTLES_WITHIN = 0.1
+/** How far above its floor a worn move target that lifted an avatar holds it in the air; lower down it stands there. */
+const HELD_UP_ABOVE = 0.5
 /** A walk-off fall below SOFT_LANDING_SPEED lands "Landing" for a moment, then "Walking" at rest a moment more. */
 const TOUCH_DOWN_MS = 60
 const LANDED_MS = 100
@@ -250,6 +252,15 @@ interface Motion {
   shove: Shove | null
   /** Pushes made since the last frame, which the next frame plays out. */
   pending: Vector | null
+  /**
+   * How high a worn move target that took the avatar off its floor holds it: in the air, standing
+   * above the floor, or standing just above it.
+   */
+  held: 'up' | 'stand' | 'near' | null
+  /** When up started reaching an avatar a worn move target holds up. */
+  upFrom: number | null
+  /** Where the last worn move target let the avatar stand above its floor, so a lift from there still takes it off. */
+  stoodAt: Vector | null
 }
 
 /** A prim an avatar stands on, its object, and its height and its root's position when the avatar last looked. */
@@ -297,7 +308,7 @@ function motionOf(avatar: WorldAvatar, now: number): Motion {
       turns: [], turnShown: false, rotating: false, grounded: null, flyTried: false, upHeld: false,
       walkKeys: new Set(), settling: null, settleAt: 0, settleShown: false, carried: 0,
       drop: null, fellOff: false, downIgnored: false, climb: 0, pace: 1, lastPace: 1, steep: false, lift: 0, footing: null,
-      lag: 0, carry: 0, drift: { x: 0, y: 0 }, pushed: false, shove: null, pending: null,
+      lag: 0, carry: 0, drift: { x: 0, y: 0 }, pushed: false, shove: null, pending: null, held: null, upFrom: null, stoodAt: null,
     }
     motions.set(avatar, motion)
   }
@@ -428,7 +439,8 @@ function needsTicks(avatar: WorldAvatar, motion: Motion): boolean {
   // A sitter's held keys move it again once it stands.
   if (avatar.info & AGENT_SITTING) return motion.keys.size > 0
   const { x, y, z } = motion.velocity
-  return motion.phase !== 'idle' && motion.phase !== 'fly' || !!(x || y || z) || motion.keys.size > 0 || motion.pressed.size > 0 ||
+  // An avatar a worn move target holds up hangs still between its keys.
+  return motion.held !== 'up' && motion.phase !== 'idle' && motion.phase !== 'fly' || !!(x || y || z) || motion.keys.size > 0 || motion.pressed.size > 0 ||
     motion.turns.length > 0 || motion.turnShown || motion.rotating || motion.settling !== null || motion.drop !== null || motion.lift > 0 ||
     motion.lag > 0 || motion.pushed || motion.carry !== 0 || drifting(motion) || motion.shove !== null || !!grounds.get(avatar)?.keyframed
 }
@@ -562,6 +574,31 @@ function step(world: World, avatar: WorldAvatar, motion: Motion, dt: number): vo
     // Up held through the sit gets ready to jump once the avatar stands.
     motion.upHeld = false
     settle(world, avatar, motion)
+    return
+  }
+  if (motion.held === 'up') {
+    // Up held as long as a jump takes to fly flies from where the target holds the avatar, one try a press.
+    const up = keys.has('up') && !keys.has('down')
+    if (!up) { motion.upFrom = null; motion.flyTried = false }
+    else motion.upFrom ??= world.clock.now
+    if (up && !motion.flyTried && world.clock.now - motion.upFrom! >= HOLD_UP_TO_FLY_MS) {
+      motion.flyTried = true
+      world.attemptAvatarMovement(avatar, 'fly')
+    }
+    // A flight, by up or the viewer's Fly button, starts from where the target holds the avatar.
+    if (avatar.info & AGENT_FLYING) {
+      motion.held = null
+      motion.upFrom = null
+      enter(world, motion, 'fly')
+      motion.floor = avatar.position.z
+      setState(world, avatar, 'Hovering')
+    }
+  }
+  if (motion.held === 'up') {
+    // Turning keys turn an avatar a worn move target holds up; the others act once it falls.
+    motion.velocity = { x: 0, y: 0, z: 0 }
+    turn(world, avatar, motion, dt)
+    report(world, avatar, motion)
     return
   }
   if (keys.has('up') && !motion.upHeld) pressed.add('up')
@@ -1343,6 +1380,7 @@ export function flyingChanged(world: World, avatar: WorldAvatar, flying: boolean
   if (avatar.info & AGENT_SITTING || !world.avatars.includes(avatar)) return
   const motion = motionOf(avatar, world.clock.now)
   if (flying) {
+    motion.held = null
     if (motion.phase === 'fly' || motion.phase === 'takeOff') return
     world.cancelLanding(avatar)
     const grounded = motion.phase !== 'jump' && motion.phase !== 'fall' && !motion.drop
@@ -1360,6 +1398,8 @@ export function flyingChanged(world: World, avatar: WorldAvatar, flying: boolean
     if (motion.phase !== 'fly' && motion.phase !== 'takeOff' && !hovering) return
     world.cancelLanding(avatar)
     startFall(world, avatar, motion, 0)
+    // A worn move target pulling it holds it where it stops flying.
+    if (wornTargetHolds(world, avatar)) wornPullHolds(world, avatar)
   }
   startTicking(world, avatar, motion)
 }
@@ -1373,6 +1413,134 @@ function startFall(world: World, avatar: WorldAvatar, motion: Motion, off: numbe
   setState(world, avatar, 'Falling Down')
 }
 
+/**
+ * @internal A worn move target moved or holds the avatar, which stood at `from` before, or which
+ * it already held without `from`, and whether it starts holding it now. Once it takes the avatar
+ * off its floor, catches it falling, or holds it anywhere in a world with placedAvatarsFall, it
+ * holds the avatar up: more than HELD_UP_ABOVE above the floor it reads "Falling Down" in the air
+ * until let go, wherever the target takes it then, and lower down it stands. An avatar a test
+ * placed in the air keeps its height.
+ */
+export function wornPullHolds(world: World, avatar: WorldAvatar, from?: Vector) {
+  if (avatar.info & (AGENT_SITTING | AGENT_FLYING)) return false
+  const motion = motionOf(avatar, world.clock.now)
+  const above = (p: Vector) => p.z - world.floorHeight(avatar.region, p)
+  const height = above(avatar.position)
+  // Held up, it stays held up wherever the target takes it until let go.
+  // Give or take the rounding of single-precision positions.
+  const held = motion.held === 'up' || height > HELD_UP_ABOVE + 1e-4 ? 'up' : height > SETTLES_WITHIN + 1e-4 ? 'stand' : height > 1e-3 ? 'near' : null
+  // A sit and stand, or a teleport, in between puts an avatar still held up back in the air.
+  if (held === motion.held && (held !== 'up' || motion.phase === 'fall' && avatar.info & AGENT_IN_AIR)) return false
+  const stood = motion.stoodAt
+  const taken = !from || above(from) <= 1e-3 || motion.phase === 'fall' ||
+    !!stood && stood.x === from.x && stood.y === from.y && stood.z === from.z
+  if (!motion.held && !taken && !world.placedAvatarsFall) return false
+  const began = !motion.held
+  motion.held = held
+  motion.stoodAt = null
+  if (held === 'up') {
+    world.cancelLanding(avatar)
+    placings.get(avatar)?.()
+    placings.delete(avatar)
+    enter(world, motion, 'fall')
+    motion.floor = null
+    motion.fellOff = false
+    motion.velocity = { x: 0, y: 0, z: 0 }
+    motion.lift = 0
+    motion.lag = 0
+    motion.upFrom = null
+    motion.flyTried = false
+    // The pull, not the walk it lifts the avatar from, tells worn objects when it comes to rest.
+    motion.movingTask?.()
+    motion.movingTask = null
+    motion.moving = motion.announced = false
+    setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
+    setState(world, avatar, 'Falling Down')
+    // Its frames take its keys and a flight while it hangs.
+    startTicking(world, avatar, motion)
+  } else if (motion.phase === 'fall' && held) {
+    // Caught low as it falls, it stands where the target holds it.
+    enter(world, motion, 'idle')
+    motion.velocity = { x: 0, y: 0, z: 0 }
+    setFlags(avatar, 0, AGENT_IN_AIR)
+    setState(world, avatar, 'Standing')
+  }
+  return began && !!held
+}
+
+/** @internal The avatar's viewer started flying it; one a worn move target holds up flies from where it hangs. */
+export function flightStarted(world: World, avatar: WorldAvatar) {
+  const motion = motions.get(avatar)
+  if (motion?.held === 'up' && world.avatars.includes(avatar)) startTicking(world, avatar, motion)
+}
+
+/** @internal Whether a worn move target holds the avatar off its floor. */
+export const wornPullHeld = (avatar: WorldAvatar) => !!motions.get(avatar)?.held
+
+/**
+ * @internal A worn move target starts pulling the avatar, and catches it if it falls: whether its
+ * worn objects already heard it set off, so that the pull, not the fall or the landing just made,
+ * tells them it came to rest.
+ */
+export function wornPullCatches(world: World, avatar: WorldAvatar) {
+  const motion = motions.get(avatar)
+  if (!motion || motion.held) return false
+  const told = motion.announced
+  if (motion.phase === 'fall') { if (!wornPullHolds(world, avatar)) return false }
+  else if (!['idle', 'land', 'landed', 'softLand', 'standUp'].includes(motion.phase) || motion.moving) return false
+  motion.movingTask?.()
+  motion.movingTask = null
+  motion.moving = motion.announced = false
+  return told
+}
+
+/**
+ * @internal The last worn move target holding the avatar up let go of it, and whether it falls.
+ * Held in the air, it falls from `velocity`, the speed the target last moved it at; standing higher
+ * than SETTLES_WITHIN it stays there, and lower down it settles onto its floor. Worn objects told it
+ * is `moving` hear nothing more until it lands.
+ */
+export function wornPullLetGo(world: World, avatar: WorldAvatar, velocity: Vector, moving: boolean) {
+  const motion = motions.get(avatar)
+  const held = motion?.held
+  if (!motion || !held) return false
+  motion.held = null
+  if (held === 'stand') { motion.stoodAt = { ...avatar.position }; return false }
+  if (avatar.info & (AGENT_SITTING | AGENT_FLYING)) return false
+  if (held === 'near') {
+    const p = avatar.position
+    moveWearerQuietly(() => { avatar.position = { ...p, z: world.floorHeight(avatar.region, p) } })
+    // A wearer at rest sets off a few frames on and comes to rest again; one on its way rests as the pull ends.
+    if (!moving) {
+      const tell = (event: 'moving_start' | 'moving_end', frames: number, then?: () => void) => {
+        motion.movingTask = world.clock.scheduleTask(presence(world, avatar), world.clock.now + frames * FRAME_MS, () => {
+          motion.movingTask = null
+          motion.announced = event === 'moving_start'
+          tellWornMoving(world, avatar, event)
+          then?.()
+        })
+      }
+      motion.movingTask?.()
+      tell('moving_start', 3, () => tell('moving_end', 5))
+    }
+    return false
+  }
+  world.cancelLanding(avatar)
+  enter(world, motion, 'fall')
+  motion.floor = null
+  motion.fellOff = false
+  motion.velocity = { ...velocity }
+  if (moving) {
+    motion.movingTask?.()
+    motion.movingTask = null
+    motion.moving = motion.announced = true
+  }
+  // Worn objects hear a frame after it sets off and a frame after it lands, as from a floor that drops away.
+  motion.sank = true
+  startTicking(world, avatar, motion)
+  return true
+}
+
 const placings = new WeakMap<WorldAvatar, () => void>()
 
 /**
@@ -1383,7 +1551,8 @@ const placings = new WeakMap<WorldAvatar, () => void>()
 function placement(world: World, avatar: WorldAvatar, during: object | undefined) {
   if (world.landingOf(avatar) !== during || avatar.info & (AGENT_SITTING | AGENT_FLYING)) return 'keep'
   const motion = motionOf(avatar, world.clock.now)
-  if (!onItsFeet({ ...avatar, info: during ? avatar.info & ~AGENT_IN_AIR : avatar.info }, motion)) return 'keep'
+  // A worn move target holding the avatar, not the placement, decides where it ends up.
+  if (motion.held || !onItsFeet({ ...avatar, info: during ? avatar.info & ~AGENT_IN_AIR : avatar.info }, motion)) return 'keep'
   const p = avatar.position
   const floor = world.floorHeight(avatar.region, p)
   return p.z <= floor ? 'stand' : p.z - floor <= SETTLES_WITHIN + 1e-9 ? 'settle' : 'fall'
