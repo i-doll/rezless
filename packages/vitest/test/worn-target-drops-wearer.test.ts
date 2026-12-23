@@ -19,7 +19,10 @@ import type { Vector, WorldAvatar } from '../src/index.js'
 //   From less than about 0.6 m it didn't always read "Landing".
 //   Set running again after it had landed, the script's target lifted it again.
 // - Let go 0.25 s after the start of a 5 m lift, it rose on another 2.2 m before it fell. The worn
-//   objects heard moving_start as the lift began and moving_end only once it landed.
+//   objects heard moving_start as the lift began and moving_end only once it landed. A new target
+//   with a tau of 0.01 s, which cancels the target, let go the same way: 0.31 s into a 5 m lift it
+//   rose on another 3.7 m, and the worn objects heard moving_end only once it landed; held 3 m up,
+//   it fell and read "Landing".
 // - Lifted 0.07 m (a 0.1 m target) it kept reading "Standing" with no flags, and was back on the
 //   box once let go. Lifted 0.16 m (three runs) or 0.26 m (two runs) it read "Standing" with no
 //   flags, the 0.26 m runs now and then "Walking", and stayed there standing once let go. Lifted
@@ -56,8 +59,10 @@ const GROUND = 22
 const STAND = 0.975
 const ON_GROUND = GROUND + STAND
 const v = (x: number, y: number, z: number) => ({ x, y, z })
+const STOP = 'llStopMoveToTarget();'
+const BAD_TAU = 'llMoveToTarget(llGetPos(), 0.01);'
 
-const mover = (offset: Vector, hold: number) => ({ source: `list seen;
+const mover = (offset: Vector, hold: number, release: string) => ({ source: `list seen;
   default {
     state_entry() {
       if (llGetObjectDesc() != "set") {
@@ -66,7 +71,7 @@ const mover = (offset: Vector, hold: number) => ({ source: `list seen;
       }
       if (${hold} > 0) llSetTimerEvent(${hold});
     }
-    timer() { llSetTimerEvent(0); llStopMoveToTarget(); }
+    timer() { llSetTimerEvent(0); ${release} }
     moving_start() { seen += ["ms"]; }
     moving_end() { seen += ["me"]; }
   }` })
@@ -80,20 +85,20 @@ function scene(opts: Options = {}) {
   return { world, avatar }
 }
 
-/** Wear an object whose script pulls the wearer by `offset` and stops after `hold` seconds, or never. */
-async function wear(world: World, offset: Vector, hold = 0) {
+/** Wear an object whose script pulls the wearer by `offset` and lets go with `release` after `hold` seconds, or never. */
+async function wear(world: World, offset: Vector, hold = 0, release = STOP) {
   const { linkset, scripts } = await loadLinkset({
     world, region: 'home', owner: KEY, position: v(100, 102, ON_GROUND),
-    prims: [{ name: 'worn', scripts: [{ name: 'mover', source: mover(offset, hold) }] }],
+    prims: [{ name: 'worn', scripts: [{ name: 'mover', source: mover(offset, hold, release) }] }],
   })
   linkset.attachToAvatar(KEY, 1)
   scripts.mover!.start()
   return { linkset, script: scripts.mover! }
 }
 
-async function lifted(offset: Vector, hold = 0, opts: Options = {}) {
+async function lifted(offset: Vector, hold = 0, opts: Options = {}, release = STOP) {
   const s = scene(opts)
-  return { ...s, ...await wear(s.world, offset, hold) }
+  return { ...s, ...await wear(s.world, offset, hold, release) }
 }
 
 /** A 10 m box 0.5 m thick with its top at `top`, centred at `x`. */
@@ -131,8 +136,8 @@ describe('a wearer a worn move target lifts off its floor', () => {
     expect(avatar.info).toBe(0)
   })
 
-  it('lands from 3 m with "Landing"', async () => {
-    const { world, avatar } = await lifted(v(0, 0, 3), 2)
+  it.each([['a stop', STOP], ['a target with too short a tau', BAD_TAU]])('lands from 3 m with "Landing" after %s', async (_how, release) => {
+    const { world, avatar } = await lifted(v(0, 0, 3), 2, {}, release)
     world.advanceTime(1000)
     expect(states(world, avatar, 4000)).toEqual(['Falling Down', 'Landing', 'Standing'])
     expect(avatar.position.z).toBeCloseTo(ON_GROUND, 6)
@@ -164,8 +169,8 @@ describe('a wearer a worn move target lifts off its floor', () => {
     expect(state(f.world, f.avatar)).toBe('Falling Down')
   })
 
-  it('keeps rising for a moment when let go on the way up', async () => {
-    const { world, avatar, script } = await lifted(v(0, 0, 5), 0.25)
+  it.each([['a stop', STOP], ['a target with too short a tau', BAD_TAU]])('keeps rising for a moment when %s lets go on the way up', async (_how, release) => {
+    const { world, avatar, script } = await lifted(v(0, 0, 5), 0.25, {}, release)
     world.advanceTime(250)
     const from = avatar.position.z
     let top = from

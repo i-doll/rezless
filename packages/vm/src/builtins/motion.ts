@@ -1073,12 +1073,17 @@ function advanceWearer(world: World, wearer: WorldAvatar, from: number, now: num
 
 export const llMoveToTarget: BuiltinImpl = (ctx, args) => {
   const root = ctx.linkset.prims[0]!, target = args[0] as Vector, tau = Number(args[1])
-  const held = root.targetMotion.move, initiator = held?.owner ?? owner(ctx)
+  const held = root.targetMotion.move, initiator = held?.owner ?? owner(ctx), before = acting(held)
   stopTargetMotion(root, 'move', owner(ctx))
-  if (!vector(target) || !Number.isFinite(tau) || tau < MIN_RESPONSE) return
+  // A target it ignores cancels the one before; if no other worn target acts, that lets the wearer go as a stop does.
+  const cancel = () => {
+    const wearer = ctx.linkset.wearer, world = ctx.linkset.world
+    if (before && !root.targetMotion.move && wearer && world && !wornTargetHolds(world, wearer)) wornTargetLeft(world, wearer)
+  }
+  if (!vector(target) || !Number.isFinite(tau) || tau < MIN_RESPONSE) { cancel(); return }
   const delta = subVec(target, root.regionPosition())
   // Targets past 64.0 m (e.g. 64.01 or 64.9 m) are ignored.
-  if (Math.hypot(delta.x, delta.y, delta.z) > 64) return
+  if (Math.hypot(delta.x, delta.y, delta.z) > 64) { cancel(); return }
   root.targetMotion.move = { owner: initiator, target: { ...target }, tau, ...slackOf(held) }
   // A new target from either worn object wakes all held worn targets.
   wakeWearer(ctx.linkset)
