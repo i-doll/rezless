@@ -1068,7 +1068,7 @@ export class Script {
     return this.slua ? this.slua.usedMemory() : this.state.memory.used
   }
 
-  /** True once `llDie()` has been called. Subsequent fire() calls are no-ops. */
+  /** True once the script's object is deleted for good or the script is removed; `llDie()` in a worn object leaves it false. Subsequent fire() calls are no-ops. */
   get dead(): boolean {
     return this.state.lifecycle.dead
   }

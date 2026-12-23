@@ -68,8 +68,11 @@ export const llSetPayPrice: BuiltinImpl = (ctx, args) => {
  * We mark every script in the linkset as dead and cancel their timers;
  * subsequent events on any of them are dropped silently. The caller halts
  * once its next builtin call returns or at its next loop iteration.
+ * In a worn object, temporary or not, it does nothing, nor in one that has
+ * just been detached into inventory (its attach(NULL_KEY) handler).
  */
 export const llDie: BuiltinImpl = (ctx) => {
+  if (ctx.linkset.attachment || ctx.script.clockView.inInventory) return undefined
   ctx.linkset.remove()
   ctx.state.lifecycle.dying = true
   return undefined

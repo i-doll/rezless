@@ -171,7 +171,7 @@ s.touchText, s.sitText                          // llSetTouchText / llSetSitText
 s.payPrice                                      // { price, buttons } the Pay dialog gets (four buttons), or null
 s.memoryLimit                                   // memory limit in bytes, as llGetMemoryLimit reads it
 s.usedMemory                                    // bytes in use now, as llGetUsedMemory would read them; reading it changes nothing
-s.dead                                          // true once llDie has run
+s.dead                                          // true once its object is deleted or the script removed; llDie in a worn object leaves it false
 s.wakeAt                                        // virtual ms a sleeping handler wakes at, or undefined when idle
 
 // Multi-script context (auto-allocated for single-script tests)

@@ -236,7 +236,7 @@ export class Linkset {
   attachment: Attachment | null = null
   private lastAttachmentPoint = 6
   private deleteAfterDetach = false
-  /** True once a script in the linkset has called llDie. */
+  /** True once the object is deleted for good, by llDie in a rezzed object, a derez, a take or an expiry; llDie in a worn one leaves it false. */
   dead = false
   /** Provenance and initial motion of a script-rezzed object. */
   rez: RezRecord | undefined
