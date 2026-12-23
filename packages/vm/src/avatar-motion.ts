@@ -933,7 +933,7 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
   // A push across fades on, unless the avatar's own keys move it: then it lasts a frame.
   if (moving && !motion.shove?.brief) motion.shove = null
   const across = shoveStep(world, motion, dt)
-  if (motion.shove?.brief) motion.shove = null
+  if (dt && motion.shove?.brief) motion.shove = null
   let stepped = false
   const step = (delta: Vector) => {
     stepped = true
@@ -1391,6 +1391,7 @@ function shoveStep(world: World, motion: Motion, dt: number): Vector {
 export function pushAvatar(world: World, avatar: WorldAvatar, change: Vector): void {
   if (!world.avatars.includes(avatar) || avatar.info & AGENT_SITTING || !(change.x || change.y || change.z)) return
   const fresh = !motions.has(avatar)
+  if (motions.get(avatar)?.phase === 'preJump') return
   const motion = wake(world, avatar)
   // A flying avatar the test gave a velocity keeps it.
   if (fresh && avatar.info & AGENT_FLYING) motion.velocity = { ...avatar.velocity }
@@ -1403,7 +1404,7 @@ function applyPush(world: World, avatar: WorldAvatar, motion: Motion): void {
   const change = motion.pending
   if (!change) return
   motion.pending = null
-  if (avatar.info & AGENT_SITTING) return
+  if (avatar.info & AGENT_SITTING || !(change.x || change.y || change.z)) return
   const now = world.clock.now
   // A push while the avatar lands finds it as if it stood.
   if (motion.phase === 'land' || motion.phase === 'landed') {

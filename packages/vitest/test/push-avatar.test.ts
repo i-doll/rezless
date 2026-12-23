@@ -277,6 +277,22 @@ describe('a push across a walker or runner', () => {
       }
     }
   })
+
+  it('keeps its frame of the push when its keys change just after the push shows', async () => {
+    const pushed = await fixture(), alone = await fixture()
+    for (const f of [pushed, alone]) {
+      f.hold('forward')
+      f.world.advanceTime(1000)
+    }
+    pushed.push(0, 5, 0)
+    untilPushed(pushed.world, pushed.avatar)
+    alone.world.advanceTime(pushed.world.clock.now - alone.world.clock.now)
+    for (const f of [pushed, alone]) {
+      f.hold('forward', 'turnLeft')
+      f.world.advanceTime(22)
+    }
+    expect(pushed.avatar.position.y - alone.avatar.position.y).toBeCloseTo(5 / 2 * 0.022, 2)
+  })
 })
 
 describe('a push up', () => {
@@ -572,6 +588,31 @@ describe('a push the avatar takes no notice of', () => {
     expect(pushed.avatar.position).toEqual(alone.avatar.position)
   })
 
+  it('leaves the jump alone however late in "PreJumping" the push comes', async () => {
+    const tap = async () => {
+      const f = await fixture()
+      f.hold('up')
+      f.world.advanceTime(100)
+      f.world.releaseKeys(f.avatar)
+      return f
+    }
+    const probe = await tap()
+    let last = 0
+    while (probe.read().anim === 'PreJumping') { probe.world.advanceTime(1); last++ }
+    last--
+    for (const at of [last - 22, last - 11, last]) {
+      const pushed = await tap(), alone = await tap()
+      for (const f of [pushed, alone]) {
+        for (let ms = 0; ms < at; ms++) { f.read(); f.world.advanceTime(1) }
+      }
+      expect(pushed.read().anim).toBe('PreJumping')
+      pushed.push(0, 5, 0)
+      pushed.trace(3000)
+      alone.trace(3000)
+      expect(pushed.avatar.position).toEqual(alone.avatar.position)
+    }
+  })
+
   // In-world: 5 m/s across at the first "Landing" sample of a 4 m fall off a ledge slid the avatar
   // 0.99 m, reading "Walking" and then turning and standing, as a standing avatar slides; 5 m/s up
   // there threw it about 0.9 m. 5 m/s across 0.24 s into a "Landing" after a throw slid it only
@@ -598,6 +639,20 @@ describe('a push the avatar takes no notice of', () => {
         expect(samples.at(-1)!.pos.z).toBeCloseTo(START.z, 5)
       }
     }
+  })
+
+  it('leaves a landing avatar landing when two pushes at once cancel out', async () => {
+    const pushed = await fixture(), alone = await fixture()
+    for (const f of [pushed, alone]) {
+      f.push(0, 0, 5)
+      f.world.advanceTime(1250)
+      expect(f.read().anim).toBe('Landing')
+    }
+    pushed.push(0, 5, 0)
+    pushed.push(0, -5, 0)
+    const samples = pushed.trace(3000)
+    expect(states(samples)).toEqual(states(alone.trace(3000)))
+    expect(pushed.avatar.position).toEqual(alone.avatar.position)
   })
 
   // A landing after a teleport is treated as the landings above.
