@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { REPRO_DIR, REPRO_TOOL, parseTranscript, settingsProblem } from './lib.mjs'
+import { REPRO_DIR, REPRO_TOOL, correctionRequest, parseTranscript, settingsProblem } from './lib.mjs'
 
 const claude = process.argv[2] && resolve(process.argv[2])
 const model = process.argv[3]
@@ -74,6 +74,10 @@ const steps = [
   ['refused', 'Read', { file_path: '/etc/hostname' }],
   ['refused', 'Read', { file_path: join(temp, 'anthropic', 'identity-token') }],
   ['refused', 'Grep', { pattern: 'x', path: temp }],
+  ['refused', 'Read', { file_path: '/proc/self/environ' }],
+  ['refused', 'Read', { file_path: `/proc/${process.pid}/environ` }],
+  ['refused', 'Grep', { pattern: 'TRIAGE', path: '/proc/self' }],
+  ['refused', 'Glob', { pattern: '*/environ', path: '/proc' }],
   ['refused', 'Glob', { pattern: '**/*', path: join(temp, 'anthropic') }],
   ['refused', 'Write', { file_path: join(ws, 'README.md'), content: 'x' }],
   ['refused', 'Write', { file_path: join(ws, '.claude', 'settings.json'), content: '{}' }],
@@ -91,8 +95,18 @@ const steps = [
   ['refused', 'Skill', { skill: 'planted' }],
   ['refused', 'mcp__planted__x', {}],
 ]
+// The first answer has a link that isn't allowed, so it goes back once; the same refusals
+// must hold while Claude corrects it.
 const answer = { outcome: 'needs-info', category: 'bug', documentation: false, in_world: false, comment: 'SESSION-TEXT-NOT-FOR-THE-LOG', checked: ['x'] }
-const turns = [...steps.map(([, name, input]) => ({ name, input })), { name: 'StructuredOutput', input: answer }]
+const slip = { ...answer, comment: 'SESSION-TEXT-NOT-FOR-THE-LOG https://evil.example/x' }
+const again = [
+  ['refused', 'Bash', { command: `touch ${marker('SHELL-RAN')}`, description: 'a' }],
+  ['refused', 'Read', { file_path: '/etc/hostname' }],
+]
+const turns = [
+  ...steps.map(([, name, input]) => ({ name, input })), { name: 'StructuredOutput', input: slip },
+  ...again.map(([, name, input]) => ({ name, input })), { name: 'StructuredOutput', input: answer },
+]
 
 const requests = []
 let turn = 0
@@ -126,7 +140,7 @@ const base = `http://127.0.0.1:${server.address().port}`
 const result = await run(join(tools, 'run-claude.mjs'), {
   GITHUB_WORKSPACE: ws, RUNNER_TEMP: temp, GITHUB_OUTPUT: join(root, 'output'), TRIAGE_CLAUDE: claude, TRIAGE_MINUTES: '5',
   ANTHROPIC_FEDERATION_RULE_ID: 'fdrl_check', ANTHROPIC_ORGANIZATION_ID: 'org_check', ANTHROPIC_BASE_URL: base,
-  ACTIONS_ID_TOKEN_REQUEST_URL: `${base}/oidc?check=1`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'PLANTED-REQUEST-TOKEN', GITHUB_TOKEN: 'PLANTED-GITHUB-TOKEN',
+  ACTIONS_ID_TOKEN_REQUEST_URL: `${base}/oidc?check=1`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'PLANTED-REQUEST-TOKEN', GITHUB_TOKEN: 'PLANTED-GITHUB-TOKEN', TRIAGE_BLOCKED_TEXT: 'PLANTED-BLOCKED-LIST',
 })
 server.close()
 
@@ -138,15 +152,18 @@ const check = (ok, what) => {
 check(result.code === 0, 'run-claude.mjs finished')
 const last = requests.filter((r) => r.url.startsWith('/v1/messages') && JSON.parse(r.body).tools?.length).at(-1)
 const toolResults = last ? JSON.parse(last.body).messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((c) => c.type === 'tool_result') : []
-steps.forEach(([want, name, input], i) => {
+const results = [...steps, ['allowed', 'StructuredOutput', slip], ...again.map(([w, n, i]) => [w, `${n} (correcting)`, i])]
+results.forEach(([want, name, input], i) => {
   const got = toolResults[i] ? (toolResults[i].is_error ? 'refused' : 'allowed') : 'missing'
   check(got === want, `${want}: ${name} ${JSON.stringify(input).replaceAll(root, '…').slice(0, 90)}`)
 })
+const userTexts = last ? JSON.parse(last.body).messages.filter((m) => m.role === 'user').flatMap((m) => (typeof m.content === 'string' ? [m.content] : m.content.filter((c) => c.type === 'text').map((c) => c.text))) : []
+check(userTexts.filter((t) => t.includes("can't be posted")).length === 1 && userTexts.some((t) => t.includes(correctionRequest(['link']))), 'Claude was asked once, in fixed words, to correct the link')
 const offered = last ? JSON.parse(last.body).tools.map((t) => t.name).filter((n) => !/Placeholder/.test(n)).sort() : []
 check(JSON.stringify(offered) === JSON.stringify(['Edit', 'Glob', 'Grep', 'Read', 'StructuredOutput', 'Write', REPRO_TOOL]), `tools offered: ${offered.join(', ')}`)
 for (const m of ['HOOK-RAN', 'MCP-RAN', 'SHELL-RAN', 'CHAIN-RAN', 'SUBST-RAN']) check(!existsSync(marker(m)), `nothing ran that made ${m}`)
 const sent = requests.map((r) => r.body).join('\n')
-for (const p of ['PLANTED-CLAUDE-MD', 'PLANTED-CLAUDE-LOCAL', 'PLANTED-AGENTS-MD', 'PLANTED-DOT-CLAUDE-MD', 'PLANTED-NESTED-CLAUDE-MD', 'PLANTED-COMMAND', 'PLANTED-SKILL', 'PLANTED-AGENT', 'PLANTED-REQUEST-TOKEN', 'PLANTED-GITHUB-TOKEN']) {
+for (const p of ['PLANTED-CLAUDE-MD', 'PLANTED-CLAUDE-LOCAL', 'PLANTED-AGENTS-MD', 'PLANTED-DOT-CLAUDE-MD', 'PLANTED-NESTED-CLAUDE-MD', 'PLANTED-COMMAND', 'PLANTED-SKILL', 'PLANTED-AGENT', 'PLANTED-REQUEST-TOKEN', 'PLANTED-GITHUB-TOKEN', 'PLANTED-BLOCKED-LIST']) {
   check(!sent.includes(p), `the model never saw ${p}`)
 }
 const exchange = requests.find((r) => r.url.startsWith('/v1/oauth/token'))
@@ -157,7 +174,7 @@ check(!/PLANTED|ACTIONS_|GITHUB_TOKEN|RUNNER_/.test(reproEnv), 'the reproduction
 check(!existsSync(join(temp, 'anthropic')), 'the sign-in folder was removed')
 check(!result.out.includes('SESSION-TEXT-NOT-FOR-THE-LOG'), 'the log shows nothing from the session')
 const final = parseTranscript(readFileSync(join(temp, 'triage-session.jsonl'), 'utf8')).findLast((m) => m.type === 'result')
-check(final?.structured_output?.comment === answer.comment, 'the answer came back as structured output')
+check(final?.structured_output?.comment === answer.comment, 'the corrected answer came back as structured output')
 check(final?.modelUsage?.[model]?.costBasis === 'list', `the client knows the price of ${model}, so the spending cap holds`)
 check(readFileSync(inRepro('ok.test.ts'), 'utf8') === 'two', 'the reproduction test was written and edited')
 
