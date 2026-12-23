@@ -825,3 +825,35 @@ LLEvents:on("moving_end", function() ll.OwnerSay("E") end)` })
   })
 })
 
+describe('a falling wearer caught by a worn target where it is', () => {
+  const source = { source: `integer let;
+  list seen;
+  default {
+    state_entry() { llMoveToTarget(llGetPos() + <0, 0, 3>, 0.2); llSetTimerEvent(2.0); }
+    timer() {
+      if (let) { llSetTimerEvent(0); llMoveToTarget(llGetPos(), 0.2); return; }
+      llStopMoveToTarget();
+      let = TRUE;
+      llSetTimerEvent(0.2);
+    }
+    moving_start() { seen += ["ms"]; }
+    moving_end() { seen += ["me"]; }
+  }` }
+
+  it.each([6000, 10])('tells worn objects it came to rest, stepping %i ms', async step => {
+    const { world, avatar } = scene()
+    const { linkset, scripts } = await loadLinkset({
+      world, region: 'home', owner: KEY, position: v(100, 102, ON_GROUND),
+      prims: [{ name: 'worn', scripts: [{ name: 'mover', source }, { name: 'ears', source: EARS }] }],
+    })
+    linkset.attachToAvatar(KEY, 1)
+    scripts.mover!.start()
+    scripts.ears!.start()
+    for (let t = 0; t < 6000; t += step) world.advanceTime(step)
+    expect(avatar.position.z).toBeGreaterThan(ON_GROUND + 2)
+    expect(state(world, avatar)).toBe('Falling Down')
+    expect(scripts.ears!.global('seen')).toEqual(['ms', 'me', 'ms', 'me'])
+    expect(scripts.mover!.global('seen')).toEqual(['ms', 'me', 'ms', 'me'])
+  })
+})
+

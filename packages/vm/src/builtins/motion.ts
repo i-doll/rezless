@@ -7,7 +7,7 @@ import { conjugate, mulRotation } from '../values/ops.js'
 import { ruleElementType } from '../values/list-types.js'
 import { KFM_COMMAND, KFM_DATA, KFM_MODE, KFM_ROTATION, KFM_TRANSLATION,
   KFM_FORWARD, KFM_LOOP, KFM_REVERSE, KFM_PING_PONG,
-  KFM_CMD_PLAY, KFM_CMD_PAUSE, KFM_CMD_STOP, STATUS_PHYSICS, AGENT_SITTING,
+  KFM_CMD_PLAY, KFM_CMD_PAUSE, KFM_CMD_STOP, STATUS_PHYSICS, AGENT_SITTING, AGENT_IN_AIR,
   PRIM_PHYSICS_SHAPE_PRIM } from '../generated/constants.js'
 import { addVec, getOrInit, normalizeQuat, subVec } from './helpers.js'
 import { llGround } from './ground.js'
@@ -1039,6 +1039,9 @@ function pullWearer(world: World, wearer: WorldAvatar, at = world.clock.now): vo
     state.framed ??= wearer.position
     // A wearer it catches as it falls already set off.
     if (!wornPullCatches(world, wearer)) raiseWorn(world, wearer, 'moving_start')
+  } else if (!state.moving && wearer.info & AGENT_IN_AIR && wornPullCatches(world, wearer)) {
+    // Caught as it falls where the target already is, it comes to rest there.
+    state.moving = true
   }
   if (arrived(wearer, wearer.position, pull.target)) {
     // There, give or take rounding or how still it hangs: put the wearer on the target.
