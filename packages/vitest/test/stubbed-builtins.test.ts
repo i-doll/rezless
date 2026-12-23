@@ -306,8 +306,12 @@ describe('permissions (measured in Second Life)', () => {
       { agent: OWNER, permissions: PERMISSION_CHANGE_LINKS, answered: false },
     ])
     expect(() => s.grantPermissions()).toThrow(/no pending permission request/)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     s.grantPermissions(undefined, s.permissionRequests[0])
     expect(s.global('seen')).toEqual([0, NULL_KEY])
+    expect(warn).toHaveBeenCalledOnce()
+    expect(warn.mock.calls[0]![0]).toMatch(/because the script was reset$/)
+    warn.mockRestore()
   })
 
   it('llResetScript clears permissions', async () => {

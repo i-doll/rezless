@@ -11,9 +11,12 @@ import { isNonNullKey, sameKey } from './helpers.js'
 
 /**
  * A permission request. `answered` is true once its dialog has been answered or can no longer
- * be, and for a request that was granted without one. A dialog left unanswered stays on the
- * avatar's screen: while the object stays rezzed, Second Life acts on its answer whenever the
- * script is waiting for one.
+ * be honoured, and for a request that was granted without one. A dialog raised before the object
+ * went into inventory or was handed to another avatar by
+ * `llAttachToAvatarTemp` reads true, but its first answer is still handled as an
+ * outdated one. A
+ * dialog left unanswered stays on the avatar's screen: while the object stays rezzed, Second Life
+ * acts on its answer whenever the script is waiting for one.
  */
 export interface PermissionRequestEntry {
   readonly agent: string
@@ -27,6 +30,12 @@ export interface PermissionRequestEntry {
  * under `@acceptpermission` still answers what the simulator leaves.
  */
 export type AutoGrantPermissions = 'sl' | 'none' | ((request: { agent: string, permissions: number }) => boolean)
+
+/**
+ * Whether a test's answer to an outdated permission dialog warns (`'warn'`), stays silent
+ * (`'allow'`) or fails (`'throw'`). The answer does nothing in every case.
+ */
+export type OutdatedDialogs = 'allow' | 'warn' | 'throw'
 
 const SITTER_PERMISSIONS = PERMISSION_TAKE_CONTROLS | PERMISSION_TRIGGER_ANIMATION | PERMISSION_TRACK_CAMERA |
   PERMISSION_CONTROL_CAMERA | PERMISSION_GAME_CONTROL
@@ -94,6 +103,8 @@ export const llRequestPermissions: BuiltinImpl = (ctx, args) => {
   const answered = automatic || (!!avatar && viewer().acceptsPermissions(avatar, ctx.linkset, permissions))
   const { requests } = ctx.state.permissions
   if (answered) {
+    // The reason belongs to what ended the wait; a grant after that leaves it.
+    if (ctx.state.permissions.waiting) ctx.state.permissions.endedBy = 'a later request was granted without a dialog'
     ctx.state.permissions.waiting = false
     ctx.state.permissions.granted = permissions
     ctx.state.permissions.agent = agent

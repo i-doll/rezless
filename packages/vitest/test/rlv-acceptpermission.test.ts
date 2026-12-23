@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loadRlvPair, loadLinkset, World } from '../src/index.js'
+
+afterEach(() => vi.restoreAllMocks())
 
 const CONTROLS = 4, ANIMATION = 16, ATTACH = 32, DEBIT = 2
 const source = (bits: number, commands = '@acceptpermission=n', target = 'llGetOwner()') => `
@@ -146,8 +148,12 @@ describe('acceptpermission automatic permission replies', () => {
       expect(script.permissionRequests.map(r => r.answered)).toEqual([false, true])
       expect(script.global('events')).toBe(1)
       expect(() => script.denyPermissions()).toThrow('no pending permission request')
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       script.grantPermissions(undefined, script.permissionRequests[0])
       expect(script.global('events')).toBe(1)
+      expect(warn).toHaveBeenCalledOnce()
+      expect(warn.mock.calls[0]![0]).toMatch(/because a later request was granted without a dialog$/)
+      vi.restoreAllMocks()
     }
   })
 

@@ -31,7 +31,7 @@ import type { LinkedMessageEntry } from './builtins/linked.js'
 import type { DataserverRequestEntry } from './builtins/dataserver.js'
 import type { LinksetDataEntry } from './builtins/linksetdata.js'
 import { touchThroughInventory, type DetectedEntry } from './builtins/detected.js'
-import type { AutoGrantPermissions, PermissionRequestEntry } from './builtins/permissions.js'
+import type { AutoGrantPermissions, OutdatedDialogs, PermissionRequestEntry } from './builtins/permissions.js'
 import type { DialogEntry } from './builtins/dialog.js'
 import type { TakenControls } from './builtins/controls.js'
 import { agentPresence, type ViewerRequest } from './builtins/viewer.js'
@@ -169,6 +169,11 @@ export interface ScriptOptions {
    * `Script.autoGrantPermissions`. Defaults to the world's setting.
    */
   readonly autoGrantPermissions?: AutoGrantPermissions
+  /**
+   * Whether answering an outdated permission dialog warns, stays silent or fails; see
+   * `Script.outdatedDialogs`. Defaults to the world's setting.
+   */
+  readonly outdatedDialogs?: OutdatedDialogs
   /**
    * What happens when the script calls a function rezless only stubs:
    * 'allow' (default) returns the type's default value silently, 'warn'
@@ -400,7 +405,10 @@ export class Script {
       },
       appearance: this.host.appearance,
       gameControlSnapshot: null,
-      permissions: { granted: 0, agent: NULL_KEY, requests: [], waiting: false, autoGrant: options.autoGrantPermissions ?? null },
+      permissions: {
+        granted: 0, agent: NULL_KEY, requests: [], waiting: false, endedBy: '',
+        autoGrant: options.autoGrantPermissions ?? null, outdated: options.outdatedDialogs ?? null,
+      },
       experience: options.experience ?? null,
       experienceRequests: [],
       controls: { taken: null, level: 0 },
@@ -711,6 +719,20 @@ export class Script {
   }
 
   /**
+   * Whether `grantPermissions` and `denyPermissions` warn (`'warn'`, the default), stay silent
+   * (`'allow'`) or fail (`'throw'`) when they answer an outdated dialog. The answer does nothing in
+   * every case; a failed one can be given again. A script that was never given a setting follows its world's
+   * `outdatedDialogs`. Copies of the script keep the setting.
+   */
+  get outdatedDialogs(): OutdatedDialogs {
+    return this.state.permissions.outdated ?? this.linkset.world?.outdatedDialogs ?? 'warn'
+  }
+
+  set outdatedDialogs(mode: OutdatedDialogs) {
+    this.state.permissions.outdated = mode
+  }
+
+  /**
    * An avatar stopped sitting on this script's object. If the script holds
    * its permissions for that avatar, Second Life takes controls and camera
    * control back and stops waiting on the script's dialogs: answers to them
@@ -720,6 +742,12 @@ export class Script {
   sitterLeft(avatar: string): void {
     if (this.state.permissions.agent.toLowerCase() !== avatar.toLowerCase()) return
     this.releaseSeat()
+    this.endWait('the avatar that last granted or denied its permissions stood up')
+  }
+
+  /** Stop waiting for a dialog. Only the event that ends a wait gives outdated dialogs their reason. */
+  private endWait(reason: string): void {
+    if (this.state.permissions.waiting) this.state.permissions.endedBy = reason
     this.state.permissions.waiting = false
   }
 
@@ -738,7 +766,7 @@ export class Script {
     held.granted = 0
     held.agent = NULL_KEY
     held.waiting = false
-    for (const request of held.requests) request.answered = true
+    this.outdate('llAttachToAvatarTemp handed the object to another avatar after the dialog was raised')
     for (const request of this.state.experienceRequests) request.answered = true
     this.state.controls.taken = null
     this.purgeControlEvents()
@@ -753,7 +781,17 @@ export class Script {
   detached(): void {
     this.unseated = false
     this.rezQueued = false
-    for (const request of this.state.permissions.requests) request.answered = true
+    this.outdate('the object went into inventory after the dialog was raised')
+  }
+
+  /** Dialogs Second Life will never honour, though nobody answered them, and why. */
+  private readonly deadDialogs = new Map<PermissionRequestEntry, string>()
+
+  private outdate(reason: string): void {
+    for (const request of this.state.permissions.requests) {
+      if (!request.answered) this.deadDialogs.set(request, reason)
+      request.answered = true
+    }
   }
 
   /**
@@ -792,24 +830,40 @@ export class Script {
    * it (another answer, an automatic grant, a stand, a reset). Naming such a
    * dialog in `request` does nothing, as in Second Life, unless the script
    * has asked again since: then the answer is honoured, with the old
-   * dialog's bits. Without `request` there must be a request waiting.
+   * dialog's bits. A dialog raised before the object went into inventory (a
+   * detach or a take), or before `llAttachToAvatarTemp` handed it to another
+   * avatar, is never honoured again. An answer that does nothing warns;
+   * set `outdatedDialogs` to `'allow'` to silence it or `'throw'` to fail.
+   * Answering a dialog twice, naming a request the script never made, or
+   * answering without `request` when nothing is waiting throws.
    */
   grantPermissions(permissions?: number, request?: PermissionRequestEntry): void {
     const held = this.state.permissions
     const req = request ?? (held.waiting ? [...held.requests].reverse().find((r) => !r.answered) : undefined)
-    if (!req || req.answered || !held.requests.includes(req)) {
+    const dead = req && this.deadDialogs.get(req)
+    if (!req || (req.answered && dead === undefined) || !held.requests.includes(req)) {
       throw new Error(held.requests.length
-        ? 'no pending permission request: the script is not waiting for an answer. Its requests were answered or granted automatically, or a stand, a detach or a reset ended the wait'
+        ? 'no pending permission request: the script is not waiting for an answer. Its requests were answered or granted automatically, or a stand, a reset, a detach, a take, a deletion or a hand-over through llAttachToAvatarTemp ended the wait'
         : 'no pending permission request')
     }
+    const outdated = dead ?? (held.waiting ? undefined : held.endedBy)
+    if (outdated !== undefined) return this.answerOutdated(req, outdated)
     req.answered = true
-    if (!held.waiting) return
-    held.waiting = false
+    this.endWait('another of its dialogs was answered first')
     const granted = req.permissions & (permissions ?? req.permissions)
     held.granted = granted
     held.agent = req.agent
     if (!(granted & PERMISSION_TAKE_CONTROLS)) this.state.controls.taken = null
     this.fireAndSettle('run_time_permissions', { perm: granted })
+  }
+
+  private answerOutdated(req: PermissionRequestEntry, reason: string): void {
+    const mode = this.outdatedDialogs
+    const message = `${this.scriptName}: the answer to the permission dialog asking ${req.agent} for ${req.permissions} does nothing, as in Second Life: the script no longer waits for it because ${reason}`
+    if (mode === 'throw') throw new Error(message)
+    req.answered = true
+    this.deadDialogs.delete(req)
+    if (mode === 'warn') console.warn(message)
   }
 
   /** Answer a permission dialog with No: the most recent one, or `request`. See `grantPermissions`. */
@@ -1258,6 +1312,7 @@ export class Script {
     const copy = this.sluaSource === undefined ? new Script(this.ast, { ...this.options, host, coverage: false, ...this.copiedMemoryLimit() }) : this.freshSluaCopy(host)
     Object.assign(copy.mocks, this.mocks)
     copy.state.permissions.autoGrant = this.state.permissions.autoGrant
+    copy.state.permissions.outdated = this.state.permissions.outdated
     // Stopped scripts come out of inventory reset (without on_rez), clearing globals, memory limit, and sleep.
     const reset = !this.running && (!this.crashed || !this.crashedRunning) && !this.dead
     // Sleeping LSL handlers finish with their locals and detected data ahead of on_rez.
@@ -1621,7 +1676,7 @@ export class Script {
     this.state.permissions.granted = 0
     this.state.permissions.agent = NULL_KEY
     // A dialog raised before the reset stays on screen, and is honoured if the script asks again.
-    this.state.permissions.waiting = false
+    this.endWait('the script was reset')
     for (const r of this.state.experienceRequests) r.answered = true
     this.state.controls.taken = null
     for (const feature of scriptFeatures) feature.reset(this)
@@ -2265,6 +2320,7 @@ export class Script {
    */
   markDead(): void {
     this.state.lifecycle.dead = true
+    this.outdate('its object was taken or deleted, or the script was removed')
     this.state.urls.length = 0
     for (const feature of scriptFeatures) feature.remove(this)
     dropTargetMotion(this)

@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loadLinkset, World } from '../src/index.js'
+
+afterEach(() => vi.restoreAllMocks())
 
 // https://wiki.secondlife.com/wiki/LlRequestPermissions
 // https://wiki.secondlife.com/wiki/LlGetAgentInfo
@@ -324,9 +326,12 @@ describe('sit requests to and from the ground', () => {
     expect(f.seat.held()).toEqual([ANIMATION, OWNER])
     expect([f.seat.sitting(), f.worn.sitting()]).toEqual([AGENT_SITTING, AGENT_SITTING])
     expect(f.seat.script.global('onTarget')).toBe(0)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     f.seat.answer(DEBIT)
     expect(f.seat.events()).toEqual([held])
     expect(f.seat.held()).toEqual([ANIMATION, OWNER])
+    expect(warn).toHaveBeenCalledOnce()
+    expect(warn.mock.calls[0]![0]).toMatch(/because the avatar that last granted or denied its permissions stood up$/)
   })
 
   // In-world: avatar on the seat, which held 3092 and had locked the camera 20 m up; the worn

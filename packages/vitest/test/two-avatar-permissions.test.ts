@@ -1,6 +1,17 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loadLinkset, loadRlvPair, seedRlvInventory, World } from '../src/index.js'
 import type { Script, WorldAvatar } from '../src/index.js'
+
+afterEach(() => vi.restoreAllMocks())
+
+/** Catch the warnings; the result lists why each warned answer did nothing. */
+function warnings() {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  return () => warn.mock.calls.map(([message]) => String(message).replace(/^.* because /, ''))
+}
+const STOOD = 'the avatar that last granted or denied its permissions stood up'
+const ANSWERED = 'another of its dialogs was answered first'
+const OWNER_CHANGED = 'llAttachToAvatarTemp handed the object to another avatar after the dialog was raised'
 
 // https://wiki.secondlife.com/wiki/LlRequestPermissions
 // https://wiki.secondlife.com/wiki/LlTeleportAgent
@@ -192,11 +203,13 @@ describe('an attachment asking someone other than its wearer', () => {
     f.s1.ask(CONTROLS, BOB)
     expect(f.s1.held()).toEqual([0, NULL_KEY])
     const [animation, controls] = f.s1.script.permissionRequests
+    const why = warnings()
     f.s1.script.grantPermissions(undefined, animation)
     expect(f.s1.held()).toEqual([ANIMATION, BOB])
     f.s1.script.grantPermissions(undefined, controls)
     expect(f.s1.held()).toEqual([ANIMATION, BOB])
     expect(f.s1.events()).toEqual([ANIMATION])
+    expect(why()).toEqual([ANSWERED])
   })
 
   // In-world: the worn probe asked BOB for 32, 48 (with 16) and 2080 (with 2048) -> each time
@@ -240,9 +253,11 @@ describe('one avatar standing up', () => {
     f.s2.ask(SEATED, BOB)
     f.s2.ask(REMAP, OWNER)
     f.stand(BOB)
+    const why = warnings()
     f.answer(f.s2, OWNER)
     expect(f.s2.held()).toEqual([ANIMATION | TRACK, BOB])
     expect(f.s2.events()).toEqual([SEATED])
+    expect(why()).toEqual([STOOD])
   })
 
   // In-world: the seat held 20 for the seated owner and asked the standing BOB for 8. The owner
@@ -253,9 +268,11 @@ describe('one avatar standing up', () => {
     f.s1.ask(CONTROLS | ANIMATION, OWNER)
     f.s1.ask(REMAP, BOB)
     f.stand(OWNER)
+    const why = warnings()
     f.answer(f.s1, BOB)
     expect(f.s1.held()).toEqual([ANIMATION, OWNER])
     expect(f.s1.events()).toEqual([CONTROLS | ANIMATION])
+    expect(why()).toEqual([STOOD])
   })
 
   // In-world: a freshly reset seat script asked the standing BOB for 8. The owner sat on the seat
@@ -277,10 +294,12 @@ describe('dialogs to two avatars at once', () => {
     const f = await fixture()
     f.s1.ask(DEBIT, OWNER)
     f.s1.ask(REMAP, BOB)
+    const why = warnings()
     f.answer(f.s1, BOB)
     f.answer(f.s1, OWNER)
     expect(f.s1.held()).toEqual([REMAP, BOB])
     expect(f.s1.events()).toEqual([REMAP])
+    expect(why()).toEqual([ANSWERED])
   })
 
   // In-world: after a reset the probe asked BOB for 8, then the owner for 64. The owner answered
@@ -289,10 +308,12 @@ describe('dialogs to two avatars at once', () => {
     const f = await fixture()
     f.s1.ask(REMAP, BOB)
     f.s1.ask(RELEASE, OWNER)
+    const why = warnings()
     f.answer(f.s1, OWNER)
     f.answer(f.s1, BOB)
     expect(f.s1.held()).toEqual([RELEASE, OWNER])
     expect(f.s1.events()).toEqual([RELEASE])
+    expect(why()).toEqual([ANSWERED])
   })
 
   // In-world: holding 64 for the owner, the probe asked BOB for 8 and BOB answered No ->
@@ -407,8 +428,11 @@ describe('a change of owner', () => {
     expect(f.s1.log().slice(-3)).toEqual([`temp ${none}`, `attach ${BOB} ${none}`, `owner ${none}`])
     expect(f.s2.log().slice(-2)).toEqual([`attach ${BOB} ${none}`, `owner ${none}`])
     const old = f.s2.script.permissionRequests.at(-1)!
-    expect(() => f.s2.script.grantPermissions(undefined, old)).toThrow('no pending permission request')
+    const why = warnings()
+    f.s2.script.grantPermissions(undefined, old)
     expect(f.s2.held()).toEqual([0, NULL_KEY])
+    expect(f.s2.events().at(-1)).toBe(TELEPORT | CONTROLS)
+    expect(why()).toEqual([OWNER_CHANGED])
     f.s2.ask(REMAP, BOB)
     expect(() => f.s2.script.grantPermissions(undefined, old)).toThrow('no pending permission request')
     f.answer(f.s2, BOB)
@@ -418,6 +442,30 @@ describe('a change of owner', () => {
     f.s2.ask(ATTACH, BOB)
     expect(f.s1.held()).toEqual([ANIMATION, BOB])
     expect(f.s2.held()).toEqual([ATTACH, BOB])
+    expect(why()).toEqual([OWNER_CHANGED])
+  })
+
+  // In-world: the second run of the probe above asked BOB for 8 after the hand-over, before
+  // anyone answered the owner's old dialog for 20. Yes on the old dialog then did nothing, and
+  // BOB's Yes fired run_time_permissions(8).
+  it('does nothing when the old dialog is first answered after the script asks again', async () => {
+    const f = await fixture()
+    f.s1.ask(ATTACH, BOB)
+    f.answer(f.s1, BOB)
+    f.s2.ask(TELEPORT | CONTROLS, OWNER)
+    f.answer(f.s2, OWNER)
+    f.s2.ask(CONTROLS | ANIMATION, OWNER)
+    const old = f.s2.script.permissionRequests.at(-1)!
+    f.s1.tell('temp')
+    f.s2.ask(REMAP, BOB)
+    const why = warnings()
+    f.s2.script.grantPermissions(undefined, old)
+    expect(f.s2.held()).toEqual([0, NULL_KEY])
+    expect(f.s2.events()).toEqual([TELEPORT | CONTROLS])
+    expect(why()).toEqual([OWNER_CHANGED])
+    f.answer(f.s2, BOB)
+    expect(f.s2.held()).toEqual([REMAP, BOB])
+    expect(f.s2.events()).toEqual([TELEPORT | CONTROLS, REMAP])
   })
 })
 

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MockInstance } from 'vitest'
 import { loadLinkset, World } from '../src/index.js'
 
 // https://wiki.secondlife.com/wiki/LlRequestPermissions
@@ -543,6 +544,12 @@ describe('bits Second Life drops from a request', () => {
 })
 
 describe('requests left waiting when another is answered', () => {
+  let warn: MockInstance<typeof console.warn>
+  beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}) })
+  afterEach(() => vi.restoreAllMocks())
+  /** Why each warned answer did nothing, from the end of its message. */
+  const why = () => warn.mock.calls.map(([message]) => String(message).replace(/^.* because /, ''))
+
   // In-world: a seated probe asked for 128 (dialog), then for 16 (granted at once). Answering the
   // 128 dialog afterwards, Yes on one probe and No on another, fired nothing and left
   // llGetPermissions() at 16.
@@ -555,6 +562,7 @@ describe('requests left waiting when another is answered', () => {
     f.script.grantPermissions(undefined, f.script.permissionRequests[0])
     expect(f.script.global('events')).toEqual([16])
     expect(f.held()).toEqual([16, OWNER])
+    expect(why()).toEqual(['a later request was granted without a dialog'])
   })
 
   // In-world: a seated probe asked for 128 (dialog), then for 0 -> run_time_permissions(0) fired,
@@ -577,9 +585,11 @@ describe('requests left waiting when another is answered', () => {
     f.script.grantPermissions(undefined, first === 0 ? older : newer)
     expect(f.script.global('events')).toEqual([bits])
     expect(f.script.permissionRequests.map(r => r.answered)).toEqual([first === 0, first === 1])
+    expect(why()).toEqual([])
     f.script.grantPermissions(undefined, first === 0 ? newer : older)
     expect(f.script.global('events')).toEqual([bits])
     expect(f.script.permissionRequests.map(r => r.answered)).toEqual([true, true])
+    expect(why()).toEqual(['another of its dialogs was answered first'])
   })
 
   // In-world: the same two dialogs, with No on one first (the older on one probe, the newer on
@@ -594,6 +604,7 @@ describe('requests left waiting when another is answered', () => {
     f.script.grantPermissions(undefined, requests[1 - first])
     expect(f.script.global('events')).toEqual([0])
     expect(() => f.script.grantPermissions(undefined, requests[1 - first])).toThrow('no pending permission request')
+    expect(why()).toEqual(['another of its dialogs was answered first'])
   })
 
   it('refuses to answer a request that is not one of the script\'s', async () => {

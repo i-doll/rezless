@@ -92,8 +92,12 @@ export interface ScriptState {
     readonly requests: import('./builtins/permissions.js').PermissionRequestEntry[]
     /** Whether a request is waiting for a dialog to be answered. An answer does nothing otherwise. */
     waiting: boolean
+    /** Why the script last stopped waiting, for the outdated-dialog message. */
+    endedBy: string
     /** The script's own setting; null follows the world's. */
     autoGrant: import('./builtins/permissions.js').AutoGrantPermissions | null
+    /** The script's own outdated-dialog setting; null follows the world's. */
+    outdated: import('./builtins/permissions.js').OutdatedDialogs | null
   }
   /** The experience the script was compiled with, or null. */
   readonly experience: import('./experience.js').Experience | null
