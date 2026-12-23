@@ -230,6 +230,22 @@ LLTimers:once(2.5, function() churn(20000) report("later") end)`
     expect(savedStarts.compiles).toBe(4)
   })
 
+  it('counts the sources it keeps against the budget, those that failed to compile included', async () => {
+    const failing = (n: number) => `${'-- padding\n'.repeat(20_000)}local x${n} = = 1`
+    await expect(slua(failing(0))).rejects.toThrow()
+    const one = savedStarts.bytes
+    await expect(slua(failing(1))).rejects.toThrow()
+    const each = savedStarts.bytes - one
+    expect(each).toBeGreaterThan(failing(1).length * 2)
+    // Room for the VM set-up and three sources.
+    savedStarts.maxBytes = one + each * 2.5
+    for (let n = 2; n < 10; n++) await expect(slua(failing(n))).rejects.toThrow()
+    expect(savedStarts.compiles).toBe(10)
+    expect(savedStarts.bytes).toBeLessThanOrEqual(savedStarts.maxBytes)
+    await expect(slua(failing(0))).rejects.toThrow()
+    expect(savedStarts.compiles).toBe(11)
+  })
+
   it('restarts a script from the top on reset, from the saved copy', async () => {
     const s = await slua(`n = (n or 0) + 1
 ll.OwnerSay("start " .. n)

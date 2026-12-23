@@ -245,6 +245,8 @@ type SavedStart =
       readonly clockReadings: ReadonlyArray<number>
       readonly plan: ReadonlyArray<SluaPlanEntry>
       readonly ruleListCalls: ReadonlyArray<SluaRuleListCall>
+      /** About how much the plan and rule lists take. */
+      readonly listBytes: number
     }
   | { readonly error: string }
 
@@ -310,11 +312,11 @@ class SavedStarts {
 
   set(key: string, saved: SavedStart): void {
     this.entries.set(key, saved)
-    this.used += savedBytes(saved)
+    this.used += savedBytes(key, saved)
     for (const [k, v] of this.entries) {
       if (this.used <= this.maxBytes) break
       this.entries.delete(k)
-      this.used -= savedBytes(v)
+      this.used -= savedBytes(k, v)
     }
   }
 
@@ -326,8 +328,10 @@ class SavedStarts {
   }
 }
 
-function savedBytes(saved: SavedStart): number {
-  return 'error' in saved ? saved.error.length * 2 : saved.changes.reduce((n, [, bytes]) => n + bytes.byteLength, 0)
+/** About how much an entry takes, its key (which holds the source) included. */
+function savedBytes(key: string, saved: SavedStart): number {
+  const kept = 'error' in saved ? saved.error.length * 2 : saved.listBytes + saved.changes.reduce((n, [, bytes]) => n + bytes.byteLength, 0)
+  return key.length * 2 + kept
 }
 
 export const savedStarts = new SavedStarts()
@@ -596,14 +600,17 @@ export class SluaEngine {
         return { error: this.readUtf8(x.rz_string(s), x.rz_string_len(s)) }
       }
       const readings = new Float64Array(x.memory.buffer)
+      const rules = findRuleLists ? this.readUtf8(x.rz_rule_lists(s), x.rz_rule_lists_len(s)) : '[]'
+      const plan = coverage ? this.readUtf8(x.rz_plan(s), x.rz_plan_len(s)) : '[]'
       return {
         // Taken before the script's top level runs.
         length: x.memory.buffer.byteLength,
         changes: changesFrom(x.memory.buffer, setUp),
         // Compiling takes more readings in the same places; anything else in their place keeps its value.
         clockReadings: setUp.clockReadings.filter((at) => readings[at] === vmClock(compileTime)),
-        ruleListCalls: findRuleLists ? (JSON.parse(this.readUtf8(x.rz_rule_lists(s), x.rz_rule_lists_len(s))) as SluaRuleListCall[]) : [],
-        plan: coverage ? (JSON.parse(this.readUtf8(x.rz_plan(s), x.rz_plan_len(s))) as SluaPlanEntry[]) : [],
+        ruleListCalls: JSON.parse(rules) as SluaRuleListCall[],
+        plan: JSON.parse(plan) as SluaPlanEntry[],
+        listBytes: (rules.length + plan.length) * 2,
       }
     } finally {
       this.compileTime = null
