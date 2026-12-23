@@ -356,32 +356,64 @@ export function plan({ schema, raw, current, mode, blockList }) {
 
 export const REPRO_DIR = 'packages/vitest/test/triage-repro'
 
-const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
-
 /**
- * The Claude Code arguments for the investigation: a strict allow list, no settings, hooks,
- * CLAUDE.md, MCP servers or skills from the checkout, and the spending cap.
+ * The Claude CLI arguments for the investigation: a strict allow list, no settings, hooks,
+ * CLAUDE.md, MCP servers or skills from the checkout, and the spending and turn caps.
+ * The prompt goes in on stdin and the session comes out as JSON lines.
  */
-export function claudeArgs({ workspace, repro, model, budgetUsd, schema }) {
+export function claudeArgs({ workspace, repro, model, budgetUsd, maxTurns = 80, schema }) {
   if (!/^\/[\w./-]+$/.test(workspace) || !/^\/[\w./-]+$/.test(repro)) throw new Error('paths must be absolute and plain')
   if (!/^[\w.-]+$/.test(model)) throw new Error('model name is not plain')
   const budget = Number(budgetUsd)
   if (!(budget > 0 && budget <= 50)) throw new Error('budget must be a number of dollars between 0 and 50')
+  if (!(Number.isInteger(maxTurns) && maxTurns > 0 && maxTurns <= 200)) throw new Error('turns must be a whole number up to 200')
   const dir = `/${workspace}/${REPRO_DIR}/*.test.ts`
   const allowed = ['Read', 'Grep', 'Glob', `Write(${dir})`, `Edit(${dir})`, `Bash(${repro})`, 'StructuredOutput']
   return [
+    '-p',
     '--model', model,
     '--max-budget-usd', String(budget),
+    '--max-turns', String(maxTurns),
     '--restricted',
     '--tools', 'Read,Grep,Glob,Write,Edit,Bash',
-    // The action's subprocess scrub starts the session in manual mode whatever mode is
-    // passed; with nobody to answer prompts, manual and dontAsk both refuse what no rule allows.
     '--permission-mode', 'dontAsk',
     '--permission-prompts', 'none',
-    '--allowedTools', shellQuote(allowed.join(',')),
+    '--allowedTools', allowed.join(','),
     '--setting-sources', 'user',
     '--strict-mcp-config',
     '--disable-slash-commands',
-    '--json-schema', shellQuote(JSON.stringify(schema)),
-  ].join(' ')
+    '--no-session-persistence',
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--json-schema', JSON.stringify(schema),
+  ]
+}
+
+/** The CLI's session, one JSON message a line; lines that are not JSON are skipped. */
+export function parseTranscript(text) {
+  return String(text ?? '').split('\n').filter(Boolean).flatMap((line) => {
+    try {
+      return [JSON.parse(line)]
+    } catch {
+      return []
+    }
+  })
+}
+
+/** The structured answer of a session that finished well, as JSON text, or '' if there is none. */
+export function finalAnswer(messages) {
+  const r = messages.findLast((m) => m?.type === 'result')
+  return r?.subtype === 'success' && !r.is_error && r.structured_output ? JSON.stringify(r.structured_output) : ''
+}
+
+/** What the public log may say about a session: how it ended, its cost and its length. */
+export function summarise(text) {
+  const r = parseTranscript(text).findLast((m) => m?.type === 'result')
+  if (!r) return { text: 'no result' }
+  const subtype = /^[a-z_]{1,40}$/.test(r.subtype) ? r.subtype : 'unknown'
+  const cost = Number(r.total_cost_usd) || 0
+  const turns = Number(r.num_turns) || 0
+  const minutes = (Number(r.duration_ms) || 0) / 60_000
+  const refused = Array.isArray(r.permission_denials) ? r.permission_denials.length : 0
+  return { text: `${subtype}${r.is_error ? ' (error)' : ''}, $${cost.toFixed(2)}, ${turns} turns, ${minutes.toFixed(1)} min, ${refused} refused tool calls` }
 }

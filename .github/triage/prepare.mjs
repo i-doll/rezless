@@ -1,6 +1,6 @@
-// Installs the reproduction command outside the checkout and writes the prompt and Claude arguments.
-import { randomUUID } from 'node:crypto'
-import { appendFileSync, chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+// Installs the scripts the investigation runs, the reproduction command, the prompt and the
+// Claude arguments in RUNNER_TEMP/triage-tools, outside the checkout and read-only.
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { claudeArgs, REPRO_DIR } from './lib.mjs'
 
@@ -12,24 +12,20 @@ const image = process.env.TRIAGE_IMAGE
 if (!/^[\w./:@-]+$/.test(image ?? '')) throw new Error('TRIAGE_IMAGE is not set')
 
 mkdirSync(tools, { recursive: true })
-// The check after Claude runs from this copy, which Claude can't reach.
-for (const f of ['github.mjs', 'lib.mjs', 'vet.mjs', 'schema.json']) {
+const install = (name, text, mode = 0o444) => {
+  writeFileSync(join(tools, name), text)
+  chmodSync(join(tools, name), mode)
+}
+for (const f of ['github.mjs', 'lib.mjs', 'oidc.mjs', 'run-claude.mjs', 'vet.mjs', 'schema.json']) {
   copyFileSync(here(f), join(tools, f))
   chmodSync(join(tools, f), 0o444)
 }
-writeFileSync(repro, readFileSync(here('repro.sh'), 'utf8').replace('@WORKSPACE@', workspace).replace('@IMAGE@', image))
-chmodSync(repro, 0o555)
-chmodSync(tools, 0o555)
-mkdirSync(join(workspace, REPRO_DIR), { recursive: true })
+install('repro', readFileSync(here('repro.sh'), 'utf8').replace('@WORKSPACE@', workspace).replace('@IMAGE@', image), 0o555)
 
 const schema = JSON.parse(readFileSync(here('schema.json'), 'utf8'))
-const prompt = readFileSync(here('prompt.md'), 'utf8').replaceAll('{{REPRO}}', repro)
+install('prompt.md', readFileSync(here('prompt.md'), 'utf8').replaceAll('{{REPRO}}', repro))
 const args = claudeArgs({ workspace, repro, model: process.env.TRIAGE_MODEL, budgetUsd: process.env.TRIAGE_BUDGET_USD, schema })
-
-const multiline = (name, value) => {
-  const eof = `EOF-${randomUUID()}`
-  appendFileSync(process.env.GITHUB_OUTPUT, `${name}<<${eof}\n${value}\n${eof}\n`)
-}
-multiline('prompt', prompt)
-multiline('claude_args', args)
-console.log(args)
+install('claude-args.json', JSON.stringify(args))
+chmodSync(tools, 0o555)
+mkdirSync(join(workspace, REPRO_DIR), { recursive: true })
+console.log(args.slice(0, -2).join(' '))

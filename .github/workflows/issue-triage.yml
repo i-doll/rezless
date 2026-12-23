@@ -7,6 +7,7 @@ name: Issue triage
 # Issue text is hostile input. It reaches Claude only as a file, never through the
 # prompt or a `run:` script. The only command Claude can run is the reproduction
 # container (.github/triage/repro.sh), which has no network and no credentials.
+# Claude runs as the pinned CLI in .github/triage/client, started by run-claude.mjs.
 on:
   issues:
     types: [opened, labeled]
@@ -71,8 +72,48 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node .github/triage/gate.mjs
 
-  investigate:
+  deps:
     needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Package install scripts run here, in a job that can't sign in to anything.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.28.2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: pnpm
+
+      # Before any package code runs: the pinned client, given the investigation's arguments,
+      # must refuse every tool call outside the allow list. It talks to a local fake of the API.
+      - name: Check the Claude CLI
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix .github/triage/client
+          node .github/triage/check-client.mjs .github/triage/client/node_modules/@anthropic-ai/claude-code-linux-x64/claude
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Pack what the install added
+        run: git ls-files -z --others --ignored --exclude-standard --directory | grep -zv "^\.github/" | tar --null -czf "$RUNNER_TEMP/deps.tgz" -T -
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: triage-deps
+          path: ${{ runner.temp }}/deps.tgz
+          retention-days: 1
+
+  investigate:
+    needs: [gate, deps]
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -91,16 +132,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10.28.2
-
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
-          cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v7
+        with:
+          name: triage-deps
+          path: ${{ runner.temp }}/deps
+
+      # Nothing from the dependencies runs outside the reproduction container.
+      - name: Add the dependencies
+        run: bash .github/triage/unpack.sh "$RUNNER_TEMP/deps/deps.tgz" .
+
+      - name: Install the Claude CLI
+        # The exact version from the lockfile, checked against its hash, with no install scripts.
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix .github/triage/client
 
       - name: Save the issue as data
         env:
@@ -111,32 +158,27 @@ jobs:
       - name: Pull the reproduction image
         run: docker pull --quiet "$TRIAGE_IMAGE"
 
-      - id: prepare
+      - name: Prepare
         run: node .github/triage/prepare.mjs
 
-      - id: claude
-        uses: anthropics/claude-code-action@v1
-        timeout-minutes: ${{ fromJSON(env.TRIAGE_MINUTES) }}
+      - name: Investigate
+        id: claude
+        # run-claude.mjs stops Claude after TRIAGE_MINUTES; this also covers the setup around it.
+        timeout-minutes: 30
         env:
-          # Debug logging would print the whole session to the public log.
-          ACTIONS_STEP_DEBUG: 'false'
-        with:
-          prompt: ${{ steps.prepare.outputs.prompt }}
-          claude_args: ${{ steps.prepare.outputs.claude_args }}
-          github_token: ${{ github.token }}
-          # Listed authors lack write access; the action needs them named to run on their issues.
-          allowed_non_write_users: ${{ env.TRIAGE_AUTHORS }}
-          anthropic_federation_rule_id: fdrl_01MqQJebewNnmB72VRdAL17C
-          anthropic_organization_id: 2a646f50-8ab3-405b-89b6-4faef0732d71
-          anthropic_service_account_id: svac_01BbLSxYQkSoEY9aToiAT9yN
-          anthropic_workspace_id: wrkspc_01SCsJd1EFGsugcpprbFjmZs
+          TRIAGE_CLAUDE: ${{ github.workspace }}/.github/triage/client/node_modules/@anthropic-ai/claude-code-linux-x64/claude
+          ANTHROPIC_FEDERATION_RULE_ID: fdrl_01MqQJebewNnmB72VRdAL17C
+          ANTHROPIC_ORGANIZATION_ID: 2a646f50-8ab3-405b-89b6-4faef0732d71
+          ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01BbLSxYQkSoEY9aToiAT9yN
+          ANTHROPIC_WORKSPACE_ID: wrkspc_01SCsJd1EFGsugcpprbFjmZs
+        run: node "$RUNNER_TEMP/triage-tools/run-claude.mjs"
 
       # The raw answer stays in this job: a step's env is printed in the public log, so the
       # post job gets the answer only once it has passed this check.
       - name: Check the answer
         id: vet
         env:
-          TRIAGE_EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          TRIAGE_TRANSCRIPT: ${{ steps.claude.outputs.transcript }}
           TRIAGE_BLOCKED_TEXT: ${{ secrets.TRIAGE_BLOCKED_TEXT }}
         run: node "$RUNNER_TEMP/triage-tools/vet.mjs"
 

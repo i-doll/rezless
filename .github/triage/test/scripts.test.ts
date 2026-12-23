@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { createServer, type Server } from 'node:http'
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -196,15 +196,15 @@ describe('gate.mjs', () => {
 
 describe('vet.mjs', () => {
   const execution = (messages: unknown) => {
-    const f = join(mkdtempSync(join(tmpdir(), 'triage-exec-')), 'execution.json')
-    writeFileSync(f, JSON.stringify(messages))
+    const f = join(mkdtempSync(join(tmpdir(), 'triage-exec-')), 'session.jsonl')
+    writeFileSync(f, Array.isArray(messages) ? messages.map((m) => JSON.stringify(m)).join('\n') : String(messages))
     return f
   }
   const done = (structured: unknown, extra = {}) => [
     { type: 'system', subtype: 'init' },
     { type: 'result', subtype: 'success', is_error: false, structured_output: structured, ...extra },
   ]
-  const vet = (messages: unknown, blockList = 'zzz-never') => run('vet.mjs', { TRIAGE_EXECUTION_FILE: execution(messages), TRIAGE_BLOCKED_TEXT: blockList })
+  const vet = (messages: unknown, blockList = 'zzz-never') => run('vet.mjs', { TRIAGE_TRANSCRIPT: execution(messages), TRIAGE_BLOCKED_TEXT: blockList })
 
   it('passes a postable answer on to the post job', async () => {
     const r = await vet(done(JSON.parse(answer)))
@@ -246,18 +246,134 @@ describe('prepare.mjs', () => {
     mkdirSync(temp)
     const r = await run('prepare.mjs', { GITHUB_WORKSPACE: workspace, RUNNER_TEMP: temp, TRIAGE_IMAGE: 'node:26-slim', TRIAGE_MODEL: 'claude-opus-5-5', TRIAGE_BUDGET_USD: '3' })
     expect(r.code).toBe(0)
-    expect(r.output).toContain(`${temp}/triage-tools/repro`)
+    const tools = join(temp, 'triage-tools')
+    expect(JSON.parse(readFileSync(join(tools, 'claude-args.json'), 'utf8')).join(' ')).toContain(`Bash(${tools}/repro)`)
+    expect(readFileSync(join(tools, 'prompt.md'), 'utf8')).toContain(`${tools}/repro`)
+    for (const f of ['claude-args.json', 'prompt.md', 'run-claude.mjs', 'oidc.mjs', 'vet.mjs']) expect(statSync(join(tools, f)).mode & 0o777, f).toBe(0o444)
     expect(statSync(join(temp, 'triage-tools', 'repro')).mode & 0o777).toBe(0o555)
     expect(statSync(join(temp, 'triage-tools')).mode & 0o777).toBe(0o555)
     expect(existsSync(join(workspace, 'packages/vitest/test/triage-repro'))).toBe(true)
 
-    const exec = join(root, 'execution.json')
-    writeFileSync(exec, JSON.stringify([{ type: 'result', subtype: 'success', is_error: false, structured_output: JSON.parse(answer) }]))
+    const exec = join(root, 'session.jsonl')
+    writeFileSync(exec, JSON.stringify({ type: 'result', subtype: 'success', is_error: false, structured_output: JSON.parse(answer) }))
     const vet = await new Promise<{ code: number; stdout: string }>((resolve) => {
       execFile(process.execPath, [join(temp, 'triage-tools', 'vet.mjs')], {
-        env: { PATH: process.env.PATH ?? '', GITHUB_OUTPUT: join(root, 'vet-output'), TRIAGE_EXECUTION_FILE: exec, TRIAGE_BLOCKED_TEXT: 'zzz-never' },
+        env: { PATH: process.env.PATH ?? '', GITHUB_OUTPUT: join(root, 'vet-output'), TRIAGE_TRANSCRIPT: exec, TRIAGE_BLOCKED_TEXT: 'zzz-never' },
       }, (err, stdout) => resolve({ code: err ? 1 : 0, stdout }))
     })
     expect(vet).toEqual({ code: 0, stdout: 'The answer may be posted.\n' })
   })
+})
+
+describe('unpack.sh', () => {
+  const sh = (args: string[], cwd?: string) => new Promise<{ code: number; out: string }>((resolve) => {
+    execFile('bash', args, { cwd }, (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, out: stdout + stderr }))
+  })
+  const setup = () => {
+    const root = mkdtempSync(join(tmpdir(), 'triage-unpack-'))
+    const ws = join(root, 'ws')
+    const src = join(root, 'src')
+    mkdirSync(join(ws, 'packages/vm'), { recursive: true })
+    mkdirSync(join(ws, '.git'))
+    writeFileSync(join(ws, 'packages/vm/index.ts'), 'tracked')
+    mkdirSync(join(src, 'node_modules/.pnpm/a'), { recursive: true })
+    writeFileSync(join(src, 'node_modules/.pnpm/a/x.js'), 'dep')
+    symlinkSync('.pnpm/a', join(src, 'node_modules/a'))
+    mkdirSync(join(src, 'packages/vm/dist'), { recursive: true })
+    writeFileSync(join(src, 'packages/vm/dist/index.js'), 'built')
+    return { root, ws, src }
+  }
+  const pack = async (src: string, out: string, ...paths: string[]) => {
+    expect((await sh(['-c', `tar -czf "${out}" ${paths.join(' ')}`], src)).code).toBe(0)
+    return out
+  }
+  const unpack = (archive: string, ws: string) => sh([script('unpack.sh'), archive, ws])
+
+  it('adds installed packages and build output', async () => {
+    const { root, ws, src } = setup()
+    const r = await unpack(await pack(src, join(root, 'a.tgz'), 'node_modules', 'packages/vm/dist'), ws)
+    expect(r.code).toBe(0)
+    expect(readFileSync(join(ws, 'node_modules/a/x.js'), 'utf8')).toBe('dep')
+    expect(readFileSync(join(ws, 'packages/vm/dist/index.js'), 'utf8')).toBe('built')
+  })
+
+  it('refuses to replace a file of the checkout', async () => {
+    const { root, ws, src } = setup()
+    mkdirSync(join(src, 'node_modules/b'), { recursive: true })
+    const r = await unpack(await pack(src, join(root, 'a.tgz'), 'node_modules'), ws)
+    expect(r.code).toBe(0)
+    writeFileSync(join(src, 'node_modules/.pnpm/a/x.js'), 'changed')
+    expect((await unpack(await pack(src, join(root, 'b.tgz'), 'node_modules'), ws)).code).not.toBe(0)
+    expect(readFileSync(join(ws, 'node_modules/a/x.js'), 'utf8')).toBe('dep')
+  })
+
+  it('refuses anything that is not an installed package or build output', async () => {
+    for (const path of ['.npmrc', '.github/triage/client/.npmrc', '.git/hooks/post-checkout', 'CLAUDE.md', 'packages/vm/src/new.ts', 'node_modules/../.npmrc']) {
+      const { root, ws, src } = setup()
+      mkdirSync(join(src, path, '..'), { recursive: true })
+      writeFileSync(join(src, path), 'planted')
+      const archive = join(root, 'a.tgz')
+      expect((await sh(['-c', `tar -czf "${archive}" -- "${path}"`], src)).code).toBe(0)
+      const r = await unpack(archive, ws)
+      expect(r.code, path).not.toBe(0)
+      expect(existsSync(join(ws, path)), path).toBe(false)
+    }
+  })
+
+  it('refuses links that lead out of the checkout, and writing through them', async () => {
+    const { root, ws, src } = setup()
+    const outside = join(root, 'outside')
+    mkdirSync(outside)
+    symlinkSync(outside, join(src, 'node_modules/out'))
+    const r = await unpack(await pack(src, join(root, 'a.tgz'), 'node_modules'), ws)
+    expect(r.code).not.toBe(0)
+    expect(r.out).toContain('node_modules/out')
+
+    const two = setup()
+    const first = join(two.root, 'first')
+    const second = join(two.root, 'second')
+    mkdirSync(join(first, 'node_modules'), { recursive: true })
+    symlinkSync(outside, join(first, 'node_modules/x'))
+    mkdirSync(join(second, 'node_modules/x'), { recursive: true })
+    writeFileSync(join(second, 'node_modules/x/pwn'), 'x')
+    const archive = join(two.root, 'b.tgz')
+    expect((await sh(['-c', `tar -czf "${archive}" -C "${first}" node_modules -C "${second}" node_modules`])).code).toBe(0)
+    expect((await unpack(archive, two.ws)).code).not.toBe(0)
+    expect(existsSync(join(outside, 'pwn'))).toBe(false)
+  })
+})
+
+describe('oidc.mjs', () => {
+  it('writes a GitHub token for the Anthropic audience to a private file', async () => {
+    let seen = { url: '', auth: '' }
+    const oidc = createServer((req, res) => {
+      seen = { url: req.url ?? '', auth: String(req.headers.authorization) }
+      res.end(JSON.stringify({ value: 'jwt-from-github' }))
+    })
+    await new Promise<void>((r) => oidc.listen(0, '127.0.0.1', r))
+    const dir = join(mkdtempSync(join(tmpdir(), 'triage-oidc-')), 'anthropic')
+    const file = join(dir, 'identity-token')
+    const r = await new Promise<number>((resolve) => {
+      execFile(process.execPath, [script('oidc.mjs'), file, '--once'], {
+        env: { PATH: process.env.PATH ?? '', ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${(oidc.address() as AddressInfo).port}/token?x=1`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'request-token' },
+      }, (err) => resolve(err ? 1 : 0))
+    })
+    oidc.close()
+    expect(r).toBe(0)
+    expect(seen).toEqual({ url: '/token?x=1&audience=https%3A%2F%2Fapi.anthropic.com', auth: 'bearer request-token' })
+    expect(readFileSync(file, 'utf8')).toBe('jwt-from-github')
+    expect(statSync(file).mode & 0o777).toBe(0o600)
+    expect(statSync(dir).mode & 0o777).toBe(0o700)
+  })
+})
+
+const client = fileURLToPath(new URL('../client/node_modules/@anthropic-ai/claude-code-linux-x64/claude', import.meta.url))
+describe.runIf(existsSync(client))('the pinned Claude CLI', () => {
+  it('refuses every tool call outside the allow list', async () => {
+    const r = await new Promise<{ code: number; out: string }>((resolve) => {
+      execFile(process.execPath, [script('check-client.mjs'), client], { env: { PATH: process.env.PATH ?? '' } }, (err, stdout, stderr) => resolve({ code: err ? 1 : 0, out: stdout + stderr }))
+    })
+    expect(r.out).not.toContain('FAIL')
+    expect(r.code).toBe(0)
+  }, 120_000)
 })
