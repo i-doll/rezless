@@ -933,7 +933,7 @@ function onFoot(world: World, avatar: WorldAvatar, motion: Motion, keys: Set<Mov
   // A push across fades on, unless the avatar's own keys move it: then it lasts a frame.
   if (moving && !motion.shove?.brief) motion.shove = null
   const across = shoveStep(world, motion, dt)
-  if (dt && motion.shove?.brief) motion.shove = null
+  if (motion.shove?.brief && world.clock.now - motion.shove.since >= FRAME_MS) motion.shove = null
   let stepped = false
   const step = (delta: Vector) => {
     stepped = true
@@ -1375,7 +1375,10 @@ function shoveVelocity(world: World, motion: Motion): Vector {
 function shoveStep(world: World, motion: Motion, dt: number): Vector {
   const shove = motion.shove
   if (!shove) return { x: 0, y: 0, z: 0 }
-  if (shove.brief) return scaled(shove.from, dt)
+  if (shove.brief) {
+    const now = world.clock.now, end = Math.min(now, shove.since + FRAME_MS)
+    return scaled(shove.from, Math.max(0, end - Math.max(now - dt * 1000, shove.since)) / 1000)
+  }
   const end = world.clock.now - shove.since, start = Math.max(0, end - dt * 1000)
   const fade = (ms: number) => Math.exp(-ms / 1000 / SHOVE_TAU)
   const a = fade(start), b = fade(Math.min(end, SHOVE_MS))

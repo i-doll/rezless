@@ -278,20 +278,23 @@ describe('a push across a walker or runner', () => {
     }
   })
 
-  it('keeps its frame of the push when its keys change just after the push shows', async () => {
-    const pushed = await fixture(), alone = await fixture()
-    for (const f of [pushed, alone]) {
-      f.hold('forward')
-      f.world.advanceTime(1000)
+  it('keeps its frame of the push when its keys change during that frame', async () => {
+    for (const after of [0, 1, 11, 21]) {
+      const pushed = await fixture(), alone = await fixture()
+      for (const f of [pushed, alone]) {
+        f.hold('forward')
+        f.world.advanceTime(1000)
+      }
+      pushed.push(0, 5, 0)
+      untilPushed(pushed.world, pushed.avatar)
+      alone.world.advanceTime(pushed.world.clock.now - alone.world.clock.now)
+      for (const f of [pushed, alone]) {
+        f.world.advanceTime(after)
+        f.hold('forward', 'turnLeft')
+        f.world.advanceTime(44)
+      }
+      expect(pushed.avatar.position.y - alone.avatar.position.y).toBeCloseTo(5 / 2 * 0.022, 2)
     }
-    pushed.push(0, 5, 0)
-    untilPushed(pushed.world, pushed.avatar)
-    alone.world.advanceTime(pushed.world.clock.now - alone.world.clock.now)
-    for (const f of [pushed, alone]) {
-      f.hold('forward', 'turnLeft')
-      f.world.advanceTime(22)
-    }
-    expect(pushed.avatar.position.y - alone.avatar.position.y).toBeCloseTo(5 / 2 * 0.022, 2)
   })
 })
 
