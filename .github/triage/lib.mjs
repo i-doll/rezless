@@ -355,31 +355,34 @@ export function plan({ schema, raw, current, mode, blockList }) {
 }
 
 export const REPRO_DIR = 'packages/vitest/test/triage-repro'
+// The reproduction, the only thing Claude can run: a tool of the MCP server in repro-mcp.mjs.
+export const REPRO_TOOL = 'mcp__triage__run_reproduction'
 
 /**
- * The Claude CLI arguments for the investigation: a strict allow list, no settings, hooks,
- * CLAUDE.md, MCP servers or skills from the checkout, and the spending and turn caps.
+ * The Claude CLI arguments for the investigation: a strict allow list with no shell, no settings,
+ * hooks, CLAUDE.md, MCP servers or skills from the checkout, and the spending and turn caps.
  * The prompt goes in on stdin and the session comes out as JSON lines.
  */
-export function claudeArgs({ workspace, repro, model, budgetUsd, maxTurns = 80, schema }) {
-  if (!/^\/[\w./-]+$/.test(workspace) || !/^\/[\w./-]+$/.test(repro)) throw new Error('paths must be absolute and plain')
+export function claudeArgs({ workspace, mcpConfig, model, budgetUsd, maxTurns = 80, schema }) {
+  if (!/^\/[\w./-]+$/.test(workspace) || !/^\/[\w./-]+$/.test(mcpConfig)) throw new Error('paths must be absolute and plain')
   if (!/^[\w.-]+$/.test(model)) throw new Error('model name is not plain')
   const budget = Number(budgetUsd)
   if (!(budget > 0 && budget <= 50)) throw new Error('budget must be a number of dollars between 0 and 50')
   if (!(Number.isInteger(maxTurns) && maxTurns > 0 && maxTurns <= 200)) throw new Error('turns must be a whole number up to 200')
   const dir = `/${workspace}/${REPRO_DIR}/*.test.ts`
-  const allowed = ['Read', 'Grep', 'Glob', `Write(${dir})`, `Edit(${dir})`, `Bash(${repro})`, 'StructuredOutput']
+  const allowed = ['Read', 'Grep', 'Glob', `Write(${dir})`, `Edit(${dir})`, REPRO_TOOL, 'StructuredOutput']
   return [
     '-p',
     '--model', model,
     '--max-budget-usd', String(budget),
     '--max-turns', String(maxTurns),
     '--restricted',
-    '--tools', 'Read,Grep,Glob,Write,Edit,Bash',
+    '--tools', 'Read,Grep,Glob,Write,Edit',
     '--permission-mode', 'dontAsk',
     '--permission-prompts', 'none',
     '--allowedTools', allowed.join(','),
     '--setting-sources', 'user',
+    '--mcp-config', mcpConfig,
     '--strict-mcp-config',
     '--disable-slash-commands',
     '--no-session-persistence',

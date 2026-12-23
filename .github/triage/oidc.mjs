@@ -1,6 +1,6 @@
 // Keeps a fresh GitHub OIDC token in a file for the Claude CLI's token exchange. GitHub's tokens
 // last about five minutes and each may be exchanged once; the CLI reads the file again whenever it
-// renews its Anthropic token, so this rewrites it every four minutes until it is stopped.
+// renews its Anthropic token, so this rewrites it every minute until it is stopped.
 // Usage: node oidc.mjs <file>. Exits once the first token is written if --once is given.
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -31,5 +31,5 @@ mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
 chmodSync(dirname(file), 0o700)
 await write()
 if (!once) {
-  setInterval(() => write().catch((e) => console.log(`Could not renew the GitHub token: ${e.message}`)), 4 * 60 * 1000)
+  setInterval(() => write().catch((e) => console.log(`Could not renew the GitHub token: ${e.message}`)), 60 * 1000)
 }

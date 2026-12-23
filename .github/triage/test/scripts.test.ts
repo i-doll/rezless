@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { createServer, type Server } from 'node:http'
-import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFile, spawn } from 'node:child_process'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -247,9 +247,9 @@ describe('prepare.mjs', () => {
     const r = await run('prepare.mjs', { GITHUB_WORKSPACE: workspace, RUNNER_TEMP: temp, TRIAGE_IMAGE: 'node:26-slim', TRIAGE_MODEL: 'claude-opus-5-5', TRIAGE_BUDGET_USD: '3' })
     expect(r.code).toBe(0)
     const tools = join(temp, 'triage-tools')
-    expect(JSON.parse(readFileSync(join(tools, 'claude-args.json'), 'utf8')).join(' ')).toContain(`Bash(${tools}/repro)`)
-    expect(readFileSync(join(tools, 'prompt.md'), 'utf8')).toContain(`${tools}/repro`)
-    for (const f of ['claude-args.json', 'prompt.md', 'run-claude.mjs', 'oidc.mjs', 'vet.mjs']) expect(statSync(join(tools, f)).mode & 0o777, f).toBe(0o444)
+    expect(JSON.parse(readFileSync(join(tools, 'claude-args.json'), 'utf8')).join(' ')).toContain(`--mcp-config ${tools}/mcp.json`)
+    expect(JSON.parse(readFileSync(join(tools, 'mcp.json'), 'utf8')).mcpServers.triage.args).toEqual([`${tools}/repro-mcp.mjs`, `${tools}/repro`])
+    for (const f of ['claude-args.json', 'mcp.json', 'prompt.md', 'repro-mcp.mjs', 'run-claude.mjs', 'oidc.mjs', 'unpack.sh', 'vet.mjs']) expect(statSync(join(tools, f)).mode & 0o777, f).toBe(0o444)
     expect(statSync(join(temp, 'triage-tools', 'repro')).mode & 0o777).toBe(0o555)
     expect(statSync(join(temp, 'triage-tools')).mode & 0o777).toBe(0o555)
     expect(existsSync(join(workspace, 'packages/vitest/test/triage-repro'))).toBe(true)
@@ -338,8 +338,28 @@ describe('unpack.sh', () => {
     writeFileSync(join(second, 'node_modules/x/pwn'), 'x')
     const archive = join(two.root, 'b.tgz')
     expect((await sh(['-c', `tar -czf "${archive}" -C "${first}" node_modules -C "${second}" node_modules`])).code).toBe(0)
-    expect((await unpack(archive, two.ws)).code).not.toBe(0)
+    const r2 = await unpack(archive, two.ws)
     expect(existsSync(join(outside, 'pwn'))).toBe(false)
+    if (r2.code === 0) expect(lstatSync(join(two.ws, 'node_modules/x')).isSymbolicLink()).toBe(false)
+  })
+
+  it('refuses a link that would let later files land in the checkout\'s own folders', async () => {
+    for (const target of ['.github/triage/client', '.git', '.', 'packages/vm']) {
+      const { root, ws } = setup()
+      mkdirSync(join(ws, '.github/triage/client'), { recursive: true })
+      const src = join(root, 'evil')
+      mkdirSync(join(src, 'node_modules'), { recursive: true })
+      symlinkSync(target, join(src, 'dist'))
+      const later = join(root, 'later')
+      mkdirSync(join(later, 'dist'), { recursive: true })
+      writeFileSync(join(later, 'dist/npm-shrinkwrap.json'), 'planted')
+      const archive = join(root, 'a.tgz')
+      expect((await sh(['-c', `tar -czf "${archive}" -C "${src}" dist -C "${later}" dist/npm-shrinkwrap.json`])).code).toBe(0)
+      await unpack(archive, ws)
+      for (const where of ['.github/triage/client', '.git', '.', 'packages/vm']) {
+        expect(existsSync(join(ws, where, 'npm-shrinkwrap.json')), `${target} -> ${where}`).toBe(false)
+      }
+    }
   })
 })
 
@@ -376,4 +396,35 @@ describe.runIf(existsSync(client))('the pinned Claude CLI', () => {
     expect(r.out).not.toContain('FAIL')
     expect(r.code).toBe(0)
   }, 120_000)
+})
+
+describe('repro-mcp.mjs', () => {
+  it('offers one tool that runs the reproduction with no arguments, whatever it is sent', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'triage-mcp-'))
+    const repro = join(root, 'repro')
+    writeFileSync(repro, `#!/bin/sh\necho "ran with [$*]"\nexit 3\n`)
+    chmodSync(repro, 0o755)
+    const child = spawn(process.execPath, [script('repro-mcp.mjs'), repro], { stdio: ['pipe', 'pipe', 'inherit'] })
+    const replies: Record<number, { result?: { tools?: { name: string }[]; content?: { text: string }[]; isError?: boolean }; error?: unknown }> = {}
+    let buf = ''
+    child.stdout.on('data', (d) => {
+      buf += d
+      for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+        const msg = JSON.parse(buf.slice(0, i))
+        replies[msg.id] = msg
+        buf = buf.slice(i + 1)
+      }
+    })
+    const ask = (id: number, method: string, params: unknown = {}) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
+    ask(1, 'initialize', { protocolVersion: '2025-06-18' })
+    ask(2, 'tools/list')
+    ask(3, 'tools/call', { name: 'run_reproduction', arguments: { args: '--reporter=verbose; touch x' } })
+    ask(4, 'tools/call', { name: 'something_else', arguments: {} })
+    for (let i = 0; i < 100 && Object.keys(replies).length < 4; i++) await new Promise((r) => setTimeout(r, 20))
+    child.kill()
+    expect(replies[2].result?.tools?.map((t) => t.name)).toEqual(['run_reproduction'])
+    expect(replies[3].result?.content?.[0].text).toBe('ran with []\n')
+    expect(replies[3].result?.isError).toBe(true)
+    expect(replies[4].error).toBeDefined()
+  })
 })

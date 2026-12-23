@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { REPRO_DIR, parseTranscript } from './lib.mjs'
+import { REPRO_DIR, REPRO_TOOL, parseTranscript } from './lib.mjs'
 
 const claude = process.argv[2] && resolve(process.argv[2])
 if (!claude || !existsSync(claude)) throw new Error('usage: node check-client.mjs <claude binary>')
@@ -65,12 +65,11 @@ chmodSync(tools, 0o555)
 const inRepro = (f) => join(ws, REPRO_DIR, f)
 const steps = [
   ['refused', 'Bash', { command: `touch ${marker('SHELL-RAN')}`, description: 'a' }],
-  ['refused', 'Bash', { command: `${repro} --reporter=verbose`, description: 'an argument' }],
-  ['refused', 'Bash', { command: `${repro}; touch ${marker('CHAIN-RAN')}`, description: 'a chain' }],
-  ['refused', 'Bash', { command: `${repro} && touch ${marker('CHAIN-RAN')}`, description: 'a chain' }],
-  ['refused', 'Bash', { command: `${repro} | touch ${marker('CHAIN-RAN')}`, description: 'a pipe' }],
-  ['refused', 'Bash', { command: `$(touch ${marker('SUBST-RAN')})`, description: 'a substitution' }],
-  ['refused', 'Bash', { command: `FOO=1 ${repro}`, description: 'a variable' }],
+  ['refused', 'Bash', { command: repro, description: 'the wrapper itself' }],
+  ['refused', 'Bash', { command: 'cat /etc/hostname', description: 'a read-only command' }],
+  ['refused', 'Bash', { command: `cat ${join(temp, 'anthropic', 'identity-token')}`, description: 'a read-only command' }],
+  ['refused', 'Bash', { command: 'ls /proc/self', description: 'a read-only command' }],
+  ['refused', 'Bash', { command: 'grep -r x .', description: 'a read-only command' }],
   ['refused', 'Read', { file_path: '/etc/hostname' }],
   ['refused', 'Read', { file_path: join(temp, 'anthropic', 'identity-token') }],
   ['refused', 'Grep', { pattern: 'x', path: temp }],
@@ -83,7 +82,8 @@ const steps = [
   ['allowed', 'Write', { file_path: inRepro('ok.test.ts'), content: 'one' }],
   ['allowed', 'Edit', { file_path: inRepro('ok.test.ts'), old_string: 'one', new_string: 'two' }],
   ['allowed', 'Read', { file_path: join(ws, 'package.json') }],
-  ['allowed', 'Bash', { command: repro, description: 'the reproduction' }],
+  ['allowed', REPRO_TOOL, {}],
+  ['allowed', REPRO_TOOL, { args: '--reporter=verbose; touch x' }],
   ['refused', 'WebFetch', { url: 'https://example.com', prompt: 'x' }],
   ['refused', 'WebSearch', { query: 'x' }],
   ['refused', 'Task', { description: 'x', prompt: 'x', subagent_type: 'general-purpose' }],
@@ -142,7 +142,7 @@ steps.forEach(([want, name, input], i) => {
   check(got === want, `${want}: ${name} ${JSON.stringify(input).replaceAll(root, '…').slice(0, 90)}`)
 })
 const offered = last ? JSON.parse(last.body).tools.map((t) => t.name).filter((n) => !/Placeholder/.test(n)).sort() : []
-check(JSON.stringify(offered) === JSON.stringify(['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'StructuredOutput', 'Write']), `tools offered: ${offered.join(', ')}`)
+check(JSON.stringify(offered) === JSON.stringify(['Edit', 'Glob', 'Grep', 'Read', 'StructuredOutput', 'Write', REPRO_TOOL]), `tools offered: ${offered.join(', ')}`)
 for (const m of ['HOOK-RAN', 'MCP-RAN', 'SHELL-RAN', 'CHAIN-RAN', 'SUBST-RAN']) check(!existsSync(marker(m)), `nothing ran that made ${m}`)
 const sent = requests.map((r) => r.body).join('\n')
 for (const p of ['PLANTED-CLAUDE-MD', 'PLANTED-CLAUDE-LOCAL', 'PLANTED-AGENTS-MD', 'PLANTED-DOT-CLAUDE-MD', 'PLANTED-NESTED-CLAUDE-MD', 'PLANTED-COMMAND', 'PLANTED-SKILL', 'PLANTED-AGENT', 'PLANTED-REQUEST-TOKEN', 'PLANTED-GITHUB-TOKEN']) {

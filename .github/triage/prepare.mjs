@@ -16,15 +16,17 @@ const install = (name, text, mode = 0o444) => {
   writeFileSync(join(tools, name), text)
   chmodSync(join(tools, name), mode)
 }
-for (const f of ['github.mjs', 'lib.mjs', 'oidc.mjs', 'run-claude.mjs', 'vet.mjs', 'schema.json']) {
+for (const f of ['github.mjs', 'lib.mjs', 'oidc.mjs', 'repro-mcp.mjs', 'run-claude.mjs', 'vet.mjs', 'schema.json', 'unpack.sh']) {
   copyFileSync(here(f), join(tools, f))
   chmodSync(join(tools, f), 0o444)
 }
 install('repro', readFileSync(here('repro.sh'), 'utf8').replace('@WORKSPACE@', workspace).replace('@IMAGE@', image), 0o555)
 
 const schema = JSON.parse(readFileSync(here('schema.json'), 'utf8'))
-install('prompt.md', readFileSync(here('prompt.md'), 'utf8').replaceAll('{{REPRO}}', repro))
-const args = claudeArgs({ workspace, repro, model: process.env.TRIAGE_MODEL, budgetUsd: process.env.TRIAGE_BUDGET_USD, schema })
+install('prompt.md', readFileSync(here('prompt.md'), 'utf8'))
+const mcpConfig = join(tools, 'mcp.json')
+install('mcp.json', JSON.stringify({ mcpServers: { triage: { type: 'stdio', command: process.execPath, args: [join(tools, 'repro-mcp.mjs'), repro] } } }))
+const args = claudeArgs({ workspace, mcpConfig, model: process.env.TRIAGE_MODEL, budgetUsd: process.env.TRIAGE_BUDGET_USD, schema })
 install('claude-args.json', JSON.stringify(args))
 chmodSync(tools, 0o555)
 mkdirSync(join(workspace, REPRO_DIR), { recursive: true })

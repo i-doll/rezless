@@ -401,7 +401,7 @@ describe('the post plan', () => {
 })
 
 describe('Claude arguments', () => {
-  const base = { workspace: '/w/rezless', repro: '/t/triage-tools/repro', model: 'claude-opus-5-5', budgetUsd: '3', schema }
+  const base = { workspace: '/w/rezless', mcpConfig: '/t/triage-tools/mcp.json', model: 'claude-opus-5-5', budgetUsd: '3', schema }
   const after = (args: string[], flag: string) => args[args.indexOf(flag) + 1]
 
   it('is a strict allow list with nothing loaded from the checkout', () => {
@@ -410,8 +410,9 @@ describe('Claude arguments', () => {
     expect(after(args, '--permission-mode')).toBe('dontAsk')
     expect(after(args, '--permission-prompts')).toBe('none')
     expect(args).toContain('--restricted')
-    expect(after(args, '--tools')).toBe('Read,Grep,Glob,Write,Edit,Bash')
-    expect(after(args, '--allowedTools')).toBe('Read,Grep,Glob,Write(//w/rezless/packages/vitest/test/triage-repro/*.test.ts),Edit(//w/rezless/packages/vitest/test/triage-repro/*.test.ts),Bash(/t/triage-tools/repro),StructuredOutput')
+    expect(after(args, '--tools')).toBe('Read,Grep,Glob,Write,Edit')
+    expect(after(args, '--mcp-config')).toBe('/t/triage-tools/mcp.json')
+    expect(after(args, '--allowedTools')).toBe('Read,Grep,Glob,Write(//w/rezless/packages/vitest/test/triage-repro/*.test.ts),Edit(//w/rezless/packages/vitest/test/triage-repro/*.test.ts),mcp__triage__run_reproduction,StructuredOutput')
     expect(after(args, '--setting-sources')).toBe('user')
     expect(args).toEqual(expect.arrayContaining(['--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence']))
     expect(after(args, '--model')).toBe('claude-opus-5-5')
@@ -431,7 +432,7 @@ describe('Claude arguments', () => {
 
   it('refuses values that would change the command', () => {
     expect(() => claudeArgs({ ...base, model: 'x --dangerously-skip-permissions' })).toThrow()
-    expect(() => claudeArgs({ ...base, repro: '/t/repro *' })).toThrow()
+    expect(() => claudeArgs({ ...base, mcpConfig: '/t/mcp.json *' })).toThrow()
     expect(() => claudeArgs({ ...base, budgetUsd: 'lots' })).toThrow()
     expect(() => claudeArgs({ ...base, budgetUsd: '500' })).toThrow()
     expect(() => claudeArgs({ ...base, maxTurns: 1.5 })).toThrow()

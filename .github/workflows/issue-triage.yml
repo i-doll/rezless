@@ -136,18 +136,14 @@ jobs:
         with:
           node-version: '26'
 
-      - uses: actions/download-artifact@v7
-        with:
-          name: triage-deps
-          path: ${{ runner.temp }}/deps
-
-      # Nothing from the dependencies runs outside the reproduction container.
-      - name: Add the dependencies
-        run: bash .github/triage/unpack.sh "$RUNNER_TEMP/deps/deps.tgz" .
-
+      # Everything that runs on this machine is set up before the dependencies arrive.
       - name: Install the Claude CLI
-        # The exact version from the lockfile, checked against its hash, with no install scripts.
-        run: npm ci --ignore-scripts --no-audit --no-fund --prefix .github/triage/client
+        # The exact version from the lockfile, checked against its hash, with no install scripts,
+        # in a folder of its own outside the checkout.
+        run: |
+          mkdir "$RUNNER_TEMP/client"
+          cp .github/triage/client/package.json .github/triage/client/package-lock.json "$RUNNER_TEMP/client/"
+          npm ci --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/client"
 
       - name: Save the issue as data
         env:
@@ -161,12 +157,21 @@ jobs:
       - name: Prepare
         run: node .github/triage/prepare.mjs
 
+      - uses: actions/download-artifact@v7
+        with:
+          name: triage-deps
+          path: ${{ runner.temp }}/deps
+
+      # Nothing from the dependencies runs outside the reproduction container.
+      - name: Add the dependencies
+        run: bash "$RUNNER_TEMP/triage-tools/unpack.sh" "$RUNNER_TEMP/deps/deps.tgz" .
+
       - name: Investigate
         id: claude
         # run-claude.mjs stops Claude after TRIAGE_MINUTES; this also covers the setup around it.
         timeout-minutes: 30
         env:
-          TRIAGE_CLAUDE: ${{ github.workspace }}/.github/triage/client/node_modules/@anthropic-ai/claude-code-linux-x64/claude
+          TRIAGE_CLAUDE: ${{ runner.temp }}/client/node_modules/@anthropic-ai/claude-code-linux-x64/claude
           ANTHROPIC_FEDERATION_RULE_ID: fdrl_01MqQJebewNnmB72VRdAL17C
           ANTHROPIC_ORGANIZATION_ID: 2a646f50-8ab3-405b-89b6-4faef0732d71
           ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01BbLSxYQkSoEY9aToiAT9yN
