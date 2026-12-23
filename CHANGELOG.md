@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.25.0](https://github.com/i-doll/rezless/compare/v0.24.0...v0.25.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **vm:** llDie in a worn object, temporary or not, now does nothing. The object stays worn, s.dead stays false, it stays in world.linksets, and the handler and later events run on. In the attach handler that runs as the object is detached into inventory, llDie no longer deletes it either: it goes back to inventory, except a temporary attachment, which is still deleted when it detaches. In the attach handler that a drop raises, llDie still deletes the object. Before, llDie deleted a worn object as if it were rezzed. A test that used llDie to take a worn object off must call llDetachFromAvatar instead.
+* **vm:** A worn `llMoveToTarget` that lifts a wearer more than 0.5 m above the terrain or a solid object now holds it in the air: `llGetAnimation` reads "Falling Down" and `llGetAgentInfo` includes `AGENT_IN_AIR`, even where a new target then brings it lower, until it is let go. While held, its turning keys turn it, up held for about half a second or the Fly button starts a flight, and its other movement keys don't move it; a wearer that stops flying under the target, or that the pull carries off an edge, is held the same way. Once the last worn move target stops, is replaced by a target it ignores, resets, is set not running, or its object is detached or removed, the wearer falls and lands; let go on its way up, it rises on for a moment first, and a target that acts again during the fall catches it. Its worn objects hear `moving_end` once it hangs within about 2 mm of the target, then `moving_start` as it falls and `moving_end` as it lands or hangs still again. Before, it stayed where the target left it, reading "Standing". A wearer lifted more than 0.1 m and up to 0.5 m stays standing there once let go; one lifted 0.1 m or less settles back onto its floor, and its worn objects hear `moving_start` and `moving_end` as it does. A flying or seated wearer keeps its height as before, and so does one a test placed in the air in a world without `placedAvatarsFall`, unless the pull carries it over a floor first.
+
+### Features
+
+* **vm:** let avatars a test places in the air fall with placedAvatarsFall ([#1035](https://github.com/i-doll/rezless/issues/1035)) ([636a299](https://github.com/i-doll/rezless/commit/636a2998cd2f3b22bbd948e40da78a986ec10be5)), refs [#1033](https://github.com/i-doll/rezless/issues/1033)
+
+
+### Bug Fixes
+
+* **vm:** drop a wearer that a worn move target held up once it lets go ([#1039](https://github.com/i-doll/rezless/issues/1039)) ([c48b7c8](https://github.com/i-doll/rezless/commit/c48b7c83898e70ce272c1cdbef5be20313acb365)), refs [#1038](https://github.com/i-doll/rezless/issues/1038)
+* **vm:** make llDie do nothing in a worn object ([#1042](https://github.com/i-doll/rezless/issues/1042)) ([ec87a70](https://github.com/i-doll/rezless/commit/ec87a7095c337f45e09f217472e73707fb7bb36c)), refs [#1041](https://github.com/i-doll/rezless/issues/1041)
+
+
+### Performance Improvements
+
+* **vm:** start repeated SLua scripts from a saved copy of the compiled VM ([#1036](https://github.com/i-doll/rezless/issues/1036)) ([2b8919f](https://github.com/i-doll/rezless/commit/2b8919f061d5d4a720e216d8025a09d883f22434))
+
 ## [0.24.0](https://github.com/i-doll/rezless/compare/v0.23.0...v0.24.0) (2026-12-23)
 
 
