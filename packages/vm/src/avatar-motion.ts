@@ -1510,6 +1510,11 @@ export function wornPullLetGo(world: World, avatar: WorldAvatar, velocity: Vecto
   if (held === 'near') {
     const p = avatar.position
     moveWearerQuietly(() => { avatar.position = { ...p, z: world.floorHeight(avatar.region, p) } })
+    // A wearer at rest sets off and comes to rest again; one still on its way comes to rest as the pull ends.
+    if (!moving) {
+      tellWornMoving(world, avatar, 'moving_start')
+      tellWornMoving(world, avatar, 'moving_end')
+    }
     return false
   }
   world.cancelLanding(avatar)
@@ -1538,7 +1543,8 @@ const placings = new WeakMap<WorldAvatar, () => void>()
 function placement(world: World, avatar: WorldAvatar, during: object | undefined) {
   if (world.landingOf(avatar) !== during || avatar.info & (AGENT_SITTING | AGENT_FLYING)) return 'keep'
   const motion = motionOf(avatar, world.clock.now)
-  if (!onItsFeet({ ...avatar, info: during ? avatar.info & ~AGENT_IN_AIR : avatar.info }, motion)) return 'keep'
+  // A worn move target holding the avatar, not the placement, decides where it ends up.
+  if (motion.held || !onItsFeet({ ...avatar, info: during ? avatar.info & ~AGENT_IN_AIR : avatar.info }, motion)) return 'keep'
   const p = avatar.position
   const floor = world.floorHeight(avatar.region, p)
   return p.z <= floor ? 'stand' : p.z - floor <= SETTLES_WITHIN + 1e-9 ? 'settle' : 'fall'

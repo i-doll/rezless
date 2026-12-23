@@ -812,6 +812,13 @@ export function resetTargetMotion(script: Script): void {
   if (before && !root.targetMotion.move) holdWearer(script.linkset)
 }
 
+/** Clear targets owned by a script that goes; lets the wearer go only if no other worn target acts. */
+export function dropTargetMotion(script: Script): void {
+  const root = script.linkset.prims[0]!, before = acting(root.targetMotion.move)
+  clearTargetMotion(script)
+  if (before && !root.targetMotion.move) wornTargetGone(script.linkset)
+}
+
 function lookRotation(position: Vector, target: Vector): Rotation {
   const delta = subVec(target, position), length = Math.hypot(delta.x, delta.y, delta.z)
   const dir = length ? [delta.x / length, delta.y / length, delta.z / length] : [0, 0, 0]
@@ -1112,10 +1119,7 @@ export const llMoveToTarget: BuiltinImpl = (ctx, args) => {
   const held = root.targetMotion.move, initiator = held?.owner ?? owner(ctx), before = acting(held)
   stopTargetMotion(root, 'move', owner(ctx))
   // A target it ignores cancels the one before; if no other worn target acts, that lets the wearer go as a stop does.
-  const cancel = () => {
-    const wearer = ctx.linkset.wearer, world = ctx.linkset.world
-    if (before && !root.targetMotion.move && wearer && world && !wornTargetHolds(world, wearer)) wornTargetLeft(world, wearer)
-  }
+  const cancel = () => { if (before && !root.targetMotion.move) wornTargetGone(ctx.linkset) }
   if (!vector(target) || !Number.isFinite(tau) || tau < MIN_RESPONSE) { cancel(); return }
   const delta = subVec(target, root.regionPosition())
   // Targets past 64.0 m (e.g. 64.01 or 64.9 m) are ignored.
@@ -1139,6 +1143,14 @@ export const llStopMoveToTarget: BuiltinImpl = ctx => {
 function holdWearer(linkset: Linkset): void {
   const wearer = linkset.wearer, world = linkset.world
   if (wearer && world) wornTargetLeft(world, wearer)
+}
+
+/** @internal A worn target went, with no stop: the others pull on from here, and if none acts the wearer goes. */
+export function wornTargetGone(linkset: Linkset, wearer = linkset.wearer): void {
+  const world = linkset.world
+  if (!wearer || !world) return
+  if (wornTargetHolds(world, wearer)) pullWearer(world, wearer)
+  else wornTargetLeft(world, wearer)
 }
 
 /** @internal The wearer that a worn object's acting move target pulls, if any. */

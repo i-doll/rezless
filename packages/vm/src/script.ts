@@ -1,4 +1,4 @@
-import { resetTargetMotion, slackenTargetMotion } from './builtins/motion.js'
+import { dropTargetMotion, resetTargetMotion, slackenTargetMotion } from './builtins/motion.js'
 import { gameControlAvatars, receiveGameControl, sameGameControl, type GameControlInput, type GameControlSnapshot } from './builtins/game-control.js'
 import { CHANGED_LINK, CHANGED_OWNER, PERMISSION_GAME_CONTROL, PROFILE_SCRIPT_MEMORY } from './generated/constants.js'
 import { withCollisionFilter } from './builtins/collision.js'
@@ -2267,7 +2267,7 @@ export class Script {
     this.state.lifecycle.dead = true
     this.state.urls.length = 0
     for (const feature of scriptFeatures) feature.remove(this)
-    resetTargetMotion(this)
+    dropTargetMotion(this)
     this.clockView.cancelTimer()
     this.abandon()
     // Keep the dead VM's counts, but not the VM, once it stops running (llDie

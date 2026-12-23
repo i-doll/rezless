@@ -18,7 +18,7 @@ import type { Vector, WorldAvatar } from '../src/index.js'
 //   and 5.7 m after the early release below) or "Soft Landing" (8 m), then "Standing" on the box.
 //   From less than about 0.6 m it didn't always read "Landing".
 //   Set running again after it had landed, the script's target lifted it again. Set running again
-//   0.25 s or 0.6 s into the fall, it caught the avatar at once, 0.17 m or 1.6 m below where it hung,
+//   0.20 s or 0.6 s into the fall, it caught the avatar at once, 0.17 m or 1.6 m below where it hung,
 //   and took it back up there, reading "Falling Down" throughout; the worn objects heard nothing as
 //   it caught the avatar, and moving_end once it hung still again.
 // - Let go by llStopMoveToTarget 0.29 s into a 5 m lift, it rose on another 2.2 m before it fell.
@@ -27,7 +27,8 @@ import type { Vector, WorldAvatar } from '../src/index.js'
 //   5 m lift it rose on another 3.7 m, and the worn objects heard moving_end only once it landed;
 //   held 3 m up, it fell and read "Landing".
 // - Lifted 0.07 m (a 0.1 m target) it kept reading "Standing" with no flags, and was back on the
-//   box once let go. Lifted 0.16 m (three runs) or 0.26 m (two runs) it read "Standing" with no
+//   box once let go; the worn objects heard moving_start 0.07 s after the stop and moving_end
+//   0.11 s later. Lifted 0.16 m (three runs) or 0.26 m (two runs) it read "Standing" with no
 //   flags, the 0.26 m runs now and then "Walking", and stayed there standing once let go. Lifted
 //   on from 0.16 m to 0.41 m it did the same, and lifted on from there to 1.12 m it read "Falling
 //   Down" and fell all the way to the box once let go. Lifted 0.46 m it stood and stayed in two of
@@ -125,6 +126,8 @@ async function box(world: World, top: number, x = 100, params = '') {
   return linkset
 }
 
+type Worn = Awaited<ReturnType<typeof wear>>['linkset']
+
 const state = (world: World, avatar: WorldAvatar) => world.locomotion(avatar) ?? 'Standing'
 
 /** The states the avatar reads, frame by frame, over `ms`. */
@@ -207,6 +210,12 @@ describe('a wearer a worn move target lifts off its floor', () => {
     world.advanceTime(1000)
     expect(avatar.position.z).toBeCloseTo(ON_GROUND, 6)
     expect(state(world, avatar)).toBe('Standing')
+  })
+
+  it('tells worn objects a wearer lifted 0.1 m set off and came to rest again once let go', async () => {
+    const { world, ears } = await lifted(v(0, 0, 0.1), 2)
+    world.advanceTime(4000)
+    expect(ears.global('seen')).toEqual(['ms', 'me', 'ms', 'me'])
   })
 
   it('keeps a wearer lifted 0.3 m standing there, before and after it is let go', async () => {
@@ -433,6 +442,25 @@ describe('two worn move targets holding a wearer up', () => {
     world.advanceTime(4000)
     expect(avatar.position.z).toBeCloseTo(ON_GROUND, 6)
   })
+
+  const going = [
+    ['detached', (linkset: Worn) => { linkset.detachFromAvatar() }],
+    ['removed', (linkset: Worn) => { linkset.remove() }],
+    ['left without its script', (linkset: Worn) => { linkset.prims[0]!.removeInventory('mover') }],
+  ] as const
+  const wearers = [['standing', {}], ['flying', { info: AGENT_FLYING }], ['in the air', { at: v(100, 100, 40) }]] as const
+  it.each(going.flatMap(([how, go]) => wearers.map(([where, opts]) => [how, where, go, opts] as const)))(
+    'leave the other target pulling once the wearer rests and one object is %s, %s', async (_how, _where, go, opts) => {
+      const { world, avatar } = scene(opts)
+      const first = await wear(world, v(3, 0, 0))
+      const other = await wear(world, v(5, 0, 0))
+      world.advanceTime(2500)
+      expect(avatar.position.x).toBeCloseTo(104, 3)
+      go(first.linkset)
+      world.advanceTime(5000)
+      expect(avatar.position.x).toBeCloseTo(105, 3)
+      expect(other.ears.global('seen')).toEqual(['ms', 'me', 'ms', 'me'])
+    })
 })
 
 describe('a wearer a worn move target can\'t drop', () => {
@@ -507,6 +535,24 @@ describe('a wearer a worn move target can\'t drop', () => {
     expect(avatar.position.z).toBeCloseTo(43, 3)
     expect(state(world, avatar)).toBe('Standing')
     expect(avatar.info).toBe(0)
+  })
+
+  it.each([6000, 10])('keeps a wearer placed 0.3 m up standing where a target set at once holds it in a world with placedAvatarsFall, stepping %i ms', async step => {
+    const { world, avatar, ears } = await lifted(v(0, 0, 0), 3, { at: v(100, 100, 23.275), placedAvatarsFall: true })
+    const seen = new Set<string>()
+    for (let t = 0; t < 6000; t += step) {
+      world.advanceTime(step)
+      seen.add(state(world, avatar))
+    }
+    expect([...seen]).toEqual(['Standing'])
+    expect(avatar.position.z).toBeCloseTo(23.275, 3)
+    expect(ears.global('seen')).toEqual([])
+  })
+
+  it('tells worn objects of one lift and one fall from 1 m in a world with placedAvatarsFall', async () => {
+    const { world, ears } = await lifted(v(0, 0, 1), 3, { placedAvatarsFall: true })
+    world.advanceTime(8000)
+    expect(ears.global('seen')).toEqual(['ms', 'me', 'ms', 'me'])
   })
 
   it('drops a wearer placed in the air once let go in a world with placedAvatarsFall', async () => {
@@ -637,7 +683,7 @@ describe('a worn move target holding a wearer, however the clock steps and whate
     const { world, avatar, script, ears } = await lifted(v(0, 0, 3))
     world.advanceTime(2000)
     script.running = false
-    world.advanceTime(250)
+    world.advanceTime(200)
     script.running = true
     let low = avatar.position.z
     for (let t = 0; t < 3000; t += 22) {
@@ -687,5 +733,33 @@ describe('a worn move target holding a wearer, however the clock steps and whate
     }
     expect(avatar.position.z).toBeCloseTo(ON_GROUND, 6)
     expect(state(world, avatar)).toBe('Standing')
+  })
+})
+
+describe('a worn move target going, however the clock steps', () => {
+  const outside = {
+    'a reset': (worn: Awaited<ReturnType<typeof wear>>) => { worn.script.reset() },
+    'not running': (worn: Awaited<ReturnType<typeof wear>>) => { worn.script.running = false },
+    'a detach': (worn: Awaited<ReturnType<typeof wear>>) => { worn.linkset.detachFromAvatar() },
+    'a removal': (worn: Awaited<ReturnType<typeof wear>>) => { worn.linkset.remove() },
+  }
+  const ways = ['a stop', 'an ignored target', ...Object.keys(outside)] as const
+  const cases = ways.flatMap(way => [1, 2].flatMap(targets => [2500, 300].flatMap(at => [false, true].map(fall => [way, targets, at, fall] as const))))
+
+  it.each(cases)('ends the same after %s with %i targets at %i ms, placedAvatarsFall %s', async (way, targets, at, fall) => {
+    const run = async (step: number) => {
+      const { world, avatar } = scene({ placedAvatarsFall: fall })
+      const release = way === 'a stop' ? STOP : way === 'an ignored target' ? BAD_TAU : ''
+      const first = await wear(world, v(0, 0, 3), release ? at / 1000 : 0, release)
+      const other = targets === 2 ? await wear(world, v(0, 0, 2)) : undefined
+      const advance = (ms: number) => { for (let t = 0; t < ms; t += step) world.advanceTime(Math.min(step, ms - t)) }
+      advance(at)
+      if (!release) outside[way as keyof typeof outside](first)
+      advance(6000)
+      const z = Math.round(avatar.position.z * 1e4) / 1e4
+      return { z, state: state(world, avatar), info: avatar.info, seen: [first.ears.global('seen'), other?.ears.global('seen')] }
+    }
+    const long = await run(10000)
+    expect(await run(10)).toEqual(long)
   })
 })
