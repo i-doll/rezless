@@ -234,6 +234,7 @@ world.holdKeys(avatar, ["forward", "up"])       // the avatar's viewer holds the
 world.releaseKeys(avatar, ["up"])               // lets go of these keys, or of every key when none are named
 world.heldKeys(avatar)                          // the keys held, in a fixed order
 world.setFlying(avatar, true)                   // the viewer's Fly (or, with false, Stop Flying) button; returns the action record
+world.pushAvatar(avatar, { x: 0, y: 5, z: 0 })   // shove the avatar: add 5 m/s to its velocity and let it play out
 world.advanceTime(1_000)                        // run everything due in the world, avatar movement included, even with no linksets
 ```
 
@@ -245,7 +246,7 @@ await walked                                    // it resolves once the avatar h
 // world.jumpAvatar(avatar) taps up once
 ```
 
-The avatar walks, crouches, jumps, flies and falls on the virtual clock as the keys say, and scripts that took its controls get `control` events. [Moving by held keys](avatars.md#moving-by-held-keys) gives the states, flags, speeds and timings. The move helpers press and release the same keys for you; [Moves by goal](avatars.md#moves-by-goal) says which keys and when.
+The avatar walks, crouches, jumps, flies and falls on the virtual clock as the keys say, and scripts that took its controls get `control` events. [Moving by held keys](avatars.md#moving-by-held-keys) gives the states, flags, speeds and timings. The move helpers press and release the same keys for you; [Moves by goal](avatars.md#moves-by-goal) says which keys and when. [Pushing an avatar](avatars.md#pushing-an-avatar) says how a push plays out.
 
 ## Built-in animations
 
