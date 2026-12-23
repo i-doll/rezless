@@ -211,13 +211,13 @@ export class Prim {
     this.appearance.description = this.description
     this.madeBy = opts.creator
     if (opts.mesh) setMesh(this.params, opts.mesh.faces, deterministicKey(`mesh/${this.key}`))
-    // Avatars on the prim learn where it was before it moves or grows under them.
-    for (const name of ['position', 'size'] as const) {
+    // Avatars on the prim learn where it was before it moves, turns or grows under them.
+    for (const name of ['position', 'size', 'rotation'] as const) {
       let value = this.params[name]
       Object.defineProperty(this.params, name, {
         enumerable: true,
         get: () => value,
-        set: (next: Vector) => {
+        set: (next: typeof value) => {
           this.#linkset?.world?.primMoving(this)
           value = next
         },
@@ -529,6 +529,8 @@ export class Prim {
   /** llSetStatus seam. STATUS_* is a bit value; sets or clears it for the whole object. */
   setStatus(flag: number, value: boolean): void {
     const physical = this.statusFlags & STATUS_PHYSICS
+    const root = this.linkset?.prims[0]
+    if (root && flag & STATUS_PHANTOM && !(this.statusFlags & STATUS_PHANTOM) === value) this.linkset?.world?.primMoving(root)
     // In-world, STATUS_CAST_SHADOWS read FALSE after TRUE was set from the root or a child,
     // and STATUS_DIE_ON_NO_REZZER read FALSE after TRUE was set in a worn object.
     const ignored = STATUS_CAST_SHADOWS | (this.linkset?.attachment ? STATUS_DIE_ON_NO_REZZER : 0)
