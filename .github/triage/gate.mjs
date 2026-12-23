@@ -1,15 +1,18 @@
 // Decides whether this event starts a triage run, and for which issue.
-import { api, event, paginate, repo, setOutput } from './github.mjs'
-import { decideStart, parseList } from './lib.mjs'
+import { api, event, paginate, repo, setOutput, summary } from './github.mjs'
+import { decideStart, parseList, settingsProblem } from './lib.mjs'
 
+const maintainer = process.env.TRIAGE_MAINTAINER
+const problem = settingsProblem({ maintainer, model: process.env.TRIAGE_MODEL, dailyLimit: process.env.TRIAGE_DAILY_LIMIT })
+if (problem) {
+  console.log(`Stopped: ${problem}.`)
+  summary(`Stopped: ${problem}.`)
+  process.exit(1)
+}
 const eventName = process.env.GITHUB_EVENT_NAME
 const payload = event()
 const authors = parseList(process.env.TRIAGE_AUTHORS)
-const maintainer = process.env.TRIAGE_MAINTAINER
-if (!maintainer) throw new Error('TRIAGE_MAINTAINER is not set')
-
 const dailyLimit = Number(process.env.TRIAGE_DAILY_LIMIT)
-if (!(dailyLimit >= 0)) throw new Error('TRIAGE_DAILY_LIMIT is not a number')
 
 let issueEvents = []
 let authorIssues = []
@@ -28,6 +31,8 @@ if (decision.run && eventName === 'workflow_dispatch') {
 }
 
 console.log(`${decision.run ? 'Triage' : 'No triage'}: ${decision.reason}.`)
+// The reasons are fixed text: nothing in them comes from the issue.
+if (!decision.run) summary(`No triage: ${decision.reason}.`)
 setOutput('run', decision.run)
 if (decision.run) {
   setOutput('issue', decision.issue)

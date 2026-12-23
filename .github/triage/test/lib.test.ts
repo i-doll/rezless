@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import {
   HEADER, NO_BLOCK_LIST, PERSON_HAS_TO_LOOK,
-  buildComment, checkText, claudeArgs, decideStart, finalAnswer, parseResult, parseTranscript, summarise, plan, planLabels, planWithheld, sanitise, validateSchema,
+  buildComment, checkText, claudeArgs, settingsProblem, decideStart, finalAnswer, parseResult, parseTranscript, summarise, plan, planLabels, planWithheld, sanitise, validateSchema,
 } from '../lib.mjs'
 
 const schema = JSON.parse(readFileSync(new URL('../schema.json', import.meta.url), 'utf8'))
@@ -17,6 +17,26 @@ const labeledEvent = (at: string, actor = 'i-doll') => ({ event: 'labeled', labe
 const answer = (over: Record<string, unknown> = {}) => ({
   outcome: 'ready-for-agent', category: 'bug', documentation: false, in_world: false,
   comment: '## Agent Brief\n\nFix it.', checked: ['packages/vm: read the avatar code'], ...over,
+})
+
+describe('settings from repository variables', () => {
+  it('takes a GitHub login, a plain model name and a whole daily limit', () => {
+    expect(settingsProblem({ maintainer: 'i-doll', model: 'claude-opus-5-6', dailyLimit: '20' })).toBeNull()
+    expect(settingsProblem({ maintainer: 'a'.repeat(39), model: 'claude-opus-5-6', dailyLimit: '20' })).toBeNull()
+    for (const dailyLimit of ['0', '20', '100']) expect(settingsProblem({ maintainer: 'i-doll', model: 'claude-opus-5-6', dailyLimit }), dailyLimit).toBeNull()
+  })
+
+  it('names the variable that is missing or wrong', () => {
+    for (const maintainer of [undefined, '', 'a'.repeat(40), 'i_doll', 'i-doll ', '@i-doll']) {
+      expect(settingsProblem({ maintainer, model: 'claude-opus-5-6' }), String(maintainer)).toMatch(/^the TRIAGE_MAINTAINER repository variable/)
+    }
+    for (const model of [undefined, '', '--verbose', '-p', 'claude opus', 'claude-opus-5-6\n', 'clаude']) {
+      expect(settingsProblem({ maintainer: 'i-doll', model }), String(model)).toMatch(/^the TRIAGE_MODEL repository variable/)
+    }
+    for (const dailyLimit of [undefined, '', ' ', '-1', '1.5', '1e3', '0x10', ' 20']) {
+      expect(settingsProblem({ maintainer: 'i-doll', model: 'claude-opus-5-6', dailyLimit }), String(dailyLimit)).toMatch(/^the TRIAGE_DAILY_LIMIT repository variable/)
+    }
+  })
 })
 
 describe('who may start a run', () => {
@@ -438,7 +458,7 @@ describe('the post plan', () => {
 })
 
 describe('Claude arguments', () => {
-  const base = { workspace: '/w/rezless', mcpConfig: '/t/triage-tools/mcp.json', model: 'claude-opus-5-5', budgetUsd: '3', schema }
+  const base = { workspace: '/w/rezless', mcpConfig: '/t/triage-tools/mcp.json', model: 'claude-opus-5-6', budgetUsd: '3', schema }
   const after = (args: string[], flag: string) => args[args.indexOf(flag) + 1]
 
   it('is a strict allow list with nothing loaded from the checkout', () => {
@@ -452,7 +472,7 @@ describe('Claude arguments', () => {
     expect(after(args, '--allowedTools')).toBe('Read,Grep,Glob,Write(//w/rezless/packages/vitest/test/triage-repro/*.test.ts),Edit(//w/rezless/packages/vitest/test/triage-repro/*.test.ts),mcp__triage__run_reproduction,StructuredOutput')
     expect(after(args, '--setting-sources')).toBe('user')
     expect(args).toEqual(expect.arrayContaining(['--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence']))
-    expect(after(args, '--model')).toBe('claude-opus-5-5')
+    expect(after(args, '--model')).toBe('claude-opus-5-6')
   })
 
   it('caps the spending and the turns', () => {

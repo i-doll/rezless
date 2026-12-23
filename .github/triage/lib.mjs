@@ -14,6 +14,22 @@ const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLow
 const labelNames = (labels) => (labels ?? []).map((l) => (typeof l === 'string' ? l : l.name))
 const hasStateLabel = (labels) => labelNames(labels).some((l) => STATE_LABELS.includes(l))
 
+const PLAIN_MODEL = /^[A-Za-z0-9][\w.-]*$/
+
+/**
+ * What is wrong with the settings that come from repository variables, or null. The authors
+ * may be empty: then only the maintainer's needs-triage label starts a run.
+ */
+export function settingsProblem({ maintainer, model, dailyLimit }) {
+  if (!maintainer) return 'the TRIAGE_MAINTAINER repository variable is not set'
+  if (!/^[A-Za-z0-9-]{1,39}$/.test(maintainer)) return 'the TRIAGE_MAINTAINER repository variable is not a GitHub login'
+  if (!model) return 'the TRIAGE_MODEL repository variable is not set'
+  if (!PLAIN_MODEL.test(model)) return 'the TRIAGE_MODEL repository variable is not a plain model name'
+  if (!dailyLimit) return 'the TRIAGE_DAILY_LIMIT repository variable is not set'
+  if (!/^\d{1,6}$/.test(dailyLimit)) return 'the TRIAGE_DAILY_LIMIT repository variable is not a whole number of 0 or more'
+  return null
+}
+
 export function parseList(text) {
   return String(text ?? '').split(/[\s,]+/).filter(Boolean)
 }
@@ -374,7 +390,7 @@ export const REPRO_TOOL = 'mcp__triage__run_reproduction'
  */
 export function claudeArgs({ workspace, mcpConfig, model, budgetUsd, maxTurns = 80, schema }) {
   if (!/^\/[\w./-]+$/.test(workspace) || !/^\/[\w./-]+$/.test(mcpConfig)) throw new Error('paths must be absolute and plain')
-  if (!/^[\w.-]+$/.test(model)) throw new Error('model name is not plain')
+  if (!PLAIN_MODEL.test(model)) throw new Error('model name is not plain')
   const budget = Number(budgetUsd)
   if (!(budget > 0 && budget <= 50)) throw new Error('budget must be a number of dollars between 0 and 50')
   if (!(Number.isInteger(maxTurns) && maxTurns > 0 && maxTurns <= 200)) throw new Error('turns must be a whole number up to 200')
