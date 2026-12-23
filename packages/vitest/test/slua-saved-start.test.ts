@@ -7,7 +7,7 @@ import type { SluaHost } from '../../vm/src/slua/engine.js'
 // the VM's memory as it stood after the first one compiled it.
 
 const slua = (source: string, options: Record<string, unknown> = {}) =>
-  loadScript({ source, language: 'slua', filename: 'test.luau', ...options })
+  loadScript({ source, language: 'slua', filename: 'test.luau', coverage: false, ...options })
 
 const texts = (s: { chat: ReadonlyArray<{ text: string }> }) => s.chat.map((c) => c.text)
 
