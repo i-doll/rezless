@@ -26,6 +26,21 @@ export async function api(path, { method = 'GET', body, allow404 = false } = {})
   return res.status === 204 ? null : res.json()
 }
 
+/** A GraphQL query; any error in the answer fails it. */
+export async function graphql(query, variables) {
+  const token = process.env.GITHUB_TOKEN
+  if (!token) throw new Error('GITHUB_TOKEN is not set')
+  const res = await fetch(process.env.GITHUB_GRAPHQL_URL || `${API}/graphql`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ query, variables }),
+  })
+  if (!res.ok) throw new Error(`GraphQL: HTTP ${res.status}`)
+  const answer = await res.json()
+  if (answer.errors?.length || !answer.data) throw new Error('GraphQL: the query failed')
+  return answer.data
+}
+
 export async function paginate(path, max = 2000) {
   const all = []
   for (let page = 1; all.length < max; page++) {

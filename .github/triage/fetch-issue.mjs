@@ -1,8 +1,10 @@
-// Saves the issue being triaged, and a list of the repository's other issues, as data files
-// for Claude to read. Issue text is never put into the prompt or a shell command.
+// Saves the issue being triaged, its earlier comments, and a list of the repository's other
+// issues, as data files for Claude to read. Issue text is never put into the prompt, a shell
+// command or the log.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { api, event, paginate, repo } from './github.mjs'
+import { api, event, graphql, paginate, repo } from './github.mjs'
+import { commentsData, parseList } from './lib.mjs'
 
 const BODY_CHARS = 2000
 const number = Number(process.env.TRIAGE_ISSUE)
@@ -27,9 +29,42 @@ writeFileSync(join(out, 'issue.json'), JSON.stringify({
   body: issue.body ?? '',
 }, null, 2))
 
+const maintainer = process.env.TRIAGE_MAINTAINER
+const authors = parseList(process.env.TRIAGE_AUTHORS)
+
+// GraphQL, because only it says whether a comment is hidden. Read from the newest back, so
+// the newest are there even when an issue has more comments than are read.
+const COMMENTS = `query($owner: String!, $name: String!, $number: Int!, $before: String) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      comments(last: 100, before: $before) {
+        pageInfo { hasPreviousPage startCursor }
+        nodes { isMinimized createdAt body author { login __typename } editor { login __typename } }
+      }
+    }
+  }
+}`
+const [owner, name] = repo().split('/')
+let nodes = []
+let before = null
+let complete = false
+for (let page = 0; page < 5; page++) {
+  const comments = (await graphql(COMMENTS, { owner, name, number, before })).repository?.issue?.comments
+  if (!comments || !Array.isArray(comments.nodes)) throw new Error(`could not read the comments of #${number}`)
+  nodes = [...comments.nodes, ...nodes]
+  if (!comments.pageInfo?.hasPreviousPage) {
+    complete = true
+    break
+  }
+  before = comments.pageInfo.startCursor
+  if (typeof before !== 'string' || !before) throw new Error(`could not page through the comments of #${number}`)
+}
+const comments = commentsData({ nodes, complete, maintainer, authors, reporter: issue.user?.login })
+writeFileSync(join(out, 'comments.json'), JSON.stringify(comments, null, 2))
+
 // Other issues' bodies are kept only when a maintainer or listed author wrote them, so
 // anyone else's text reaches Claude only through a title.
-const trusted = new Set([process.env.TRIAGE_MAINTAINER, ...String(process.env.TRIAGE_AUTHORS ?? '').split(/[\s,]+/)].filter(Boolean).map((a) => a.toLowerCase()))
+const trusted = new Set([maintainer, ...authors].filter(Boolean).map((a) => a.toLowerCase()))
 const others = (await paginate(`/repos/${repo()}/issues?state=all&sort=created&direction=desc`, 3000))
   .filter((i) => !i.pull_request && i.number !== number)
   .map((i) => JSON.stringify({
@@ -42,4 +77,4 @@ const others = (await paginate(`/repos/${repo()}/issues?state=all&sort=created&d
     body: trusted.has(i.user?.login?.toLowerCase()) ? (i.body ?? '').slice(0, BODY_CHARS) : '(not shown)',
   }))
 writeFileSync(join(out, 'issues.jsonl'), others.join('\n') + '\n')
-console.log(`Saved #${number} and ${others.length} other issues.`)
+console.log(`Saved #${number} with ${comments.comments.length} of its comments, and ${others.length} other issues.`)
