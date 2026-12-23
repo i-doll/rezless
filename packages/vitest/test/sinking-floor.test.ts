@@ -34,8 +34,9 @@ import type { Prim, Vector, WorldAvatar } from '../src/index.js'
 //   speed, llGetVel reading -1 m/s, and keyframed 5 m down in 0.5 s a still, stopped or walking one
 //   at about -10.2 m/s. Keyframed 2 m up and down in 1 s with KFM_PING_PONG it carried a still or
 //   stopped one up and down at 2 m/s. Keyframed 3 m down in 3 s and deleted with llDie after 1 s, it
-//   left a still, stopped or walking avatar falling on from -1 m/s, landing "Landing" at about
-//   11.2 m/s. Lowered 3 m with llSetRegionPos and keyframed 3 m down in 3 s in the same handler, it
+//   left a still, stopped or walking avatar falling on from -1 m/s and landing at about 11.2 m/s.
+//   The stopped and walking ones read "Landing"; the still one read "Falling Down", then "Walking"
+//   and "Standing", with no "Landing" logged. Lowered 3 m with llSetRegionPos and keyframed 3 m down in 3 s in the same handler, it
 //   let a still avatar fall the 3 m, land on it and ride it down at -1 m/s. A 2 × 2 m box keyframed
 //   10 m across and 3 m down in 3 s carried a still avatar across and down with it. A walker on a box
 //   keyframed 0.5 m down in 5 s stepped up onto a fixed box beside it at the height it started at.

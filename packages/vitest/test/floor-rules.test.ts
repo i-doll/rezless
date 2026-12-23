@@ -5,9 +5,10 @@ import type { WorldAvatar } from '../src/index.js'
 // https://wiki.secondlife.com/wiki/LlSetKeyframedMotion
 // https://wiki.secondlife.com/wiki/LlSetRegionPos
 // In-world: the runs cited in sinking-floor.test.ts. However its floor changed, an avatar that had
-// stood on it ended up standing on what was then under it, and one that a script or teleport put
-// in the air stayed there. These checks hold rezless to that for every change and gait, and to the
-// same result however a test steps the clock.
+// stood on it ended up standing on what was then under it. These checks hold rezless to that for
+// every change and gait, and to the same result however a test steps the clock. An avatar a test
+// places in mid-air keeps its height: that is how rezless lets tests place avatars, not a
+// measurement, since in Second Life the avatar falls.
 
 const OWNER = '00000000-0000-4000-8000-000000001000'
 const GROUND = 22
