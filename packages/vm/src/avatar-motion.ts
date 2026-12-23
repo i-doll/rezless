@@ -398,23 +398,26 @@ function presence(world: World, avatar: WorldAvatar): { readonly dead: boolean }
 }
 
 /** Play out the frame so far and tick on from now, so a change of keys or flying takes effect at once. */
-function startTicking(world: World, avatar: WorldAvatar, motion: Motion): void {
+function startTicking(world: World, avatar: WorldAvatar, motion: Motion, push = false): void {
   const dt = motion.ticking ? (world.clock.now - motion.at) / 1000 : 0
   motion.ticking?.()
   motion.ticking = null
   motion.at = world.clock.now
   step(world, avatar, motion, dt)
+  if (push) applyPush(world, avatar, motion)
   scheduleTick(world, avatar, motion)
 }
 
+/** Schedule the next frame; pushes still waiting play out once the clock runs its tasks. */
 function scheduleTick(world: World, avatar: WorldAvatar, motion: Motion): void {
-  applyPush(world, avatar, motion)
-  if (!needsTicks(avatar, motion)) { motion.ticking = null; return }
-  motion.ticking = world.clock.scheduleTask(presence(world, avatar), world.clock.now + FRAME_MS, () => {
+  if (!motion.pending && !needsTicks(avatar, motion)) { motion.ticking = null; return }
+  const at = world.clock.now + (motion.pending ? 0 : FRAME_MS)
+  motion.ticking = world.clock.scheduleTask(presence(world, avatar), at, () => {
     motion.ticking = null
     const dt = (world.clock.now - motion.at) / 1000
     motion.at = world.clock.now
     step(world, avatar, motion, dt)
+    applyPush(world, avatar, motion)
     scheduleTick(world, avatar, motion)
   })
 }
@@ -717,7 +720,7 @@ function wake(world: World, avatar: WorldAvatar) {
   if (motion.ticking) return motion
   motion.ticking = world.clock.scheduleTask(presence(world, avatar), world.clock.now, () => {
     motion.ticking = null
-    startTicking(world, avatar, motion)
+    startTicking(world, avatar, motion, true)
   })
   return motion
 }

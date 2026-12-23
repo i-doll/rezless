@@ -644,6 +644,25 @@ describe('a push the avatar takes no notice of', () => {
     }
   })
 
+  it('adds pushes made at one moment whatever key changes come between them', async () => {
+    for (const walk of [false, true]) {
+      const pushed = await fixture(), alone = await fixture()
+      for (const f of [pushed, alone]) {
+        if (walk) f.hold('forward')
+        f.world.advanceTime(1011)
+      }
+      const before = pushed.avatar.velocity
+      pushed.push(0, 5, 0)
+      pushed.hold(...(walk ? ['forward', 'turnLeft'] as const : ['turnLeft'] as const))
+      pushed.push(0, -5, 0)
+      expect(pushed.avatar.velocity).toEqual(before)
+      alone.hold(...(walk ? ['forward', 'turnLeft'] as const : ['turnLeft'] as const))
+      pushed.trace(3000)
+      alone.trace(3000)
+      near(pushed.avatar.position, alone.avatar.position)
+    }
+  })
+
   it('leaves a landing avatar landing when two pushes at once cancel out', async () => {
     const pushed = await fixture(), alone = await fixture()
     for (const f of [pushed, alone]) {
