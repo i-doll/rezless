@@ -301,8 +301,8 @@ describe('a push across a walker or runner', () => {
 describe('a push up', () => {
   // In-world: 5 m/s up on a standing avatar. It read "Standing" without AGENT_IN_AIR as it rose
   // until 0.29 s, then "Walking" (AGENT_WALKING) and "Striding" (AGENT_IN_AIR) by turns, not every
-  // sample (Walking at 0.33 and 0.40 s, Striding at 0.45, Walking at 0.49, Striding at 0.53 and 0.60,
-  // Walking at 0.65), then "Falling Down" with AGENT_IN_AIR from 0.69 s. It rose 1.0 m, fell under
+  // sample (Walking at 0.33 and 0.40 s, Striding at 0.45, Walking at 0.49, Striding at 0.53, 0.60 and
+  // 0.65), then "Falling Down" with AGENT_IN_AIR from 0.69 s. It rose 1.0 m, fell under
   // 9.8 m/s², and landed at 4.47 m/s on the box, reading "Landing" from 0.93 s and "Standing" from
   // 1.6 s. It never read "PreJumping". rezless reads "Striding" throughout the turn, "Falling Down"
   // from 0.55 s, and throws the avatar as high as 5 m/s takes it, about 1.28 m.
@@ -341,7 +341,7 @@ describe('a push up', () => {
   })
 
   // In-world: 4 m/s across and 5 m/s up together. The speed across faded as on the floor and was
-  // all but gone 0.4 s in, while it rose and fell as straight up; it landed 0.85 m to the side.
+  // all but gone 0.5 s in, while it rose and fell as straight up; it landed 0.85 m to the side.
   // Second Life read "Landing" for one sample, then "Walking" and "Standing"; rezless reads
   // "Landing" for 0.65 s as after a push straight up.
   it('fades a push across that comes with it as on the floor', async () => {
@@ -375,8 +375,9 @@ describe('a push up', () => {
   // across near the top, read "Falling Down" with AGENT_IN_AIR picking up speed across toward 4 m/s,
   // read "Landing" for one sample at the landing and walked on at 3.2 m/s. With always-run on, a
   // runner pushed 5 m/s up read "Running" as it rose 1.12 m, "Striding" and "Walking" by turns near
-  // the top, "Falling Down", and "Landing" for about 0.2 s with no speed across before it ran on.
-  // rezless keeps its pace up to the top and goes on without "Landing".
+  // the top, and "Falling Down". It touched down at 5.08 m/s across, then read "Landing" for about
+  // 0.2 s at under 0.4 m/s, moving 0.05 m, before it ran on. rezless keeps its pace up to the top
+  // and goes on without "Landing".
   it('throws a walker, which walks on as it rises and after it lands', async () => {
     const f = await fixture()
     f.hold('forward')
@@ -618,8 +619,8 @@ describe('a push the avatar takes no notice of', () => {
 
   // In-world: 5 m/s across at the first "Landing" sample of a 4 m fall off a ledge slid the avatar
   // 0.99 m, reading "Walking" and then turning and standing, as a standing avatar slides; 5 m/s up
-  // there threw it about 0.9 m. 5 m/s across 0.24 s into a "Landing" after a throw slid it only
-  // 0.25 m: the speed read 2.85, 0.89, then 0 m/s, reading "Walking" and then "Standing". rezless
+  // there threw it about 1.0 m. 5 m/s across 0.24 s into a "Landing" after a throw slid it only
+  // 0.25 m: the speed read 2.85, 0.89, then under 0.1 m/s, reading "Walking" and then "Standing". rezless
   // treats a landing avatar as a standing one, whenever in the landing the push comes.
   it('slides or throws a landing avatar as a standing one', async () => {
     for (const change of [v(0, 5, 0), v(0, 0, 5)]) {
@@ -743,7 +744,7 @@ describe('a pushed avatar, however the clock is stepped', () => {
 
 describe('a pushed crouching avatar', () => {
   // In-world: 5 m/s across a crouching avatar faded more slowly, reading "Crouching" for 0.3 s and
-  // "CrouchWalking" with AGENT_WALKING from then, back to "Crouching" as it stopped about 0.67 s
+  // "CrouchWalking" with AGENT_WALKING from then, back to "Crouching" as it stopped, 0.71 s
   // after the push, 2 m across. rezless slides it as it slides a standing one.
   it('slides it while it keeps crouching', async () => {
     const f = await fixture()
@@ -759,7 +760,7 @@ describe('a pushed crouching avatar', () => {
 
 describe('a pushed avatar turning on the spot', () => {
   // In-world: 5 m/s across an avatar turning on the spot with the turn key held (two runs). It read
-  // "Walking" with AGENT_WALKING from the first or second sample after the push, slid about 0.95
+  // "Walking" with AGENT_WALKING from the first or second sample after the push, slid about 0.96
   // and 0.98 m, fading as a standing avatar does, and read "Turning Left" again 0.4 s after the push.
   it('reads "Walking" while it slides, and the turn again once it stops', async () => {
     const f = await fixture()

@@ -149,10 +149,10 @@ default {
 
 describe('a push on an avatar whose floor moves', () => {
   // In-world, riding a box keyframed 5 m up in 2 s (2.5 m/s up): 5 m/s up 0.3 s into the rise read
-  // 7.09 m/s up in the next sample, so the push added to the box's speed; the avatar rose about
-  // 0.5 m above the box, came back down onto it about 0.8 s after the push, and rode on at
-  // 2.5 m/s to the top. rezless throws it as high as its speed above the box takes it, as it throws
-  // an avatar off a still floor.
+  // 7.09 m/s up in the next sample, so the push added to the box's speed; the avatar rose up to
+  // 0.76 m above the box (0.5 m at its own highest point), came back down onto it about 0.8 s
+  // after the push, and rode on at 2.5 m/s to the top. rezless throws it as high as its speed
+  // above the box takes it, as it throws an avatar off a still floor.
   it('adds the speed of a floor rising under it to a push up, and lands it back on the floor', async () => {
     const ends = await stepped(() => scene(0, keyframed(v(0, 0, 5))), s => {
       s.world.advanceTime(800)
