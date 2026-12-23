@@ -90,7 +90,7 @@ const CAUSES = {
     f.ask(REMAP)
     f.world.standAvatar(f.owner)
     f.linkset.advanceTime(0)
-    return { dialog: f.requests()[1]!, why: 'the avatar it held permissions for stood up' }
+    return { dialog: f.requests()[1]!, why: 'the avatar that last granted or denied its permissions stood up' }
   },
   'a reset': (f: Fixture) => {
     f.ask(RELEASE)
@@ -118,7 +118,7 @@ const CAUSES = {
     f.script.grantPermissions()
     f.ask(DEBIT)
     f.tell('temp')
-    return { dialog: f.requests()[1]!, why: 'the object changed owner after the dialog was raised' }
+    return { dialog: f.requests()[1]!, why: 'llAttachToAvatarTemp handed the object to another avatar after the dialog was raised' }
   },
 } satisfies Record<string, (f: Fixture) => { dialog: unknown, why: string }>
 
@@ -214,6 +214,49 @@ describe('an answer to an outdated permission dialog', () => {
     f.script.grantPermissions(undefined, dialog)
     expect(f.events()).toEqual(before)
     expect(() => f.script.grantPermissions(undefined, dialog)).toThrow('no pending permission request')
+  })
+})
+
+describe('the reason an answer gives', () => {
+  it.each(TWINS)('keeps the event that ended the wait when a stand comes after it (%s)', async twin => {
+    const f = await fixture(twin, { world: new World({ autoGrantPermissions: 'none' }) })
+    expect(f.world.sitAvatar(f.owner, f.linkset.prims[0]!)).toBe(true)
+    f.ask(REMAP)
+    f.ask(DEBIT)
+    f.script.denyPermissions(f.requests()[1])
+    f.world.standAvatar(f.owner)
+    f.linkset.advanceTime(0)
+    f.script.grantPermissions(undefined, f.requests()[0])
+    expect(f.events()).toEqual([0])
+    expect(messages()).toHaveLength(1)
+    expect(messages()[0]).toMatch(/because another of its dialogs was answered first$/)
+  })
+
+  it.each(TWINS)('keeps the event that ended the wait when a reset or a grant without a dialog comes after it (%s)', async twin => {
+    const f = await fixture(twin)
+    f.ask(REMAP)
+    f.ask(DEBIT)
+    f.script.grantPermissions(undefined, f.requests()[1])
+    expect(f.world.sitAvatar(f.owner, f.linkset.prims[0]!)).toBe(true)
+    f.ask(ANIMATION)
+    f.tell('reset')
+    f.script.grantPermissions(undefined, f.requests()[0])
+    expect(messages()).toHaveLength(1)
+    expect(messages()[0]).toMatch(/because another of its dialogs was answered first$/)
+  })
+
+  it.each(TWINS)('names the stand of a script that holds nothing without saying it held anything (%s)', async twin => {
+    const f = await fixture(twin, { world: new World({ autoGrantPermissions: 'none' }) })
+    f.ask(REMAP)
+    f.script.denyPermissions()
+    expect(f.world.sitAvatar(f.owner, f.linkset.prims[0]!)).toBe(true)
+    f.ask(DEBIT | MEDIA)
+    f.world.standAvatar(f.owner)
+    f.linkset.advanceTime(0)
+    f.script.grantPermissions(undefined, f.requests()[1])
+    expect(f.held()).toEqual([0, NULL_KEY])
+    expect(messages()).toHaveLength(1)
+    expect(messages()[0]).toMatch(/because the avatar that last granted or denied its permissions stood up$/)
   })
 })
 

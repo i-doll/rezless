@@ -742,8 +742,13 @@ export class Script {
   sitterLeft(avatar: string): void {
     if (this.state.permissions.agent.toLowerCase() !== avatar.toLowerCase()) return
     this.releaseSeat()
+    this.endWait('the avatar that last granted or denied its permissions stood up')
+  }
+
+  /** Stop waiting for a dialog. Only the event that ends a wait gives outdated dialogs their reason. */
+  private endWait(reason: string): void {
+    if (this.state.permissions.waiting) this.state.permissions.endedBy = reason
     this.state.permissions.waiting = false
-    this.state.permissions.endedBy = 'the avatar it held permissions for stood up'
   }
 
   /** What a stand leaves: no controls or camera control, and no permission key once nothing is held. */
@@ -761,7 +766,7 @@ export class Script {
     held.granted = 0
     held.agent = NULL_KEY
     held.waiting = false
-    this.outdate('the object changed owner after the dialog was raised')
+    this.outdate('llAttachToAvatarTemp handed the object to another avatar after the dialog was raised')
     for (const request of this.state.experienceRequests) request.answered = true
     this.state.controls.taken = null
     this.purgeControlEvents()
@@ -826,8 +831,8 @@ export class Script {
    * dialog in `request` does nothing, as in Second Life, unless the script
    * has asked again since: then the answer is honoured, with the old
    * dialog's bits. A dialog raised before the object went into inventory (a
-   * detach or a take) or changed owner (`llAttachToAvatarTemp` to another
-   * avatar) is never honoured again. An answer that does nothing warns;
+   * detach or a take), or before `llAttachToAvatarTemp` handed it to another
+   * avatar, is never honoured again. An answer that does nothing warns;
    * set `outdatedDialogs` to `'allow'` to silence it or `'throw'` to fail.
    * Answering a dialog twice, naming a request the script never made, or
    * answering without `request` when nothing is waiting throws.
@@ -838,14 +843,13 @@ export class Script {
     const dead = req && this.deadDialogs.get(req)
     if (!req || (req.answered && dead === undefined) || !held.requests.includes(req)) {
       throw new Error(held.requests.length
-        ? 'no pending permission request: the script is not waiting for an answer. Its requests were answered or granted automatically, or a stand, a reset, a detach, a take, a deletion or a change of owner ended the wait'
+        ? 'no pending permission request: the script is not waiting for an answer. Its requests were answered or granted automatically, or a stand, a reset, a detach, a take, a deletion or a hand-over through llAttachToAvatarTemp ended the wait'
         : 'no pending permission request')
     }
     const outdated = dead ?? (held.waiting ? undefined : held.endedBy)
     if (outdated !== undefined) return this.answerOutdated(req, outdated)
     req.answered = true
-    held.waiting = false
-    held.endedBy = 'another of its dialogs was answered first'
+    this.endWait('another of its dialogs was answered first')
     const granted = req.permissions & (permissions ?? req.permissions)
     held.granted = granted
     held.agent = req.agent
@@ -1672,8 +1676,7 @@ export class Script {
     this.state.permissions.granted = 0
     this.state.permissions.agent = NULL_KEY
     // A dialog raised before the reset stays on screen, and is honoured if the script asks again.
-    this.state.permissions.waiting = false
-    this.state.permissions.endedBy = 'the script was reset'
+    this.endWait('the script was reset')
     for (const r of this.state.experienceRequests) r.answered = true
     this.state.controls.taken = null
     for (const feature of scriptFeatures) feature.reset(this)

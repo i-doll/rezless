@@ -961,7 +961,7 @@ describe('a dialog the script has stopped waiting for', () => {
   afterEach(() => vi.restoreAllMocks())
   /** Why each warned answer did nothing, from the end of its message. */
   const why = () => warn.mock.calls.map(([message]) => String(message).replace(/^.* because /, ''))
-  const STOOD = 'the avatar it held permissions for stood up'
+  const STOOD = 'the avatar that last granted or denied its permissions stood up'
   const ANSWERED = 'another of its dialogs was answered first'
   const INVENTORY = 'the object went into inventory after the dialog was raised'
 

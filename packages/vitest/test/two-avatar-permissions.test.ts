@@ -9,9 +9,9 @@ function warnings() {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   return () => warn.mock.calls.map(([message]) => String(message).replace(/^.* because /, ''))
 }
-const STOOD = 'the avatar it held permissions for stood up'
+const STOOD = 'the avatar that last granted or denied its permissions stood up'
 const ANSWERED = 'another of its dialogs was answered first'
-const OWNER_CHANGED = 'the object changed owner after the dialog was raised'
+const OWNER_CHANGED = 'llAttachToAvatarTemp handed the object to another avatar after the dialog was raised'
 
 // https://wiki.secondlife.com/wiki/LlRequestPermissions
 // https://wiki.secondlife.com/wiki/LlTeleportAgent

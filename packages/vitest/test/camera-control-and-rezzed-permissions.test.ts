@@ -284,7 +284,7 @@ describe('requests still waiting when the sitter stands', () => {
    * The script waits for no answer, and answering each dialog still on screen does nothing but
    * warn that the wait ended because of `why`.
    */
-  const dropped = (f: Awaited<ReturnType<typeof fixture>>, why = 'the avatar it held permissions for stood up') => {
+  const dropped = (f: Awaited<ReturnType<typeof fixture>>, why = 'the avatar that last granted or denied its permissions stood up') => {
     expect(() => f.script.grantPermissions()).toThrow('no pending permission request')
     expect(() => f.script.denyPermissions()).toThrow('no pending permission request')
     const before = [f.script.global('events'), f.held()]
