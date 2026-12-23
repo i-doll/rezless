@@ -8,8 +8,8 @@ import type { Vector, WorldAvatar } from '../src/index.js'
 // AGENT_IN_AIR from its first sample, fell to the box, read "Landing" (3 m) or "Soft Landing"
 // (8 m) with no flags, then "Standing" at its standing height. Forward held during the fall
 // carried it on forward, and after "Landing" it walked on at once. Up to 0.1 m above standing
-// height (0.03, 0.05, 0.1) it never read "Falling Down" and settled onto the box; it read "Landing"
-// for a moment there, as it did after a teleport onto the box itself, which a placement isn't. Held up 3 or 8 m by
+// height (0.03, 0.05, 0.1) it never read "Falling Down" and settled onto the box. It read "Landing"
+// for a moment, as after a teleport straight onto the box, so that comes from the teleport. Held up 3 or 8 m by
 // llMoveToTarget in a worn object and let go, it fell and landed the same way. A worn object heard
 // moving_start as the fall began and moving_end once it landed. Second Life places avatars only
 // through teleports and logins: a teleport shorter than about 1 m did not happen and left the
