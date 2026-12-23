@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.24.0](https://github.com/i-doll/rezless/compare/v0.23.0...v0.24.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **vm:** An avatar on its feet now falls, or steps down, onto what is under it when the object it stands on is deleted, moved away, lowered, turned from under it, made phantom or made thinner, whether it is standing still, crouching, turning or walking. Keyframed motion now carries an avatar down and across with the object as well as up. An avatar standing or crouching in place keeps its state through a 0.5 m drop, an avatar landing from a fall falls on when its floor goes, and worn objects hear moving_start and moving_end a frame after a drop from rest starts and ends. Before, only a walking avatar fell or followed the object down, and an avatar standing still, crouching, turning or landing stayed at its height.
+
+### Features
+
+* **vm:** add World.pushAvatar to shove an avatar ([#1031](https://github.com/i-doll/rezless/issues/1031)) ([83d7994](https://github.com/i-doll/rezless/commit/83d7994e7c38b43b7f80e0f62f29546daa90c72a)), refs [#1021](https://github.com/i-doll/rezless/issues/1021)
+* **vm:** export the built-in animation names, keys and lengths ([#1028](https://github.com/i-doll/rezless/issues/1028)) ([e66acad](https://github.com/i-doll/rezless/commit/e66acad48b7dcdc00606d233f63a14fa16bc3875)), refs [#1023](https://github.com/i-doll/rezless/issues/1023)
+
+
+### Bug Fixes
+
+* **vm:** drop or carry avatars whose floor sinks or goes from under them ([#1030](https://github.com/i-doll/rezless/issues/1030)) ([0353fe4](https://github.com/i-doll/rezless/commit/0353fe401b617e665181c5dbec998957c428844c)), refs [#1022](https://github.com/i-doll/rezless/issues/1022)
+
 ## [0.23.0](https://github.com/i-doll/rezless/compare/v0.22.0...v0.23.0) (2026-12-22)
 
 
