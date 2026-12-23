@@ -708,6 +708,17 @@ numeric parameter IDs to values in `[0, 1]`; unset supported parameters read 0.
 Size defaults to `<0.45, 0.6, 1.9>`, flags to 0, and shared language to empty.
 Display name defaults to `name`, then `username`.
 
+An avatar stands with its centre 0.975 m above the ground or the top of a solid
+object, so over ground at 22 place it at z 22.975. By default rezless keeps the
+position a test gives an avatar, even in the air, and the avatar walks along at
+that height. Create the world with `new World({ placedAvatarsFall: true })` to
+have an avatar on its feet fall from where `addAvatar` or a set `position` puts
+it, as a teleported avatar does in Second Life. The fall starts one frame (22
+ms) after the placement, so the position reads as set until the test advances
+the clock that far. It lands on the terrain or a solid object below, and one
+placed up to 0.1 m above its floor settles onto it. An avatar that flies or sits
+keeps its place.
+
 Avatars in rezless wear no attached prims, so an SLua script that sleeps and then
 stands its sitter with `llUnSit`, `llBreakLink` or `llBreakAllLinks` goes on in
 the same frame, and a link message it sends next runs before `changed`. In

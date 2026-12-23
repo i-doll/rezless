@@ -119,6 +119,8 @@ const AT_REST_STRIDING_AFTER_MS = 350
 const FALLING_DOWN_AFTER_MS = 550
 const FALL_AIR_SPEED = 14.4
 const FALL_AIR_TAU = 3.7
+/** How far above its floor an avatar a test places settles onto it; higher up, it falls. */
+const SETTLES_WITHIN = 0.1
 /** A walk-off fall below SOFT_LANDING_SPEED lands "Landing" for a moment, then "Walking" at rest a moment more. */
 const TOUCH_DOWN_MS = 60
 const LANDED_MS = 100
@@ -1357,13 +1359,69 @@ export function flyingChanged(world: World, avatar: WorldAvatar, flying: boolean
       avatar.position.z > world.floorHeight(avatar.region, avatar.position) + 0.05
     if (motion.phase !== 'fly' && motion.phase !== 'takeOff' && !hovering) return
     world.cancelLanding(avatar)
-    enter(world, motion, 'fall')
-    motion.floor = null
-    motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: Math.min(0, motion.velocity.z) }
-    setFlags(avatar, AGENT_IN_AIR, 0)
-    setState(world, avatar, 'Falling Down')
+    startFall(world, avatar, motion, 0)
   }
   startTicking(world, avatar, motion)
+}
+
+/** Fall from where the avatar is, reading "Falling Down" from the start. */
+function startFall(world: World, avatar: WorldAvatar, motion: Motion, off: number) {
+  enter(world, motion, 'fall')
+  motion.floor = null
+  motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: Math.min(0, motion.velocity.z) }
+  setFlags(avatar, AGENT_IN_AIR, off)
+  setState(world, avatar, 'Falling Down')
+}
+
+const placings = new WeakMap<WorldAvatar, () => void>()
+
+/**
+ * What a placement does to the avatar a frame on: nothing, for one that sits, flies, is in the air
+ * or started a landing since; stand it where it is, on or below its floor; settle it onto a floor
+ * up to SETTLES_WITHIN below; or drop it from further up.
+ */
+function placement(world: World, avatar: WorldAvatar, during: object | undefined) {
+  if (world.landingOf(avatar) !== during || avatar.info & (AGENT_SITTING | AGENT_FLYING)) return 'keep'
+  const motion = motionOf(avatar, world.clock.now)
+  if (!onItsFeet({ ...avatar, info: during ? avatar.info & ~AGENT_IN_AIR : avatar.info }, motion)) return 'keep'
+  const p = avatar.position
+  const floor = world.floorHeight(avatar.region, p)
+  return p.z <= floor ? 'stand' : p.z - floor <= SETTLES_WITHIN + 1e-9 ? 'settle' : 'fall'
+}
+
+/**
+ * A test put the avatar where it is. A frame later, so not before the test advances the clock, an
+ * avatar on its feet more than SETTLES_WITHIN above its floor falls from there, as one whose flight
+ * stops in the air does, and one closer settles onto the floor. A placement ends the landing it
+ * interrupts; a landing that starts with it, as a logon's does, plays out instead. Whether the
+ * avatar will fall, as things stand now.
+ */
+export function placeAvatar(world: World, avatar: WorldAvatar) {
+  placings.get(avatar)?.()
+  const during = world.landingOf(avatar)
+  placings.set(avatar, world.clock.scheduleTask(presence(world, avatar), world.clock.now + FRAME_MS, () => {
+    placings.delete(avatar)
+    const what = placement(world, avatar, during)
+    if (what === 'keep') return
+    if (during) {
+      world.cancelLanding(avatar)
+      setFlags(avatar, 0, AGENT_IN_AIR | AGENT_WALKING)
+      setState(world, avatar, 'Standing')
+    }
+    const motion = motionOf(avatar, world.clock.now)
+    // A step up or a push out of a floor belongs to where the avatar was.
+    motion.lift = 0
+    motion.lag = 0
+    const p = avatar.position
+    if (what === 'settle') moveWearerQuietly(() => { avatar.position = { ...p, z: world.floorHeight(avatar.region, p) } })
+    if (what !== 'fall') return
+    motion.fellOff = false
+    // Worn objects hear a frame after it sets off and a frame after it lands, as from a floor that drops away.
+    if (!motion.moving && !motion.announced) motion.sank = true
+    startFall(world, avatar, motion, AGENT_WALKING | AGENT_CROUCHING)
+    startTicking(world, avatar, motion)
+  }))
+  return placement(world, avatar, during) === 'fall'
 }
 
 /** A push's speed across now. */
