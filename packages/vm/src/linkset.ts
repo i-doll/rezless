@@ -661,6 +661,7 @@ export class Linkset {
     for (const avatar of this.world?.avatars ?? []) {
       if (avatar.sittingOn?.linkset === this) this.world!.dropFromRemovedSeat(avatar)
     }
+    if (this.prims[0]) this.world?.primMoving(this.prims[0])
     this.dead = true
     stopAnimationsFrom(this)
     for (const script of this.allScripts()) {

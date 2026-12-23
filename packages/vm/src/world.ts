@@ -456,7 +456,7 @@ export class World {
 
   #watching: (() => void) | null = null
 
-  /** @internal A prim in this world is about to move or change size: follow the avatars it may carry once it has. */
+  /** @internal A prim in this world is about to move, change size or go: follow the avatars it may carry once it has. */
   primMoving(prim: Prim): void {
     let near = false
     for (const avatar of this.avatars) near = noteFloor(this, avatar, prim) || near
@@ -831,6 +831,14 @@ export class World {
     if (!hit || hit.position.z + STANDING_OFFSET <= terrain) return { z: terrain, normal: null, prims: [] }
     const prims = hits.filter(h => Math.abs(h.position.z - hit.position.z) < 1e-3).map(h => h.key)
     return { z: hit.position.z + STANDING_OFFSET, normal: hit.normal, prims }
+  }
+
+  /** @internal The keys of the solid prims straight below an avatar at `position`, from above the height `above` it stands at down to the terrain. */
+  primsBeneath(region: string, position: Vector, above: number): Set<string> {
+    const below = this.standingHeight(region, position) - STANDING_OFFSET
+    const hits = castRayBoxes(this.linksets.filter(l => l.region === region), this.objects.filter(o => o.region === region),
+      { x: position.x, y: position.y, z: above + 1 }, { x: position.x, y: position.y, z: below }, { rejectTypes: 1, detectPhantom: false })
+    return new Set(hits.map(h => h.key))
   }
 
   /** @internal The avatar's llGetAnimation state in its region, if one is recorded. */

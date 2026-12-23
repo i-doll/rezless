@@ -440,7 +440,12 @@ export class KeyframedMotion {
   playing = true
   /** The vertical speed of the stretch the motion last placed the prim on, in m/s, and when. */
   rising = 0
+  /** The horizontal velocity of that stretch, in m/s. */
+  across = { x: 0, y: 0 }
   placedAt = -Infinity
+  /** How far the motion has moved the prim in all, leaving out moves made to it by other means. */
+  carried: Vector = { x: 0, y: 0, z: 0 }
+  private placed: Vector | undefined
   /** How many times the motion was stopped. */
   stops = 0
   private completed = false
@@ -542,6 +547,7 @@ export class KeyframedMotion {
     const all=(segments: Segment[])=>segments.map(s=>({...s,from:move(s.from),to:move(s.to)}))
     this.segments=all(this.segments)
     this.held=move(this.held)
+    if (this.placed) this.placed=addVec(this.placed,delta)
     if (this.restored) this.restored.segments=all(this.restored.segments)
     if (this.repeating && this.playing) {
       // In-world: a loop that crossed went on from where its cycle ended, not from its first start.
@@ -612,8 +618,13 @@ export class KeyframedMotion {
       if (elapsed>s.duration && i<segments.length-1) { elapsed-=s.duration;continue }
       const t=Math.min(1,elapsed/s.duration)
       this.rising=(s.to.position.z-s.from.position.z)/s.duration*1000
+      this.across={ x:(s.to.position.x-s.from.position.x)/s.duration*1000,y:(s.to.position.y-s.from.position.y)/s.duration*1000 }
       this.placedAt=now
-      this.prim.params.position=approach(s.from.position,s.to.position,t)
+      // Travel counts from where the prim was first placed, and only once its move has been seen.
+      const next=approach(s.from.position,s.to.position,t), was=this.placed ?? { ...this.prim.params.position }
+      this.prim.params.position=next
+      this.carried={ x:this.carried.x+next.x-was.x,y:this.carried.y+next.y-was.y,z:this.carried.z+next.z-was.z }
+      this.placed=next
       this.prim.params.rotation=interpolate(s.from.rotation,s.to.rotation,t)
       // The end can come before the wake for an edge passed in its last moment.
       if (ended && this.prim.linkset?.prims[0]===this.prim) this.prim.linkset.rootPlaced()
@@ -650,6 +661,8 @@ export class KeyframedMotion {
         this.restored.segments=this.shift(this.restored.segments,this.held)
         delete this.restored.anchor
       } else this.segments=this.shift(this.segments,this.held)
+      // Its travel counts on from where it resumes, leaving out any move made while it was paused.
+      this.placed={ ...this.prim.params.position }
       this.startedAt=this.clock.now
       this.playing=true
       this.observe()
