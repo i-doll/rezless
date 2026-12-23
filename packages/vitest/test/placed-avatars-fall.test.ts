@@ -191,7 +191,7 @@ default {
     expect(avatar.position.z).toBeCloseTo(GROUND + STAND, 5)
   })
 
-  it.each([0, 0.03, 0.05, 0.08])('settles an avatar placed %f m above its standing height onto the floor without a fall', (above) => {
+  it.each([0, 0.03, 0.05, 0.08, 0.1])('settles an avatar placed %f m above its standing height onto the floor without a fall', (above) => {
     const { world, avatar } = scene(true, v(100, 100, GROUND + STAND + above))
     expect(states(world, avatar, 2000)).toEqual(['Standing'])
     expect(avatar.position.z).toBeCloseTo(GROUND + STAND, 6)
@@ -216,6 +216,21 @@ default {
     expect(avatar.info & AGENT_IN_AIR).toBe(AGENT_IN_AIR)
     expect(states(world, avatar, 3000)).toEqual(['Falling Down', 'Landing', 'Standing'])
     expect(avatar.position.z).toBeCloseTo(GROUND + STAND, 6)
+    expect(avatar.info).toBe(0)
+  })
+
+  it('drops an avatar placed in the air while it lands from walking off an edge as one added there', async () => {
+    const { world, avatar } = scene(true, v(100, 100, 25 + STAND))
+    await box(world, 25)
+    world.advanceTime(500)
+    world.holdKeys(avatar, ['forward'])
+    for (let t = 0; t < 5000 && state(world, avatar) !== 'Falling Down'; t += 22) world.advanceTime(22)
+    world.releaseKeys(avatar)
+    for (let t = 0; t < 5000 && state(world, avatar) === 'Falling Down'; t += 22) world.advanceTime(22)
+    expect(state(world, avatar)).toBe('Landing')
+    avatar.position = v(150, 150, GROUND + 3)
+    world.advanceTime(22)
+    expect(states(world, avatar, 3000)).toEqual(['Falling Down', 'Landing', 'Standing'])
     expect(avatar.info).toBe(0)
   })
 

@@ -1400,10 +1400,11 @@ export function placeAvatar(world: World, avatar: WorldAvatar) {
     const p = avatar.position
     const floor = world.floorHeight(avatar.region, p)
     if (p.z <= floor) return
-    if (p.z - floor <= SETTLES_WITHIN) {
+    if (p.z - floor <= SETTLES_WITHIN + 1e-9) {
       moveWearerQuietly(() => { avatar.position = { ...p, z: floor } })
       return
     }
+    motion.fellOff = false
     startFall(world, avatar, motion, AGENT_WALKING | AGENT_CROUCHING)
     startTicking(world, avatar, motion)
   }))
