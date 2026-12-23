@@ -262,7 +262,7 @@ function paragraph(par) {
 export function sanitise(input) {
   const problems = []
   const text = input.replace(/\r\n?/g, '\n').normalize('NFKC').replace(INVISIBLE, '')
-  if (/\\`/.test(text)) problems.push('escaped backtick')
+  if (/\\`/.test(text)) problems.push('escaped-backtick')
   const out = []
   let block = []
   let fence = null
@@ -292,10 +292,10 @@ export function sanitise(input) {
     block.push(line)
   }
   flush()
-  if (fence) problems.push('unclosed fence')
+  if (fence) problems.push('unclosed-fence')
   const refs = new Set([...text.matchAll(/(?<!&)#(\d+)|\bGH-(\d+)|\/(?:issues|pull|discussions)\/(\d+)/gi)].map((m) => m[1] ?? m[2] ?? m[3]))
   if (refs.size > MAX_ISSUE_REFS) problems.push('references')
-  return { text: out.join('\n'), ok: problems.length === 0 }
+  return { text: out.join('\n'), ok: problems.length === 0, problems: [...new Set(problems)] }
 }
 
 const TOKEN_LIKE = [
@@ -344,20 +344,56 @@ export function checkText(text, blockList) {
 export function buildComment(result) {
   const body = sanitise(result.comment.trim())
   const parts = [HEADER, '', body.text]
-  let ok = body.ok
+  const problems = [...body.problems]
   const checked = (result.checked ?? []).map((c) => c.replace(/\s+/g, ' ').trim()).filter(Boolean)
   if (checked.length) {
     const list = sanitise(checked.map((c) => `- ${c}`).join('\n'))
-    ok &&= list.ok
+    problems.push(...list.problems)
     parts.push('', '<details><summary>What this is based on</summary>', '', list.text, '', '</details>')
   }
   const comment = parts.join('\n')
-  return { comment, ok: ok && comment.length <= MAX_COMMENT }
+  if (comment.length > MAX_COMMENT) problems.push('length')
+  const unique = [...new Set(problems)]
+  return { comment, ok: unique.length === 0, problems: unique }
 }
 
-/** What to do when the answer can't be posted: set ready-for-human and say only that. */
-export function planWithheld({ current, mode }) {
-  return { action: 'labels-only', ...planLabels({ current, mode, blocked: true }), log: PERSON_HAS_TO_LOOK }
+/**
+ * Why an answer was withheld, in fixed words. Nothing here quotes the answer, says where in it the
+ * problem is, or which pattern matched; the text check has one reason for all it covers.
+ */
+export const WITHHELD_REASONS = {
+  'link': 'a link that is not allowed',
+  'fence': 'a code block that is indented or inside a list or quote',
+  'unclosed-fence': 'a code block that is not closed',
+  'escaped-backtick': 'an escaped backtick',
+  'references': 'too many issue references',
+  'length': 'the comment is too long',
+  'text-check': 'the text check',
+  'stopped': 'Claude was stopped by a limit before it corrected the answer',
+}
+/** Reasons Claude may be told about and asked to correct once. Never the text check. */
+export const CORRECTABLE = ['link', 'fence', 'unclosed-fence', 'escaped-backtick', 'references', 'length']
+
+/** The reasons as words, from known codes only. */
+export function reasonWords(reasons) {
+  return (reasons ?? []).filter((r) => Object.hasOwn(WITHHELD_REASONS, r)).map((r) => WITHHELD_REASONS[r]).join('; ')
+}
+
+/** Whether a withheld plan may go back to Claude once: only formatting problems, and some. */
+export function correctable(p) {
+  return p.action === 'labels-only' && p.reasons?.length > 0 && p.reasons.every((r) => CORRECTABLE.includes(r))
+}
+
+/** The one message that asks Claude to correct its answer: fixed words and the reasons only. */
+export function correctionRequest(reasons) {
+  return `Your answer can't be posted as it is, because it has ${reasonWords(reasons)}. Follow the rules for the comment, correct that, and give the whole answer again with the same tool. Change nothing else.`
+}
+
+/** What to do when the answer can't be posted: set ready-for-human and say only that, and why. */
+export function planWithheld({ current, mode, reasons = [] }) {
+  const known = reasons.filter((r) => Object.hasOwn(WITHHELD_REASONS, r))
+  const why = reasonWords(known)
+  return { action: 'labels-only', ...planLabels({ current, mode, blocked: true }), log: why ? `${PERSON_HAS_TO_LOOK} Why: ${why}.` : PERSON_HAS_TO_LOOK, reasons: known }
 }
 
 /**
@@ -374,7 +410,8 @@ export function plan({ schema, raw, current, mode, blockList }) {
   const forms = [[parsed.result.comment, ...parsed.result.checked].join('\n'), built.comment, JSON.stringify(parsed.result)]
   const verdicts = forms.map((text) => checkText(text, blockList))
   if (verdicts.includes('no-list')) return { action: 'nothing', add: [], remove: [], log: NO_BLOCK_LIST, failed: true }
-  if (verdicts.includes('blocked') || !built.ok) return planWithheld({ current, mode })
+  if (verdicts.includes('blocked')) return planWithheld({ current, mode, reasons: ['text-check'] })
+  if (!built.ok) return planWithheld({ current, mode, reasons: built.problems })
   const labels = planLabels({ result: parsed.result, current, mode, blocked: false })
   return { action: 'post', comment: built.comment, ...labels, log: 'Posting the triage comment.', result: parsed.result }
 }
@@ -386,7 +423,7 @@ export const REPRO_TOOL = 'mcp__triage__run_reproduction'
 /**
  * The Claude CLI arguments for the investigation: a strict allow list with no shell, no settings,
  * hooks, CLAUDE.md, MCP servers or skills from the checkout, and the spending and turn caps.
- * The prompt goes in on stdin and the session comes out as JSON lines.
+ * The prompt goes in on stdin as a JSON message, and the session comes out as JSON lines.
  */
 export function claudeArgs({ workspace, mcpConfig, model, budgetUsd, maxTurns = 80, schema }) {
   if (!/^\/[\w./-]+$/.test(workspace) || !/^\/[\w./-]+$/.test(mcpConfig)) throw new Error('paths must be absolute and plain')
@@ -411,6 +448,7 @@ export function claudeArgs({ workspace, mcpConfig, model, budgetUsd, maxTurns = 
     '--strict-mcp-config',
     '--disable-slash-commands',
     '--no-session-persistence',
+    '--input-format', 'stream-json',
     '--output-format', 'stream-json',
     '--verbose',
     '--json-schema', JSON.stringify(schema),
@@ -430,18 +468,22 @@ export function parseTranscript(text) {
 
 /** The structured answer of a session that finished well, as JSON text, or '' if there is none. */
 export function finalAnswer(messages) {
-  const r = messages.findLast((m) => m?.type === 'result')
-  return r?.subtype === 'success' && !r.is_error && r.structured_output ? JSON.stringify(r.structured_output) : ''
+  const r = messages.findLast((m) => m?.type === 'result' && m.subtype === 'success' && !m.is_error && m.structured_output)
+  return r ? JSON.stringify(r.structured_output) : ''
 }
 
 /** What the public log may say about a session: how it ended, its cost and its length. */
 export function summarise(text) {
-  const r = parseTranscript(text).findLast((m) => m?.type === 'result')
+  const results = parseTranscript(text).filter((m) => m?.type === 'result')
+  const r = results.at(-1)
   if (!r) return { text: 'no result' }
+  // Cost is the session's total; turns, time and refusals are counted per answer.
+  const sum = (f) => results.reduce((n, m) => n + (Number(f(m)) || 0), 0)
   const subtype = /^[a-z_]{1,40}$/.test(r.subtype) ? r.subtype : 'unknown'
   const cost = Number(r.total_cost_usd) || 0
-  const turns = Number(r.num_turns) || 0
-  const minutes = (Number(r.duration_ms) || 0) / 60_000
-  const refused = Array.isArray(r.permission_denials) ? r.permission_denials.length : 0
-  return { text: `${subtype}${r.is_error ? ' (error)' : ''}, $${cost.toFixed(2)}, ${turns} turns, ${minutes.toFixed(1)} min, ${refused} refused tool calls` }
+  const turns = sum((m) => m.num_turns)
+  const minutes = sum((m) => m.duration_ms) / 60_000
+  const refused = sum((m) => (Array.isArray(m.permission_denials) ? m.permission_denials.length : 0))
+  const answers = results.length > 1 ? `, ${results.length} answers` : ''
+  return { text: `${subtype}${r.is_error ? ' (error)' : ''}, $${cost.toFixed(2)}, ${turns} turns, ${minutes.toFixed(1)} min, ${refused} refused tool calls${answers}` }
 }

@@ -14,6 +14,8 @@ name: Issue triage
 # prompt or a `run:` script. The only command Claude can run is the reproduction
 # container (.github/triage/repro.sh), which has no network and no credentials.
 # Claude runs as the pinned CLI in .github/triage/client, started by run-claude.mjs.
+# When an answer is withheld, the log and job summary say why in fixed words. An answer
+# withheld only for its formatting goes back to Claude once, within the same limits.
 on:
   issues:
     types: [opened, labeled]
@@ -130,6 +132,7 @@ jobs:
     outputs:
       verdict: ${{ steps.vet.outputs.verdict }}
       result: ${{ steps.vet.outputs.result }}
+      reason: ${{ steps.vet.outputs.reason }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -179,6 +182,9 @@ jobs:
           ANTHROPIC_ORGANIZATION_ID: 2a646f50-8ab3-405b-89b6-4faef0732d71
           ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01BbLSxYQkSoEY9aToiAT9yN
           ANTHROPIC_WORKSPACE_ID: wrkspc_01SCsJd1EFGsugcpprbFjmZs
+          # To tell a formatting slip, which Claude may correct once, from blocked text, which
+          # it never hears about. The client gets an environment of its own without it.
+          TRIAGE_BLOCKED_TEXT: ${{ secrets.TRIAGE_BLOCKED_TEXT }}
         run: node "$RUNNER_TEMP/triage-tools/run-claude.mjs"
 
       # The raw answer stays in this job: a step's env is printed in the public log, so the
@@ -187,6 +193,7 @@ jobs:
         id: vet
         env:
           TRIAGE_TRANSCRIPT: ${{ steps.claude.outputs.transcript }}
+          TRIAGE_CORRECTED: ${{ steps.claude.outputs.corrected }}
           TRIAGE_BLOCKED_TEXT: ${{ secrets.TRIAGE_BLOCKED_TEXT }}
         run: node "$RUNNER_TEMP/triage-tools/vet.mjs"
 
@@ -224,5 +231,6 @@ jobs:
           TRIAGE_MODE: ${{ needs.gate.outputs.mode }}
           TRIAGE_VERDICT: ${{ needs.investigate.outputs.verdict }}
           TRIAGE_RESULT: ${{ needs.investigate.outputs.result }}
+          TRIAGE_REASON: ${{ needs.investigate.outputs.reason }}
           TRIAGE_BLOCKED_TEXT: ${{ secrets.TRIAGE_BLOCKED_TEXT }}
         run: node .github/triage/post.mjs

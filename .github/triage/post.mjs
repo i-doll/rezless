@@ -15,7 +15,7 @@ const schema = JSON.parse(readFileSync(new URL('schema.json', import.meta.url), 
 const issue = await api(`/repos/${repo()}/issues/${number}`)
 const current = issue.labels
 let result
-if (verdict === 'blocked') result = planWithheld({ current, mode })
+if (verdict === 'blocked') result = planWithheld({ current, mode, reasons: String(process.env.TRIAGE_REASON ?? '').split(',') })
 else if (verdict === 'post') result = plan({ schema, raw: process.env.TRIAGE_RESULT ?? '', current, mode, blockList: process.env.TRIAGE_BLOCKED_TEXT })
 else throw new Error('TRIAGE_VERDICT is not set')
 

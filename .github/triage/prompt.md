@@ -41,8 +41,8 @@ rezless's tests pin measured Second Life behaviour with comments that start `// 
 - If you ran a reproduction, say what it showed. If you could not reproduce the problem, say so.
 - Recommend to users only API that the public docs or the package exports show. Check that before you name a function, option or type for users: something marked `@internal`, or missing from the docs and exports, is not for them.
 - Don't mention people with `@`. Put LSL and RLV `@commands` and `@scope/package` names in backticks. Don't add images, HTML or HTML entities.
-- Link only to this repository (`https://github.com/i-doll/rezless/...` or `#<number>`) and to the Second Life and Luau documentation. Never link to other GitHub repositories. Write each link as a bare URL: square brackets, and with them markdown link syntax and task-list boxes, are shown as plain text.
-- Put code in fenced blocks that start at the beginning of a line, not inside a list or a quote, and close every block. Keep each inline `code` span on one line, and use no tables.
+- Link only to this repository (`https://github.com/i-doll/rezless/...` or `#<number>`) and to the Second Life and Luau documentation. Never link to other GitHub repositories, and refer to at most 15 issues. Write each link as a bare URL: square brackets, and with them markdown link syntax and task-list boxes, are shown as plain text.
+- Put code in fenced blocks that start at the beginning of a line, not inside a list or a quote, and close every block. Keep each inline `code` span on one line, don't escape a backtick with a backslash, and use no tables.
 - Don't include the AI notice; it is added for you.
 - Be brief and plain. No greetings, no praise, no filler.
 

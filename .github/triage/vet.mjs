@@ -2,18 +2,22 @@
 // file, so the raw answer never leaves this job: the post job gets the answer only when it may
 // be posted, and otherwise only the word "blocked".
 import { readFileSync } from 'node:fs'
-import { setOutput } from './github.mjs'
-import { NO_BLOCK_LIST, PERSON_HAS_TO_LOOK, finalAnswer, parseTranscript, plan } from './lib.mjs'
+import { setOutput, summary } from './github.mjs'
+import { NO_BLOCK_LIST, finalAnswer, parseTranscript, plan, planWithheld } from './lib.mjs'
 
 const schema = JSON.parse(readFileSync(new URL('schema.json', import.meta.url), 'utf8'))
-let raw = ''
+let messages = []
 try {
-  raw = finalAnswer(parseTranscript(readFileSync(process.env.TRIAGE_TRANSCRIPT, 'utf8')))
+  messages = parseTranscript(readFileSync(process.env.TRIAGE_TRANSCRIPT, 'utf8'))
 } catch {
-  raw = ''
+  messages = []
 }
-
-const p = plan({ schema, raw, current: [], mode: 'retriage', blockList: process.env.TRIAGE_BLOCKED_TEXT })
+const second = messages.filter((m) => m?.type === 'result')[1]
+// Claude was asked to correct an answer that was already withheld, and no corrected answer came.
+const unanswered = process.env.TRIAGE_CORRECTED === 'true' && !finalAnswer([second])
+const p = unanswered
+  ? planWithheld({ current: [], mode: 'retriage', reasons: ['stopped'] })
+  : plan({ schema, raw: finalAnswer(messages), current: [], mode: 'retriage', blockList: process.env.TRIAGE_BLOCKED_TEXT })
 if (p.failed) {
   console.log(p.log === NO_BLOCK_LIST ? NO_BLOCK_LIST : 'Nothing was posted: the answer was missing or malformed.')
   process.exit(1)
@@ -23,6 +27,9 @@ if (p.action === 'post') {
   setOutput('verdict', 'post')
   setOutput('result', JSON.stringify(p.result))
 } else {
-  console.log(PERSON_HAS_TO_LOOK)
+  // p.log names the reasons in fixed words only.
+  console.log(p.log)
+  summary(p.log)
   setOutput('verdict', 'blocked')
+  setOutput('reason', p.reasons.join(','))
 }

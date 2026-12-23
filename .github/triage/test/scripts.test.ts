@@ -5,6 +5,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { correctionRequest } from '../lib.mjs'
 import type { AddressInfo } from 'node:net'
 
 const script = (name: string) => fileURLToPath(new URL(`../${name}`, import.meta.url))
@@ -25,7 +26,9 @@ beforeAll(async () => {
       const url = req.url ?? ''
       calls.push({ method: req.method ?? '', url, body: data ? JSON.parse(data) : undefined })
       res.setHeader('content-type', 'application/json')
-      if (req.method === 'GET' && url.startsWith('/repos/o/r/labels')) {
+      if (req.method === 'GET' && url.startsWith('/oidc')) {
+        res.end(JSON.stringify({ value: 'fake-jwt' }))
+      } else if (req.method === 'GET' && url.startsWith('/repos/o/r/labels')) {
         res.end(JSON.stringify(['bug', 'enhancement', 'documentation', 'needs-triage', 'needs-info', 'ready-for-agent', 'ready-for-human', 'in-world'].map((name) => ({ name }))))
       } else if (req.method === 'GET' && url.startsWith('/repos/o/r/issues?creator=')) {
         res.end(JSON.stringify(authorIssues))
@@ -133,6 +136,15 @@ describe('post.mjs', () => {
     expect(r.code).toBe(0)
     expect(writes(r.calls).map((c) => `${c.method} ${c.url}`)).toEqual(['POST /repos/o/r/issues/7/labels', 'DELETE /repos/o/r/issues/7/labels/needs-info'])
     expect(writes(r.calls)[0].body).toEqual({ labels: ['ready-for-human'] })
+  })
+
+  it('says why the answer was withheld, naming only reasons it knows', async () => {
+    issueLabels = ['bug', 'needs-triage']
+    const r = await run('post.mjs', env({ TRIAGE_VERDICT: 'blocked', TRIAGE_RESULT: '', TRIAGE_REASON: 'unclosed-fence,from outside' }))
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('Nothing was posted: a person has to look at this issue. Why: a code block that is not closed.')
+    expect(r.summary).toContain('Why: a code block that is not closed.')
+    expect(r.stdout + r.summary).not.toContain('from outside')
   })
 
   it('refuses to run without the investigation\'s verdict', async () => {
@@ -266,8 +278,9 @@ describe('vet.mjs', () => {
   it('passes on only the word blocked for blocked text, and prints nothing of it', async () => {
     const r = await vet(done(JSON.parse(answer)), 'two options')
     expect(r.code).toBe(0)
-    expect(r.output).toBe('verdict=blocked\n')
-    expect(r.stdout + r.stderr).not.toMatch(/two options|someone/i)
+    expect(r.output).toBe('verdict=blocked\nreason=text-check\n')
+    expect(r.stdout + r.stderr + r.summary).not.toMatch(/two options|someone/i)
+    expect(r.summary).toBe('Nothing was posted: a person has to look at this issue. Why: the text check.\n')
   })
 
   it('fails on a missing, failed or malformed answer without echoing it', async () => {
@@ -445,6 +458,104 @@ describe('unpack.sh', () => {
         expect(existsSync(join(ws, where, 'npm-shrinkwrap.json')), `${target} -> ${where}`).toBe(false)
       }
     }
+  })
+})
+
+describe('run-claude.mjs', () => {
+  const answerWith = (comment: string) => ({ ...JSON.parse(answer), comment: `ANSWER-TEXT ${comment}` })
+  // A stand-in for the CLI: one scripted answer for each message it is sent.
+  const session = async (answers: { so: unknown; turns?: number; delay?: number; subtype?: string }[], blockList = 'zzz-never', minutes = '1') => {
+    const temp = mkdtempSync(join(tmpdir(), 'triage-run-'))
+    const workspace = mkdtempSync(join(tmpdir(), 'triage-ws-'))
+    const prepared = await run('prepare.mjs', { GITHUB_WORKSPACE: workspace, RUNNER_TEMP: temp, TRIAGE_IMAGE: 'node:26-slim', TRIAGE_MODEL: 'claude-opus-5-6', TRIAGE_BUDGET_USD: '3' })
+    expect(prepared.code, prepared.stdout + prepared.stderr).toBe(0)
+    const seen = join(temp, 'seen.jsonl')
+    const fake = join(temp, 'fake-claude')
+    writeFileSync(fake, `#!${process.execPath}
+const { appendFileSync } = require('node:fs')
+const answers = ${JSON.stringify(answers)}
+let n = 0
+let pending = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (d) => {
+  pending += d
+  let i
+  while ((i = pending.indexOf('\\n')) >= 0) {
+    const m = JSON.parse(pending.slice(0, i))
+    pending = pending.slice(i + 1)
+    appendFileSync(${JSON.stringify(seen)}, JSON.stringify(m.message.content) + '\\n')
+    const a = answers[n++]
+    const k = n
+    setTimeout(() => {
+      for (let t = 0; t < (a.turns ?? 1); t++) console.log(JSON.stringify({ type: 'assistant', message: { id: 'm' + k + '-' + t } }))
+      const ok = !a.subtype
+      console.log(JSON.stringify({ type: 'result', subtype: a.subtype ?? 'success', is_error: !ok, num_turns: a.turns ?? 1, total_cost_usd: 0.1 * k, duration_ms: 1000, structured_output: ok ? a.so : undefined }))
+    }, a.delay ?? 0)
+  }
+})
+`, { mode: 0o755 })
+    const r = await run('run-claude.mjs', {
+      RUNNER_TEMP: temp, GITHUB_WORKSPACE: workspace, TRIAGE_CLAUDE: fake, TRIAGE_MINUTES: minutes, TRIAGE_BLOCKED_TEXT: blockList,
+      ACTIONS_ID_TOKEN_REQUEST_URL: `${api}/oidc?x=1`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'request-token',
+    })
+    const messages = existsSync(seen) ? readFileSync(seen, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string) : []
+    const corrected = /^corrected=(.*)$/m.exec(r.output)?.[1] ?? ''
+    const checked = await run('vet.mjs', { TRIAGE_TRANSCRIPT: join(temp, 'triage-session.jsonl'), TRIAGE_BLOCKED_TEXT: blockList, TRIAGE_CORRECTED: corrected })
+    const results = readFileSync(join(temp, 'triage-session.jsonl'), 'utf8').split('\n').filter((l) => l.includes('"type":"result"')).length
+    const shown = [r.stdout, r.stderr, r.output, r.summary, checked.stdout, checked.stderr, checked.summary].join('\n')
+    return { r, messages, checked, shown, results }
+  }
+
+  it('asks once, in fixed words, to correct a formatting slip, and posts the corrected answer', async () => {
+    const { r, messages, checked, shown } = await session([{ so: answerWith('see https://evil.example/x') }, { so: answerWith('fixed') }])
+    expect(r.code).toBe(0)
+    expect(messages).toHaveLength(2)
+    expect(messages[1]).toBe(correctionRequest(['link']))
+    expect(r.stdout).toContain('Claude was asked to correct it once')
+    expect(checked.output).toMatch(/^verdict=post\n/)
+    expect(JSON.parse(checked.output.split('result=')[1]).comment).toBe('ANSWER-TEXT fixed')
+    expect(shown.replace(/^result=.*$/m, '')).not.toContain('ANSWER-TEXT')
+  })
+
+  it('withholds a second answer that still has a problem, with its reason, and asks no more', async () => {
+    const { messages, checked, shown } = await session([{ so: answerWith('see https://evil.example/x') }, { so: answerWith('- ```\n  x\n  ```') }, { so: answerWith('fixed') }])
+    expect(messages).toHaveLength(2)
+    expect(checked.output).toBe('verdict=blocked\nreason=fence\n')
+    expect(checked.summary).toBe('Nothing was posted: a person has to look at this issue. Why: a code block that is indented or inside a list or quote.\n')
+    expect(shown).not.toContain('ANSWER-TEXT')
+  })
+
+  it('never sends blocked text back, even with a formatting slip, and never says it was blocked', async () => {
+    const { messages, checked, shown } = await session([{ so: answerWith('purple walrus https://evil.example/x') }, { so: answerWith('fixed') }], 'purple walrus')
+    expect(messages).toHaveLength(1)
+    expect(checked.output).toBe('verdict=blocked\nreason=text-check\n')
+    expect(shown).not.toMatch(/ANSWER-TEXT|walrus|evil\.example/)
+  })
+
+  it('keeps the turn cap over both answers', async () => {
+    const used = await session([{ so: answerWith('see https://evil.example/x'), turns: 80 }, { so: answerWith('fixed') }])
+    expect(used.messages).toHaveLength(1)
+    expect(used.checked.output).toBe('verdict=blocked\nreason=link\n')
+    const over = await session([{ so: answerWith('see https://evil.example/x'), turns: 79 }, { so: answerWith('fixed'), turns: 5 }])
+    expect(over.messages).toHaveLength(2)
+    expect(over.r.stdout).toContain('killed by SIGTERM')
+    expect(over.results).toBe(1)
+    expect(over.checked.output).toBe('verdict=blocked\nreason=stopped\n')
+  })
+
+  it('keeps the time limit over both answers, and keeps nothing sent after it', async () => {
+    const late = await session([{ so: answerWith('see https://evil.example/x') }, { so: answerWith('fixed'), delay: 5000 }], 'zzz-never', '0.03')
+    expect(late.messages).toHaveLength(2)
+    expect(late.r.stdout).toContain('killed by SIGTERM')
+    expect(late.results).toBe(1)
+    expect(late.checked.output).toBe('verdict=blocked\nreason=stopped\n')
+    expect(late.checked.summary).toBe('Nothing was posted: a person has to look at this issue. Why: Claude was stopped by a limit before it corrected the answer.\n')
+  })
+
+  it('withholds the answer as stopped when the corrected answer ends in an error, such as the spending cap', async () => {
+    const { checked, shown } = await session([{ so: answerWith('see https://evil.example/x') }, { so: answerWith('fixed'), subtype: 'error_max_budget_usd' }])
+    expect(checked.output).toBe('verdict=blocked\nreason=stopped\n')
+    expect(shown).not.toContain('ANSWER-TEXT')
   })
 })
 
