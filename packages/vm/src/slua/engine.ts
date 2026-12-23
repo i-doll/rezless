@@ -11,6 +11,7 @@
  * and lists become tables. `llcompat.*` keeps LSL's values, except that an
  * asset a list result names by key is a uuid there too.
  */
+import { Buffer } from 'node:buffer'
 import { readFileSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import type { LslType, LslValue, Rotation, Vector } from '../values/types.js'
@@ -221,6 +222,157 @@ function wasmModule(): object {
   return module
 }
 
+/** A VM's memory: the bytes up to its last page that isn't all zero, and its whole length. */
+interface Image {
+  readonly bytes: Uint8Array
+  readonly length: number
+}
+
+/** A VM set up with every `ll` function, before it compiles a source. */
+interface SetUp extends Image {
+  readonly s: number
+  /** Where the VM keeps the clock readings it took while it was set up (its garbage collector's), by the index of a float64. */
+  readonly clockReadings: ReadonlyArray<number>
+}
+
+/** What compiling a source with given settings left: how the VM's memory then differed from its set-up, or the compile error. */
+type SavedStart =
+  | {
+      readonly length: number
+      /** The pages that differ from the set-up's, as runs of bytes by where they start. */
+      readonly changes: ReadonlyArray<readonly [number, Uint8Array]>
+      /** Where the VM keeps clock readings it took while it was set up and compiled, by the index of a float64. */
+      readonly clockReadings: ReadonlyArray<number>
+      readonly plan: ReadonlyArray<SluaPlanEntry>
+      readonly ruleListCalls: ReadonlyArray<SluaRuleListCall>
+    }
+  | { readonly error: string }
+
+const WASM_PAGE = 65536
+const PAGE = 4096
+const ZERO_PAGE = new Uint8Array(WASM_PAGE)
+
+/**
+ * What SLua's clock (lua_clock, seconds) reads for a host time in nanoseconds: Emscripten's
+ * clock_gettime splits it into seconds and nanoseconds and emscripten_get_now makes
+ * milliseconds of them, in this order of double operations.
+ */
+function vmClock(ns: bigint): number {
+  const ms = Number(ns / 1_000_000_000n) * 1000 + Number(ns % 1_000_000_000n) / 1000000
+  return ms * 1e-3
+}
+
+/**
+ * SLua's garbage collector only times intervals of a millisecond or more, and the first
+ * cycle after a VM starts times the interval since 0, so a VM that starts before the
+ * clock reads a millisecond paces that cycle differently. Each case compiles at its own
+ * fixed time; a script started from a saved copy then gets its own time back where the
+ * VM keeps the readings it took while it compiled.
+ */
+const GC_SHORTEST = 1e-3
+const COMPILE_TIMES = [123_457n, 1_234_567_890_123_456_789n] as const
+
+/**
+ * What each source compiled into, by source and settings, so the next engine with the
+ * same ones starts from a copy. The least recently used go first once they take more
+ * than `maxBytes`, which also counts the VM set-up they were compiled on, kept once for
+ * each compile time.
+ */
+class SavedStarts {
+  maxBytes = 64 * 2 ** 20
+  /** How many sources were compiled rather than started from a saved copy. */
+  compiles = 0
+  private used = 0
+  private readonly entries = new Map<string, SavedStart>()
+  private readonly setUpsByTime = new Map<bigint, SetUp>()
+
+  get bytes(): number {
+    return this.used
+  }
+
+  setUp(compileTime: bigint): SetUp | undefined {
+    return this.setUpsByTime.get(compileTime)
+  }
+
+  addSetUp(compileTime: bigint, setUp: SetUp): void {
+    this.setUpsByTime.set(compileTime, setUp)
+    this.used += setUp.bytes.byteLength
+  }
+
+  get(key: string): SavedStart | undefined {
+    const saved = this.entries.get(key)
+    if (saved) {
+      this.entries.delete(key)
+      this.entries.set(key, saved)
+    }
+    return saved
+  }
+
+  set(key: string, saved: SavedStart): void {
+    this.entries.set(key, saved)
+    this.used += savedBytes(saved)
+    for (const [k, v] of this.entries) {
+      if (this.used <= this.maxBytes) break
+      this.entries.delete(k)
+      this.used -= savedBytes(v)
+    }
+  }
+
+  clear(): void {
+    this.entries.clear()
+    this.setUpsByTime.clear()
+    this.used = 0
+    this.compiles = 0
+  }
+}
+
+function savedBytes(saved: SavedStart): number {
+  return 'error' in saved ? saved.error.length * 2 : saved.changes.reduce((n, [, bytes]) => n + bytes.byteLength, 0)
+}
+
+export const savedStarts = new SavedStarts()
+
+function image(memory: ArrayBuffer): Image {
+  let end = memory.byteLength
+  while (end > 0 && Buffer.from(memory, end - WASM_PAGE, WASM_PAGE).equals(ZERO_PAGE)) end -= WASM_PAGE
+  return { bytes: new Uint8Array(memory.slice(0, end)), length: memory.byteLength }
+}
+
+/** Make a newly initialized VM's memory `from` with `changes`, `length` bytes long. */
+function restore(memory: WasmMemory & { grow(pages: number): number }, from: Image, length = from.length, changes: ReadonlyArray<readonly [number, Uint8Array]> = []): void {
+  const initial = memory.buffer.byteLength
+  if (length > initial) memory.grow(Math.ceil((length - initial) / WASM_PAGE))
+  const mem = new Uint8Array(memory.buffer)
+  mem.set(from.bytes)
+  mem.fill(0, from.bytes.byteLength, initial)
+  for (const [at, bytes] of changes) mem.set(bytes, at)
+}
+
+/** The pages of `memory` that differ from `from`'s, as runs of bytes. */
+function changesFrom(memory: ArrayBuffer, from: Image): Array<readonly [number, Uint8Array]> {
+  const mem = Buffer.from(memory)
+  const was = Buffer.from(from.bytes.buffer, from.bytes.byteOffset, from.bytes.byteLength)
+  const changes: Array<readonly [number, Uint8Array]> = []
+  let start = -1
+  for (let at = 0; at <= mem.length; at += PAGE) {
+    const changed = at < mem.length && (at < was.length ? mem.compare(was, at, at + PAGE, at, at + PAGE) : mem.compare(ZERO_PAGE, 0, PAGE, at, at + PAGE)) !== 0
+    if (changed && start < 0) start = at
+    else if (!changed && start >= 0) {
+      changes.push([start, new Uint8Array(memory.slice(start, at))])
+      start = -1
+    }
+  }
+  return changes
+}
+
+/** Where `memory` holds the float64 `value`, by index. */
+function float64sOf(memory: Uint8Array, value: number): number[] {
+  const all = new Float64Array(memory.buffer, memory.byteOffset, memory.byteLength / 8)
+  const found: number[] = []
+  for (let i = 0; i < all.length; i++) if (all[i] === value) found.push(i)
+  return found
+}
+
 /** Every LSL function rezless can answer, by index. */
 const LL_FUNCTIONS: ReadonlyArray<BuiltinSpec> = Object.values(BUILTIN_SPECS as Record<string, BuiltinSpec>)
 
@@ -307,6 +459,8 @@ export class SluaEngine {
   /** The tables the script writes for its `ll` calls, when the engine was asked to find them. */
   readonly ruleListCalls: ReadonlyArray<SluaRuleListCall>
   private readonly hitLengths: readonly [number, number, number]
+  /** The time every clock reads while the VM compiles (ns), in place of the world's. */
+  private compileTime: bigint | null = null
 
   constructor(
     private readonly host: SluaHost,
@@ -336,7 +490,7 @@ export class SluaEngine {
       },
       wasi_snapshot_preview1: {
         clock_time_get: (_id: number, _precision: bigint, out: number) => {
-          view().setBigUint64(out, BigInt(Math.round(this.host.unixTime() * 1e9)), true)
+          view().setBigUint64(out, this.compileTime ?? BigInt(Math.round(this.host.unixTime() * 1e9)), true)
           return 0
         },
         /* istanbul ignore next -- the VM never exits */
@@ -369,46 +523,91 @@ export class SluaEngine {
     this.x = x
     x._initialize()
     this.hitLengths = [0, 0, 0]
-    this.s = x.rz_new()
-    // The functions SLua took out of `ll` are still in `llcompat`.
-    LL_FUNCTIONS.forEach((spec, fn) =>
-      x.rz_add_ll(
-        this.s,
-        this.cString(spec.name.slice(2)),
-        fn,
-        spec.slua?.removed
-          ? Register.CompatOnly
-          : REPLACED.has(spec.name)
-            ? Register.Replace
-            : WRAPPED.has(spec.name)
-              ? Register.Wrap
-              : Register.Both,
-      ),
-    )
-    if (memoryLimit > 0) x.rz_set_memory_limit(this.s, memoryLimit)
-    // Source and name share one buffer: source, NUL, name, NUL.
-    const bytes = utf8.encode(source)
-    const nameBytes = utf8.encode(CHUNK_NAME)
-    const sourcePtr = x.rz_buffer(bytes.length + nameBytes.length + 2)
-    const namePtr = sourcePtr + bytes.length + 1
-    const mem = new Uint8Array(x.memory.buffer)
-    mem.set(bytes, sourcePtr)
-    mem[sourcePtr + bytes.length] = 0
-    mem.set(nameBytes, namePtr)
-    mem[namePtr + nameBytes.length] = 0
-    if (x.rz_load(this.s, namePtr, sourcePtr, bytes.length, (coverage ? 1 : 0) | (findRuleLists ? 2 : 0)) !== 0) {
-      // A script never sees its own compile error, so this one names the file.
-      throw new SluaCompileError(this.scratch().replace(COMPILE_ERROR_CHUNK, () => name))
+    // Every clock reads the world's time while a VM starts, and the time stays put meanwhile.
+    // The VM reads it as unsigned, so a time before 1970 wraps around.
+    const started = BigInt.asUintN(64, BigInt(Math.round(host.unixTime() * 1e9)))
+    const compileTime = COMPILE_TIMES[vmClock(started) < GC_SHORTEST ? 0 : 1]
+    const key = `${compileTime}:${coverage ? 1 : 0}${findRuleLists ? 1 : 0}${memoryLimit}\n${source}`
+    let saved = savedStarts.get(key)
+    if (!saved) {
+      savedStarts.compiles++
+      saved = this.compile(compileTime, source, coverage, memoryLimit, findRuleLists)
+      savedStarts.set(key, saved)
+    } else if (!('error' in saved)) {
+      restore(x.memory as WasmMemory & { grow(pages: number): number }, savedStarts.setUp(compileTime)!, saved.length, saved.changes)
     }
-    this.ruleListCalls = findRuleLists
-      ? (JSON.parse(this.readUtf8(x.rz_rule_lists(this.s), x.rz_rule_lists_len(this.s))) as SluaRuleListCall[])
-      : []
-    this.plan = coverage ? (JSON.parse(this.readUtf8(x.rz_plan(this.s), x.rz_plan_len(this.s))) as SluaPlanEntry[]) : []
+    if (!('error' in saved)) {
+      const view = new Float64Array(x.memory.buffer)
+      for (const at of saved.clockReadings) view[at] = vmClock(started)
+    }
+    // A script never sees its own compile error, so this one names the file.
+    if ('error' in saved) throw new SluaCompileError(saved.error.replace(COMPILE_ERROR_CHUNK, () => name))
+    this.s = savedStarts.setUp(compileTime)!.s
+    this.plan = saved.plan
+    this.ruleListCalls = saved.ruleListCalls
     this.hitLengths = [
       this.plan.filter((p) => p.t === 's').length,
       this.plan.filter((p) => p.t === 'b').length * 2,
       this.plan.filter((p) => p.t === 'f').length,
     ]
+  }
+
+  /** Compile `source` in this engine's memory on the set-up for `compileTime`, setting the VM up first if there is none yet. */
+  private compile(compileTime: bigint, source: string, coverage: boolean, memoryLimit: number, findRuleLists: boolean): SavedStart {
+    const x = this.x
+    this.compileTime = compileTime
+    try {
+      let setUp = savedStarts.setUp(compileTime)
+      if (setUp) restore(x.memory as WasmMemory & { grow(pages: number): number }, setUp)
+      else {
+        const s = x.rz_new()
+        // The functions SLua took out of `ll` are still in `llcompat`.
+        LL_FUNCTIONS.forEach((spec, fn) =>
+          x.rz_add_ll(
+            s,
+            this.cString(spec.name.slice(2)),
+            fn,
+            spec.slua?.removed
+              ? Register.CompatOnly
+              : REPLACED.has(spec.name)
+                ? Register.Replace
+                : WRAPPED.has(spec.name)
+                  ? Register.Wrap
+                  : Register.Both,
+          ),
+        )
+        const setUpImage = image(x.memory.buffer)
+        setUp = { ...setUpImage, s, clockReadings: float64sOf(setUpImage.bytes, vmClock(compileTime)) }
+        savedStarts.addSetUp(compileTime, setUp)
+      }
+      const s = setUp.s
+      if (memoryLimit > 0) x.rz_set_memory_limit(s, memoryLimit)
+      // Source and name share one buffer: source, NUL, name, NUL.
+      const bytes = utf8.encode(source)
+      const nameBytes = utf8.encode(CHUNK_NAME)
+      const sourcePtr = x.rz_buffer(bytes.length + nameBytes.length + 2)
+      const namePtr = sourcePtr + bytes.length + 1
+      const mem = new Uint8Array(x.memory.buffer)
+      mem.set(bytes, sourcePtr)
+      mem[sourcePtr + bytes.length] = 0
+      mem.set(nameBytes, namePtr)
+      mem[namePtr + nameBytes.length] = 0
+      if (x.rz_load(s, namePtr, sourcePtr, bytes.length, (coverage ? 1 : 0) | (findRuleLists ? 2 : 0)) !== 0) {
+        return { error: this.readUtf8(x.rz_string(s), x.rz_string_len(s)) }
+      }
+      const readings = new Float64Array(x.memory.buffer)
+      return {
+        // Taken before the script's top level runs.
+        length: x.memory.buffer.byteLength,
+        changes: changesFrom(x.memory.buffer, setUp),
+        // Compiling takes more readings in the same places; anything else in their place keeps its value.
+        clockReadings: setUp.clockReadings.filter((at) => readings[at] === vmClock(compileTime)),
+        ruleListCalls: findRuleLists ? (JSON.parse(this.readUtf8(x.rz_rule_lists(s), x.rz_rule_lists_len(s))) as SluaRuleListCall[]) : [],
+        plan: coverage ? (JSON.parse(this.readUtf8(x.rz_plan(s), x.rz_plan_len(s))) as SluaPlanEntry[]) : [],
+      }
+    } finally {
+      this.compileTime = null
+    }
   }
 
   /** Run the script's main chunk, as a script starts. */
