@@ -209,8 +209,8 @@ describe('neutralising text', () => {
     expect(safe('@leptoon first\n(@someone) a.@b c-@d e/@f \\@g')).toBe(`@${J}leptoon first\n(@${J}someone) a.@${J}b c-@${J}d e/@${J}f \\@${J}g`)
   })
 
-  it('leaves e-mail addresses, code spans and fenced code alone', () => {
-    expect(safe('mail a@b.com or run `@detach=n`')).toBe('mail a@b.com or run `@detach=n`')
+  it('leaves e-mail addresses, the text of code spans and fenced code alone', () => {
+    expect(safe('mail a@b.com or run `@detach=n` and `a < b && c`')).toBe(`mail a@b.com or run \`@${J}detach=n\` and \`a < b && c\``)
     const fenced = 'before @x\n```lsl\nllOwnerSay("@sit:<key>=force");\n```\nafter @y'
     expect(safe(fenced)).toBe(`before @${J}x\n\`\`\`lsl\nllOwnerSay("@sit:<key>=force");\n\`\`\`\nafter @${J}y`)
   })
@@ -266,6 +266,63 @@ describe('neutralising text', () => {
     expect(buildComment(answer({ checked: ['`packages/vm` and @x'] })).comment).toContain(`- \`packages/vm\` and @${J}x`)
   })
 
+  it('escapes the whole paragraph when a code span could end where GitHub ends a block', () => {
+    for (const t of ['`x\n- <b> `', '`x\n# <b> `', '`x\n> <b> `', '`x\n===\n<b> `', '| a | b |\n|---|---|\n| `x | <b>` |', '`a\r\n\r\n<b> `']) {
+      const out = safe(t)
+      expect(out, JSON.stringify(t)).toContain('&lt;b>')
+      expect(out).not.toContain('\r')
+    }
+  })
+
+  it('breaks @names and other repositories\' references inside code spans and after any mark', () => {
+    for (const t of ['`x\n- @alice `', '`see @alice`', '_@alice_', '*@alice*']) {
+      expect(safe(t), t).toContain(`@${J}alice`)
+    }
+    expect(safe('evil/repo\\#1 and evil/repo@abc1234')).toBe(`evil/repo\\#${J}1 and evil/repo@${J}abc1234`)
+  })
+
+  it('checks each source in the list on its own line', () => {
+    const { comment } = buildComment(answer({ checked: ['see `foo', '@alice `x'] }))
+    expect(comment).toContain(`- @${J}alice`)
+  })
+
+  it('refuses fences that are not at the start of a line', () => {
+    for (const t of ['- step\n  ```\n  x\n@alice\n  ```', '  ```\n<b>\n```', '- a\n\n  ```\n<img src=x>\n\n@i-doll\n```']) {
+      expect(sanitise(t).ok, JSON.stringify(t)).toBe(false)
+    }
+    expect(sanitise('```\nx\n  ```\n<b>').text).toBe('```\nx\n  ```\n&lt;b>')
+  })
+
+  it('refuses links that only look like they go somewhere allowed', () => {
+    for (const t of [
+      'https://wiki.secondlife.com:1@evil.example/x',
+      'https://wiki.secondlife.com:443@evil.example',
+      'https://wiki.secondlife.com"@evil.example',
+      '[doc](//evil.example/x)',
+      '[doc](/other/repo)',
+      '[doc]: //evil.example',
+      '> [doc]: https://evil.example',
+      'https:\\/\\/evil.example',
+      '[doc](https\\://evil.example)',
+      'https://github.com/i-doll/rezless/../../other/repo/issues/1',
+      'https://github.com/i-doll/rezless/%2e%2e/%2e%2e/other/repo',
+    ]) {
+      expect(sanitise(t).ok, t).toBe(false)
+    }
+    expect(sanitise('[the wiki](https://wiki.secondlife.com/wiki/LlSay) and [a file](/i-doll/rezless/blob/main/README.md)').ok).toBe(true)
+  })
+
+  it('counts references in every form towards the cap', () => {
+    const refs = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i + 1)).join(' ')
+    expect(sanitise(refs(16, (i) => `i-doll/rezless#${i}`)).ok).toBe(false)
+    expect(sanitise(refs(16, (i) => `GH-${i}`)).ok).toBe(false)
+    expect(sanitise(refs(16, (i) => `https://github.com/i-doll/rezless/issues/${i}`)).ok).toBe(false)
+  })
+
+  it('removes characters that render as nothing', () => {
+    expect(safe('a͏b️cㅤd')).toBe('abcd')
+  })
+
   it('refuses a comment longer than GitHub takes', () => {
     expect(buildComment(answer({ comment: '<'.repeat(20000) })).ok).toBe(false)
   })
@@ -294,7 +351,7 @@ describe('blocked text', () => {
   })
 
   it('sees through markdown marks, invisible characters and spacing', () => {
-    for (const t of ['secr**e**tname', 'se\u200bcretname', 'secret\u00adname', 'secret name', 'secret\\_name', '\uff53ecretname']) {
+    for (const t of ['secr**e**tname', 'se\u200bcretname', 'secret\u00adname', 'secret name', 'secret\\_name', '\uff53ecretname', 'sec\u034fretname', 'secret\ufe0fname', 'secr[e]()tname', 'secret\r\nname']) {
       expect(checkText(t, 'secretname'), t).toBe('blocked')
     }
   })

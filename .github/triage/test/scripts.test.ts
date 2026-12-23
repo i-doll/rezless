@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { createServer, type Server } from 'node:http'
 import { execFile } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -234,5 +234,30 @@ describe('vet.mjs', () => {
     expect(r.code).toBe(1)
     expect(r.output).toBe('')
     expect(r.stdout).toContain('TRIAGE_BLOCKED_TEXT')
+  })
+})
+
+describe('prepare.mjs', () => {
+  it('installs a check that runs from its own copy, and a read-only reproduction command', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'triage-prepare-'))
+    const workspace = join(root, 'work')
+    const temp = join(root, 'temp')
+    mkdirSync(workspace)
+    mkdirSync(temp)
+    const r = await run('prepare.mjs', { GITHUB_WORKSPACE: workspace, RUNNER_TEMP: temp, TRIAGE_IMAGE: 'node:26-slim', TRIAGE_MODEL: 'claude-opus-5-5', TRIAGE_BUDGET_USD: '3' })
+    expect(r.code).toBe(0)
+    expect(r.output).toContain(`${temp}/triage-tools/repro`)
+    expect(statSync(join(temp, 'triage-tools', 'repro')).mode & 0o777).toBe(0o555)
+    expect(statSync(join(temp, 'triage-tools')).mode & 0o777).toBe(0o555)
+    expect(existsSync(join(workspace, 'packages/vitest/test/triage-repro'))).toBe(true)
+
+    const exec = join(root, 'execution.json')
+    writeFileSync(exec, JSON.stringify([{ type: 'result', subtype: 'success', is_error: false, structured_output: JSON.parse(answer) }]))
+    const vet = await new Promise<{ code: number; stdout: string }>((resolve) => {
+      execFile(process.execPath, [join(temp, 'triage-tools', 'vet.mjs')], {
+        env: { PATH: process.env.PATH ?? '', GITHUB_OUTPUT: join(root, 'vet-output'), TRIAGE_EXECUTION_FILE: exec, TRIAGE_BLOCKED_TEXT: 'zzz-never' },
+      }, (err, stdout) => resolve({ code: err ? 1 : 0, stdout }))
+    })
+    expect(vet).toEqual({ code: 0, stdout: 'The answer may be posted.\n' })
   })
 })

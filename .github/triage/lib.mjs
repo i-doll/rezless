@@ -45,7 +45,7 @@ export function decideStart({ eventName, payload, issueEvents = [], authorIssues
     if (!listed) return skip('the author is not on the triage list')
     if (hasStateLabel(issue.labels)) return skip('the issue already has a state label')
     const today = authorIssues.filter((i) => !i.pull_request && now - Date.parse(i.created_at) < DAY_MS).length
-    if (today > dailyLimit) return skip(`the author opened more than ${dailyLimit} issues in a day; add needs-triage to triage this one`)
+    if (today > dailyLimit) return skip(`the author opened more than ${dailyLimit} issues in a day; remove needs-triage and add it again later to triage this one`)
     return { run: true, reason: 'opened by a listed author', issue: issue.number, post: true, mode: 'opened' }
   }
 
@@ -154,46 +154,80 @@ export function planLabels({ result, current, mode, blocked }) {
 const ALLOWED_HOSTS = new Set(['wiki.secondlife.com', 'create.secondlife.com', 'secondlife.com', 'luau.org', 'luau-lang.org'])
 const MAX_ISSUE_REFS = 15
 const MAX_COMMENT = 60_000
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/
+const FENCE_OPEN = /^(`{3,}|~{3,})(.*)$/
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
 // A fence this parser would not read the way GitHub does: indented, or inside a list or quote.
 const FENCE_LIKE = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s*)*(?:`{3,}|~{3,})/
+// Characters that render as nothing but are not format characters.
+const INVISIBLE = /[\p{Cf}\u{17b4}\u{17b5}\u{3164}\u{ffa0}]|\p{Variation_Selector}|\u{034f}|\u{115f}|\u{1160}/gu
+const LINK_BASE = 'https://github.com/i-doll/rezless/issues/1'
 
-function linkAllowed(url) {
-  const u = /^(?:https?:\/\/)?(?:www\.)?([^/?#:]+)(\/[^?#]*)?/i.exec(url)
-  if (!u) return false
-  const host = u[1].toLowerCase()
-  if (host === 'github.com') return /^\/i-doll\/rezless(?:\/|$)/i.test(u[2] ?? '')
+function linkAllowed(dest) {
+  let url
+  try {
+    url = new URL(dest, LINK_BASE)
+  } catch {
+    return false
+  }
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port) return false
+  const host = url.hostname.toLowerCase().replace(/^www\./, '')
+  if (host === 'github.com') return /^\/i-doll\/rezless(?:\/|$)/i.test(url.pathname)
   return ALLOWED_HOSTS.has(host)
 }
 
-/** Escapes one piece of prose and reports anything it can't make safe. */
-function prose(text, problems) {
-  for (const m of text.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"'`)\]]+|\bgithub\.com\/[^\s<>"'`)\]]*/gi)) {
-    if (!linkAllowed(m[0])) problems.push('link')
-  }
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/!\[/g, '!\\[')
-    .replace(/(^|[^A-Za-z0-9_])@(?=[A-Za-z0-9])/g, '$1@\u2060')
-    .replace(/([\w.-]+\/[\w.-]+)#(?=\d)/g, (m, repo) => (/^i-doll\/rezless$/i.test(repo) ? m : `${repo}#\u2060`))
+const unescapeMarkdown = (s) => s.replace(/\\([!-/:-@[-`{-~])/g, '$1')
+
+/** Every link GitHub could make of this text: bare URLs, inline links and link definitions. */
+function checkLinks(text, problems) {
+  const dests = [
+    ...[...text.matchAll(/(?:\b[a-z][\w+.-]*:\/\/|\bwww\.)[^\s<]*/gi)].map((m) => (/^www\./i.test(m[0]) ? `http://${m[0]}` : m[0])),
+    ...[...text.matchAll(/\bgithub\.com\/[^\s<]*/gi)].map((m) => `https://${m[0]}`),
+    ...[...text.matchAll(/\]\(\s*<?([^\s>)]*)/g)].map((m) => unescapeMarkdown(m[1])),
+    ...[...text.matchAll(/^[ \t]*(?:>[ \t]*)*\[[^\]]*\]:[ \t]*<?([^\s>]*)/gm)].map((m) => unescapeMarkdown(m[1])),
+  ]
+  if (dests.some((d) => !linkAllowed(d))) problems.push('link')
 }
 
-/** Escapes a paragraph outside its code spans. A backtick run is a span only if a run of the same length closes it. */
-function paragraph(par, problems) {
-  const runs = [...par.matchAll(/`+/g)]
-  let out = ''
-  let pos = 0
+/** Breaks @mentions and short references to other repositories. Applies inside code spans too. */
+const quiet = (text) => text
+  .replace(/(^|[^A-Za-z0-9])@(?=[A-Za-z0-9])/g, '$1@\u2060')
+  .replace(/([\w.-]+\/[\w.-]+)(\\?[#@])(?=[0-9A-Za-z])/g, (m, repo, mark) => (/^i-doll\/rezless$/i.test(repo) ? m : `${repo}${mark}\u2060`))
+
+/** Escapes one piece of prose. */
+const prose = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/!\[/g, '!\\[')
+
+/** The code spans of one line, as [start, end] pairs, or null if a backtick run has no partner on the line. */
+function lineSpans(line) {
+  const runs = [...line.matchAll(/`+/g)]
+  const spans = []
   for (let i = 0; i < runs.length; i++) {
     const n = runs[i][0].length
     const j = runs.findIndex((r, k) => k > i && r[0].length === n)
-    if (j < 0) continue
-    out += prose(par.slice(pos, runs[i].index), problems) + par.slice(runs[i].index, runs[j].index + n)
-    pos = runs[j].index + n
+    if (j < 0) return null
+    spans.push([runs[i].index, runs[j].index + n])
     i = j
   }
-  return out + prose(par.slice(pos), problems)
+  return spans
+}
+
+/**
+ * Escapes a paragraph outside its code spans. A code span is trusted only when it opens and closes
+ * on one line and every backtick in the paragraph is paired that way, outside a table: otherwise
+ * the whole paragraph is escaped, which can only show more escaping than needed.
+ */
+function paragraph(par) {
+  const lines = par.split('\n')
+  const spans = /\|/.test(par) && /`/.test(par) ? null : lines.map(lineSpans)
+  if (!spans || spans.includes(null)) return quiet(prose(par))
+  return lines.map((line, i) => {
+    let out = ''
+    let pos = 0
+    for (const [a, b] of spans[i]) {
+      out += prose(line.slice(pos, a)) + line.slice(a, b)
+      pos = b
+    }
+    return quiet(out + prose(line.slice(pos)))
+  }).join('\n')
 }
 
 /**
@@ -204,14 +238,17 @@ function paragraph(par, problems) {
  */
 export function sanitise(input) {
   const problems = []
-  const text = input.normalize('NFKC').replace(/\p{Cf}/gu, '')
+  const text = input.replace(/\r\n?/g, '\n').normalize('NFKC').replace(INVISIBLE, '')
   if (/\\`/.test(text)) problems.push('escaped backtick')
   const out = []
   let block = []
   let fence = null
   const flush = () => {
     if (!block.length) return
-    out.push(block.join('\n').split(/(\n[ \t]*\n)/).map((p, i) => (i % 2 ? p : paragraph(p, problems))).join(''))
+    const joined = block.join('\n')
+    checkLinks(joined, problems)
+    checkLinks(unescapeMarkdown(joined), problems)
+    out.push(joined.split(/(\n[ \t]*\n)/).map((p, i) => (i % 2 ? p : paragraph(p))).join(''))
     block = []
   }
   for (const line of text.split('\n')) {
@@ -233,7 +270,7 @@ export function sanitise(input) {
   }
   flush()
   if (fence) problems.push('unclosed fence')
-  const refs = new Set([...text.matchAll(/(?<![\w&])#(\d+)\b/g)].map((m) => m[1]))
+  const refs = new Set([...text.matchAll(/(?<!&)#(\d+)|\bGH-(\d+)|\/(?:issues|pull|discussions)\/(\d+)/gi)].map((m) => m[1] ?? m[2] ?? m[3]))
   if (refs.size > MAX_ISSUE_REFS) problems.push('references')
   return { text: out.join('\n'), ok: problems.length === 0 }
 }
@@ -245,10 +282,10 @@ const TOKEN_LIKE = [
   /eyJ[\w-]{10,}\.[\w-]{10,}\./,
 ]
 
-/** The text as a reader sees it, and with markdown marks and then all spacing taken out. */
+/** The text as a reader sees it, and with markdown marks, then link brackets and all spacing, taken out. */
 function readings(text) {
-  const base = text.normalize('NFKC').replace(/\p{Cf}/gu, '')
-  return [base, base.replace(/[*_~`\\]/g, ''), base.replace(/[\s*_~`\\]+/g, '')]
+  const base = text.replace(/\r\n?/g, '\n').normalize('NFKC').replace(INVISIBLE, '').replace(/\p{Mn}/gu, '')
+  return [base, base.replace(/[*_~`\\]/g, ''), base.replace(/[\s*_~`\\[\]()]+/g, '')]
 }
 
 function compile(pattern) {
