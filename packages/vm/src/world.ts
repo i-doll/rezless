@@ -85,6 +85,11 @@ export interface WorldAvatarOptions extends WorldObjectOptions {
   readonly groups?: readonly AvatarGroup[]
   /** Optional viewer emulation. Omission disables it. */
   readonly viewer?: ViewerConfig
+  /**
+   * Where the avatar's centre starts, in its region's coordinates. It stays at this height even
+   * with nothing under it. An avatar stands 0.975 m above the ground or the top of a solid object.
+   */
+  readonly position?: Vector
   readonly username: string
   /** Defaults to the legacy name, or username when no name is supplied. */
   readonly displayName?: string

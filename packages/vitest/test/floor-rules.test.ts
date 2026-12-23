@@ -8,7 +8,7 @@ import type { WorldAvatar } from '../src/index.js'
 // stood on it ended up standing on what was then under it. These checks hold rezless to that for
 // every change and gait, and to the same result however a test steps the clock. An avatar a test
 // places in mid-air keeps its height: that is how rezless lets tests place avatars, not a
-// measurement, since in Second Life the avatar falls.
+// measurement. Second Life wasn't measured for it.
 
 const OWNER = '00000000-0000-4000-8000-000000001000'
 const GROUND = 22
@@ -124,5 +124,34 @@ describe('an avatar a test moves into the air', () => {
     avatar.position = v(150, 150, 40)
     world.advanceTime(5000)
     expect(avatar.position.z).toBe(40)
+  })
+})
+
+describe('an avatar a test places in the air', () => {
+  const placed = () => {
+    const world = new World()
+    world.addRegion('home', { x: 0, y: 0 }, { ground: GROUND })
+    const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'placed', position: v(100, 100, GROUND + 3) })
+    world.advanceTime(3000)
+    return { world, avatar }
+  }
+
+  it('keeps its height, even after landing without flying', () => {
+    const { world, avatar } = placed()
+    expect(avatar.position.z).toBe(GROUND + 3)
+    world.attemptAvatarMovement(avatar, 'land')
+    world.advanceTime(3000)
+    expect(avatar.position.z).toBe(GROUND + 3)
+  })
+
+  it('falls to the ground and stands there once it flies and lands', () => {
+    const { world, avatar } = placed()
+    world.attemptAvatarMovement(avatar, 'fly')
+    world.attemptAvatarMovement(avatar, 'land')
+    world.advanceTime(3000)
+    expect(avatar.position.z).toBeCloseTo(GROUND + STAND, 6)
+    expect(avatar.info).toBe(0)
+    expect(avatar.velocity).toEqual(v(0, 0, 0))
+    expect(world.locomotion(avatar) ?? 'Standing').toBe('Standing')
   })
 })
