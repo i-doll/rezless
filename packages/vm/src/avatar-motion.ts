@@ -119,6 +119,8 @@ const AT_REST_STRIDING_AFTER_MS = 350
 const FALLING_DOWN_AFTER_MS = 550
 const FALL_AIR_SPEED = 14.4
 const FALL_AIR_TAU = 3.7
+/** How far above its floor an avatar a test places settles onto it; higher up, it falls. */
+const SETTLES_WITHIN = 0.1
 /** A walk-off fall below SOFT_LANDING_SPEED lands "Landing" for a moment, then "Walking" at rest a moment more. */
 const TOUCH_DOWN_MS = 60
 const LANDED_MS = 100
@@ -1357,13 +1359,44 @@ export function flyingChanged(world: World, avatar: WorldAvatar, flying: boolean
       avatar.position.z > world.floorHeight(avatar.region, avatar.position) + 0.05
     if (motion.phase !== 'fly' && motion.phase !== 'takeOff' && !hovering) return
     world.cancelLanding(avatar)
-    enter(world, motion, 'fall')
-    motion.floor = null
-    motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: Math.min(0, motion.velocity.z) }
-    setFlags(avatar, AGENT_IN_AIR, 0)
-    setState(world, avatar, 'Falling Down')
+    startFall(world, avatar, motion, 0)
   }
   startTicking(world, avatar, motion)
+}
+
+/** Fall from where the avatar is, reading "Falling Down" from the start. */
+function startFall(world: World, avatar: WorldAvatar, motion: Motion, off: number) {
+  enter(world, motion, 'fall')
+  motion.floor = null
+  motion.velocity = { x: motion.velocity.x, y: motion.velocity.y, z: Math.min(0, motion.velocity.z) }
+  setFlags(avatar, AGENT_IN_AIR, off)
+  setState(world, avatar, 'Falling Down')
+}
+
+const placings = new WeakMap<WorldAvatar, () => void>()
+
+/**
+ * A test put the avatar where it is. Once the clock moves, an avatar on its feet more than
+ * SETTLES_WITHIN above its floor falls from there, as one whose flight stops in the air does, and
+ * one closer settles onto the floor.
+ */
+export function placeAvatar(world: World, avatar: WorldAvatar) {
+  placings.get(avatar)?.()
+  placings.set(avatar, world.clock.scheduleTask(presence(world, avatar), world.clock.now, () => {
+    placings.delete(avatar)
+    if (avatar.info & (AGENT_SITTING | AGENT_FLYING | AGENT_IN_AIR) || world.landing(avatar)) return
+    const motion = motionOf(avatar, world.clock.now)
+    if (!onItsFeet(avatar, motion) || motion.lift > 0 || motion.lag > 0) return
+    const p = avatar.position
+    const floor = world.floorHeight(avatar.region, p)
+    if (p.z <= floor) return
+    if (p.z - floor <= SETTLES_WITHIN) {
+      moveWearerQuietly(() => { avatar.position = { ...p, z: floor } })
+      return
+    }
+    startFall(world, avatar, motion, AGENT_WALKING | AGENT_CROUCHING)
+    startTicking(world, avatar, motion)
+  }))
 }
 
 /** A push's speed across now. */

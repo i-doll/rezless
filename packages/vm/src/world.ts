@@ -2,7 +2,7 @@ import { viewer } from './viewer.js'
 import type { ObjectSale, AvatarPayAction, AvatarPayOptions, AvatarBuyAction } from './rlv/pay.js'
 import type { AvatarGroup } from './rlv/group.js'
 import { flyAvatar, jumpAvatar, moveInterrupted, walkAvatar, type WalkAvatarOptions } from './avatar-moves.js'
-import { flyingChanged, forgetMotion, heldKeys, holdKeys, noteFloor, pushAvatar, releaseKeys, stopMotion, watchFloor, type MovementKey } from './avatar-motion.js'
+import { flyingChanged, forgetMotion, heldKeys, holdKeys, noteFloor, placeAvatar, pushAvatar, releaseKeys, stopMotion, watchFloor, type MovementKey } from './avatar-motion.js'
 import type { AvatarMovement, AvatarMovementAction, AvatarMovementState } from './rlv/movement.js'
 import type { AvatarDropAction, AvatarDuplicateAction, AvatarEditAction, AvatarRezAction, AvatarTakeAction, AvatarTakeOptions } from './rlv/edit.js'
 import type { AvatarTeleportRequest, TeleportOffer, TeleportOfferDecision } from './rlv/tpoffers.js'
@@ -20,7 +20,7 @@ import { advanceTime } from './drain.js'
 import { addNotecardAsset } from './builtins/notecard-search.js'
 import { moveRegionAnimations, regionAnimations, setAnimationState, type AnimationState } from './builtins/animation.js'
 import { startRegeneration } from './builtins/damage.js'
-import { wearerMoved, wearerTeleported } from './builtins/motion.js'
+import { placedFromOutside, wearerMoved, wearerTeleported } from './builtins/motion.js'
 import type { Linkset } from './linkset.js'
 import type { Prim, PrimSoundState } from './prim.js'
 import type { PrimParams } from './prim-params.js'
@@ -86,8 +86,9 @@ export interface WorldAvatarOptions extends WorldObjectOptions {
   /** Optional viewer emulation. Omission disables it. */
   readonly viewer?: ViewerConfig
   /**
-   * Where the avatar's centre starts, in its region's coordinates. It stays at this height even
-   * with nothing under it. An avatar stands 0.975 m above the ground or the top of a solid object.
+   * Where the avatar's centre starts, in its region's coordinates. An avatar stands 0.975 m above
+   * the ground or the top of a solid object. Higher up it keeps its height, unless the world has
+   * `placedAvatarsFall`.
    */
   readonly position?: Vector
   readonly username: string
@@ -186,6 +187,11 @@ export interface WorldOptions {
   readonly autoGrantPermissions?: import('./builtins/permissions.js').AutoGrantPermissions
   /** Crash scripts that outgrow their memory limit, for scripts loaded without their own `memoryLimit`. Default false. */
   readonly memoryLimit?: boolean
+  /**
+   * Let an avatar on its feet that a test puts in the air, with `addAvatar` or by setting its
+   * `position`, fall to the floor below once the clock moves. Default false: it keeps its height.
+   */
+  readonly placedAvatarsFall?: boolean
 }
 
 /** Global position of a region's south-west corner, in metres. Regions are 256 m squares. */
@@ -441,12 +447,15 @@ export class World {
   autoGrantPermissions: import('./builtins/permissions.js').AutoGrantPermissions
   /** Whether scripts loaded without their own `memoryLimit` crash when they outgrow their memory limit. */
   readonly memoryLimit: boolean
+  /** Whether an avatar on its feet that a test puts in the air falls once the clock moves. */
+  readonly placedAvatarsFall: boolean
 
   constructor(opts: WorldOptions = {}) {
     this.clock = new LinksetClock(opts.startUnixTime)
     this.clock.onAdvanced(() => { for (const avatar of this.avatars) watchFloor(this, avatar) })
     this.autoGrantPermissions = opts.autoGrantPermissions ?? 'sl'
     this.memoryLimit = opts.memoryLimit ?? false
+    this.placedAvatarsFall = opts.placedAvatarsFall ?? false
   }
 
   /**
@@ -628,6 +637,7 @@ export class World {
         viewer().cancelSit(avatar)
         const moved = !seat && (value.x !== position.x || value.y !== position.y || value.z !== position.z)
         position = value
+        if (moved && world.placedAvatarsFall && placedFromOutside()) placeAvatar(world, avatar)
         if (moved) wearerMoved(world, avatar)
       },
       get rotation() { clearRemovedSeat(); return seat ? world.seatRotation(seat, shown()) : rotation },
@@ -720,6 +730,7 @@ export class World {
     avatar.owner = avatar.key
     this.avatars.push(avatar)
     startRegeneration(avatar, this.clock)
+    if (this.placedAvatarsFall) placeAvatar(this, avatar)
     return avatar
   }
 

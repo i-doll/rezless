@@ -909,6 +909,9 @@ const wearerMotionOf = (avatar: WorldAvatar): WearerMotion =>
   getOrInit(wearerMotion, avatar, () => ({ at: -Infinity, moving: false, dormant: false }))
 let wearerQuiet = false
 
+/** @internal Whether the avatar position being set now comes from outside the motion model, as a test's does. */
+export const placedFromOutside = () => !wearerQuiet
+
 /** Notify worn scripts of external avatar movement (walk, turn, same-region TP, stand; not sits) unless active worn targets pull. */
 export function wearerMoved(world: World, avatar: WorldAvatar): void {
   if (wearerQuiet) return
