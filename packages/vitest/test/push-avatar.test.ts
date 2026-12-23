@@ -6,12 +6,16 @@ import type { MovementKey, Vector } from '../src/index.js'
 // https://wiki.secondlife.com/wiki/LlGetAnimation
 // https://wiki.secondlife.com/wiki/LlGetAgentInfo
 // https://wiki.secondlife.com/wiki/LlGetVel
-// In-world: SLua Tideland on the Aditi beta grid (2026-12-22), on a 64 × 64 × 0.5 m box. The avatar
-// wore a box on the chest whose LSL (Mono) script pushed its wearer with llPushObject(llGetOwner(),
-// change * llGetObjectMass(llGetOwner()), ZERO_VECTOR, FALSE) and logged the avatar's OBJECT_POS,
-// OBJECT_VELOCITY, llGetAnimation and llGetAgentInfo on a 0.05 s timer, with moving_start and
-// moving_end. The parcel and region allowed pushes. The speed the avatar reached is what the tests
-// use, not the push's argument.
+// In-world: SLua Tideland on the Aditi beta grid (2026-12-22 and 23), on a 64 × 64 × 0.5 m box. The
+// avatar wore a box on the chest whose LSL (Mono) script pushed its wearer with
+// llPushObject(llGetOwner(), change * llGetObjectMass(llGetOwner()), ZERO_VECTOR, FALSE) and logged
+// the avatar's OBJECT_POS, OBJECT_VELOCITY, llGetAnimation and llGetAgentInfo on a 0.05 s timer (on
+// a 0.022 s one where the script pushed when it saw a state), with moving_start and moving_end. The
+// parcel and region allowed pushes.
+// The tests pass the push's nominal change, not the speed the avatar first showed. A script reads
+// the speed only after the push has acted for a frame or more, so the first reading has already
+// faded: 4.02 m/s for a 5 m/s push across. The distances slid fit a start at 98, 95 and 88% of
+// 2, 5 and 10 m/s under the fade the tests model, inside their 15%.
 
 const OWNER = '00000000-0000-4000-8000-000000001000'
 const FLOOR = 30.25
@@ -88,11 +92,18 @@ const near = (a: Vector, b: Vector) => {
 
 const peak = (samples: Sample[]) => Math.max(...samples.map(s => s.pos.z)) - START.z
 
+/** Advance, up to one frame, until the avatar's next frame shows the push just made. */
+function untilPushed(world: World, avatar: { readonly velocity: Vector }) {
+  const was = avatar.velocity
+  for (let ms = 0; ms < 22 && avatar.velocity === was; ms++) world.advanceTime(1)
+}
+
 describe('a push across an avatar standing on its floor', () => {
-  // In-world: pushes of 2, 5 and 10 m/s sideways on a standing avatar. The speed faded by about a
-  // sixth every 0.05 s (5 m/s: 4.02, 3.41, 2.90, 2.48 ... m/s), reading "Standing" with no new flags,
-  // and stopped about 0.4 s after the push, after 0.41, 0.99 and 1.84 m. Its last moving sample,
-  // 0.36 to 0.4 s in, read "Walking" with AGENT_WALKING. Second Life then read "Turning Left" and
+  // In-world: pushes of 2, 5 and 10 m/s sideways on a standing avatar. The first moving samples read
+  // 1.92, 4.02 and 9.34 m/s, and the speed faded by about a sixth every 0.05 s (5 m/s: 4.02, 3.41,
+  // 2.90, 2.48 ... m/s), reading "Standing" with no new flags, and stopped about 0.4 s after the
+  // push, after 0.41, 0.99 and 1.84 m. From 0.36 to 0.4 s in until it stopped it read "Walking" with
+  // AGENT_WALKING. Second Life then read "Turning Left" and
   // "Turning Right" for up to 0.6 s before "Standing"; rezless reads "Standing" at once.
   it('slides it across its floor, fading, and brings it to rest within 0.4 s', async () => {
     for (const [speed, slid] of [[2, 0.41], [5, 0.99], [10, 1.84]] as const) {
@@ -124,25 +135,29 @@ describe('a push across an avatar standing on its floor', () => {
   // m/s 0.07 s after). It read "Standing", then "Walking" with AGENT_WALKING from 0.33 s after the
   // first push while it still slid, and stopped 0.4 s after the second, 1.53 m across in all.
   it('adds a second push to what is left of the first and fades on from there', async () => {
-    const f = await fixture()
-    f.push(0, 5, 0)
-    f.world.advanceTime(132)
-    const left = f.avatar.velocity.y
+    const f = await fixture(), alone = await fixture()
+    for (const g of [f, alone]) {
+      g.push(0, 5, 0)
+      g.world.advanceTime(132)
+    }
     f.push(0, 2, 0)
-    expect(f.avatar.velocity.y).toBeCloseTo(left + 2, 5)
+    untilPushed(f.world, f.avatar)
+    alone.world.advanceTime(f.world.clock.now - alone.world.clock.now)
+    expect(f.avatar.velocity.y).toBeCloseTo(alone.avatar.velocity.y + 2, 5)
     const samples = f.trace(1500)
     expect(states(samples)).toEqual(['Standing', 'Walking', 'Standing'])
     const walking = samples.filter(s => s.anim === 'Walking')
     expect(walking[0]!.t).toBeLessThan(400)
     expect(walking.every(s => s.vel.y > 0 && s.info & AGENT_WALKING)).toBe(true)
-    expect(walking.at(-1)!.t).toBeLessThanOrEqual(132 + 400)
+    // The second push plays out from the frame after it.
+    expect(walking.at(-1)!.t).toBeLessThanOrEqual(132 + 22 + 400)
     expect(samples.at(-1)!.pos.y - START.y).toBeGreaterThan(1.53 * 0.85)
     expect(samples.at(-1)!.pos.y - START.y).toBeLessThan(1.53 * 1.15)
   })
 
-  // In-world: 3 m/s 0.44 s after a 5 m/s push had stopped slid it 0.61 m more. Second Life read
-  // "Walking" 0.11 s after it, while it still read the turning that follows a slide; rezless starts
-  // the slide afresh from "Standing".
+  // In-world: 3 m/s 0.44 s after a 5 m/s push, as its slide stopped and it read the turning that
+  // follows one, slid it 0.61 m more (0.99 to 1.60 m). Second Life read "Walking" 0.11 s after it;
+  // rezless starts the slide afresh from "Standing".
   it('slides an avatar again once a first push has stopped', async () => {
     const f = await fixture()
     f.push(0, 5, 0)
@@ -156,9 +171,12 @@ describe('a push across an avatar standing on its floor', () => {
     expect(samples.at(-1)!.pos.y - y).toBeLessThan(0.61 * 1.15)
   })
 
-  // In-world: 5 m/s sideways on an avatar slowing from a walk (forward let go 0.3 s before) faded the
-  // same way, on top of the walk's own slowing, and both stopped about 0.4 s after the push. Second
-  // Life read "Running" for the first 0.15 s of it, then "Walking" to the stop; rezless reads
+  // In-world: 5 m/s sideways on an avatar slowing from a walk, still moving forward at 1.11 m/s,
+  // faded the same way, on top of the walk's own slowing (0.98 m/s forward and 4.75 across 0.04 s
+  // later), and both stopped about 0.4 s after the push. Second Life read "Running" for the first
+  // 0.13 s of it, then "Walking" to the stop. Slowing from a run, with the push made by the script as
+  // the speed fell below 4.7 m/s (two runs), it read 4.73 m/s across, both faded together and the
+  // avatar slid 0.97 m across, reading "Running" and then "Walking" until it stopped. rezless reads
   // "Walking", then "Standing" once the walk's own slowing ends, and "Walking" again near the end.
   it('adds to an avatar slowing to a stop after a walk', async () => {
     const f = await fixture()
@@ -206,8 +224,8 @@ describe('a push across an avatar standing on its floor', () => {
     }
   })
 
-  // In-world: a slide that came to rest went back to its ground state (see the standing slides
-  // above). A slide ended early, by a push back or by the region edge, comes to rest the same way.
+  // A slide ended early, by a push back or by the region edge, comes to rest as a slide that ran its
+  // course does.
   it('reads its ground state again when a slide that reads "Walking" ends early', async () => {
     const edge = await fixture(v(254.999, 100, 22 + STAND))
     edge.push(5, 0, 0)
@@ -227,43 +245,52 @@ describe('a push across an avatar standing on its floor', () => {
   })
 })
 
-describe('a push across a walker', () => {
-  // In-world: with forward held, pushes of 5 m/s along the walk, against it and across it, and of
-  // 10 m/s across it, left the walk at 3.2 m/s along its heading. Second Life moved it by up to about
-  // 0.1 m in the frame of the push: 0.06 m along, against and across, and 0.11 m across for 10 m/s,
-  // when llGetVel showed the push for one sample (2.48 and 4.88 m/s across) and the 10 m/s one read
-  // "Running" for that sample. rezless leaves the walk as it was.
-  it('keeps its pace and heading while forward stays held', async () => {
-    for (const change of [v(5, 0, 0), v(-5, 0, 0), v(0, 5, 0), v(0, 10, 0)]) {
-      const pushed = await fixture(), alone = await fixture()
-      for (const f of [pushed, alone]) {
-        f.hold('forward')
-        f.world.advanceTime(1000)
+describe('a push across a walker or runner', () => {
+  // In-world: with forward held, pushes of 5 m/s along a walk at 3.2 m/s, against it and across it,
+  // and of 10 m/s across it. Along and against, the walker covered 0.27 and 0.15 m in the 67 ms over
+  // the push where its pace alone covers 0.21 m. Across, OBJECT_VELOCITY read 2.48 and 4.88 m/s for
+  // one sample (the 10 m/s one read "Running"), and the walk went on at 3.2 m/s along its heading,
+  // 0.06 and 0.11 m to the side. With always-run on, the run at 5.13 m/s read 7.59 m/s for one
+  // sample pushed 5 m/s along it and 2.63 pushed against it, then 5.13 again; across, it read 2.48
+  // m/s for one sample and ran on 0.06 m to the side, and 0.11 m for 10 m/s. rezless gives the
+  // walker or runner half the push for one frame.
+  it('takes half the push for a frame, then goes on at its own pace', async () => {
+    for (const run of [false, true]) {
+      for (const change of [v(5, 0, 0), v(-5, 0, 0), v(0, 5, 0), v(0, 10, 0)]) {
+        const pushed = await fixture(), alone = await fixture()
+        const pace = run ? 5.13 : 3.2
+        for (const f of [pushed, alone]) {
+          if (run) expect(f.world.attemptAvatarMovement(f.avatar, 'alwaysrun').allowed).toBe(true)
+          f.hold('forward')
+          f.world.advanceTime(1000)
+        }
+        pushed.world.pushAvatar(pushed.avatar, change)
+        untilPushed(pushed.world, pushed.avatar)
+        near(pushed.avatar.velocity, v(pace + change.x / 2, change.y / 2, 0))
+        alone.world.advanceTime(pushed.world.clock.now - alone.world.clock.now)
+        const samples = pushed.trace(3000)
+        alone.trace(3000)
+        expect(states(samples)).toEqual([run ? 'Running' : 'Walking'])
+        for (const s of samples) near(s.vel, v(pace, 0, 0))
+        const a = pushed.avatar.position, b = alone.avatar.position
+        near(v(a.x - b.x, a.y - b.y, a.z - b.z), v(change.x * 0.011, change.y * 0.011, 0))
       }
-      pushed.world.pushAvatar(pushed.avatar, change)
-      const samples = pushed.trace(3000)
-      alone.trace(3000)
-      expect(states(samples)).toEqual(['Walking'])
-      for (const s of samples) near(s.vel, v(3.2, 0, 0))
-      // The push starts a frame at once, so the two walkers' frames fall up to one apart.
-      expect(pushed.avatar.position.y).toBe(alone.avatar.position.y)
-      expect(Math.abs(pushed.avatar.position.x - alone.avatar.position.x)).toBeLessThan(3.2 * 0.022)
     }
   })
 })
 
 describe('a push up', () => {
   // In-world: 5 m/s up on a standing avatar. It read "Standing" without AGENT_IN_AIR as it rose
-  // until about 0.35 s, then "Walking" (AGENT_WALKING) and "Striding" (AGENT_IN_AIR) in turn every
-  // sample, then "Falling Down" with AGENT_IN_AIR from about 0.69 s. It rose 1.0 m, fell under
-  // 9.8 m/s², and landed at 4.5 m/s on the box, reading "Landing" for about 0.65 s and then
-  // "Standing". It never read "PreJumping". rezless reads "Striding" throughout the turn, "Falling
-  // Down" from 0.55 s, and throws the avatar as high as 5 m/s takes it, about 1.28 m. A floor that
-  // rises at 5 m/s and stops throws an avatar to about 1 m in Second Life too (see the rising-floor
-  // tests).
+  // until 0.29 s, then "Walking" (AGENT_WALKING) and "Striding" (AGENT_IN_AIR) by turns, not every
+  // sample (Walking at 0.33 and 0.40 s, Striding at 0.45, Walking at 0.49, Striding at 0.53 and 0.60,
+  // Walking at 0.65), then "Falling Down" with AGENT_IN_AIR from 0.69 s. It rose 1.0 m, fell under
+  // 9.8 m/s², and landed at 4.47 m/s on the box, reading "Landing" from 0.93 s and "Standing" from
+  // 1.6 s. It never read "PreJumping". rezless reads "Striding" throughout the turn, "Falling Down"
+  // from 0.55 s, and throws the avatar as high as 5 m/s takes it, about 1.28 m.
   it('throws a standing avatar off its floor without "PreJumping" and lands it back on it', async () => {
     const f = await fixture()
     f.push(0, 0, 5)
+    untilPushed(f.world, f.avatar)
     expect(f.avatar.velocity.z).toBe(5)
     expect(f.avatar.position).toEqual(START)
     const samples = f.trace(2500)
@@ -327,8 +354,10 @@ describe('a push up', () => {
   // In-world: 5 m/s up with forward held. The walker kept walking at 3.2 m/s for the first 0.3 s as
   // it rose, reading "Walking", then flickered between "Walking" and "Striding" and all but stopped
   // across near the top, read "Falling Down" with AGENT_IN_AIR picking up speed across toward 4 m/s,
-  // read "Landing" for one sample at the landing and walked on at 3.2 m/s. rezless keeps its pace up
-  // to the top and walks on without "Landing".
+  // read "Landing" for one sample at the landing and walked on at 3.2 m/s. With always-run on, a
+  // runner pushed 5 m/s up read "Running" as it rose 1.12 m, "Striding" and "Walking" by turns near
+  // the top, "Falling Down", and "Landing" for about 0.2 s with no speed across before it ran on.
+  // rezless keeps its pace up to the top and goes on without "Landing".
   it('throws a walker, which walks on as it rises and after it lands', async () => {
     const f = await fixture()
     f.hold('forward')
@@ -361,11 +390,14 @@ describe('a push up', () => {
       const climb = avatar.velocity.z
       expect(Math.sign(climb)).toBe(sign)
       world.pushAvatar(avatar, v(0, 0, 5))
+      untilPushed(world, avatar)
       expect(avatar.velocity.z).toBeCloseTo(climb + 5, 1)
     }
   })
 
-  // Not measured: the moment of "Walking" lasts about 0.1 s, too short to aim a push at by chat.
+  // Not measured: a push during this moment of "Walking". In-world, a 4 m fall off a ledge read
+  // "Landing" for two samples and then "Walking" for two before "Standing"; the script's push on the
+  // first state after "Falling Down" came during the "Landing" (see the landing tests).
   it('throws an avatar that reads "Walking" for a moment after landing a fall off an edge', async () => {
     const f = await fixture()
     const { linkset } = await loadLinkset({ world: f.world, region: 'home', position: v(100, 100, FLOOR + 2), prims: [{}] })
@@ -385,7 +417,8 @@ describe('a push up', () => {
 
 describe('a push in the air', () => {
   // In-world: 6 m/s up, then 4 m/s across 0.6 s later, as it turned "Falling Down". The push across
-  // reached 3.81 m/s at once and held it to the landing, while the fall went on as before. 5 m/s up,
+  // reached 3.81 m/s at once and held it through the fall (2.81 m/s at the sample that touched down,
+  // then none), while the fall went on as before. 5 m/s up,
   // then 4 m/s up 0.8 s later while falling at 3.18 m/s, left it rising at 0.39 m/s. During a jump
   // ("Jumping", after a tap of up), 5 m/s across held at 5 m/s to the landing, and 4 m/s up took the
   // jump from 3.47 to 6.80 m/s up. rezless adds the whole change.
@@ -396,6 +429,7 @@ describe('a push in the air', () => {
     expect(f.read().anim).toBe('Falling Down')
     const before = f.avatar.velocity
     f.push(0, 4, 0)
+    untilPushed(f.world, f.avatar)
     expect(f.avatar.velocity.y).toBe(4)
     expect(f.avatar.velocity.z).toBeCloseTo(before.z, 0)
     const falling = f.trace(1600).filter(s => s.anim === 'Falling Down')
@@ -406,12 +440,14 @@ describe('a push in the air', () => {
     expect(g.read().anim).toBe('Falling Down')
     const z = g.avatar.velocity.z
     g.push(0, 0, 4)
+    untilPushed(g.world, g.avatar)
     expect(g.avatar.velocity.z).toBeCloseTo(z + 4, 0)
     expect(g.avatar.velocity.z).toBeGreaterThan(0)
   })
 
   // In-world: Second Life landed the jump pushed 5 m/s across with one "Landing" sample and then
-  // slid the avatar on, fading, reading "Walking"; rezless lands it "Landing" where it comes down.
+  // slid the avatar on about 1.07 m, fading, reading "Walking"; rezless lands it "Landing" where it
+  // comes down.
   it('adds to a jump, across and up', async () => {
     for (const change of [v(0, 5, 0), v(0, 0, 4)]) {
       const pushed = await fixture(), alone = await fixture()
@@ -424,6 +460,7 @@ describe('a push in the air', () => {
       }
       const before = pushed.avatar.velocity
       pushed.world.pushAvatar(pushed.avatar, change)
+      untilPushed(pushed.world, pushed.avatar)
       expect(pushed.avatar.velocity.y).toBe(change.y)
       expect(pushed.avatar.velocity.z).toBeCloseTo(before.z + change.z, 0)
       const samples = pushed.trace(5000), alone_ = alone.trace(5000)
@@ -459,11 +496,11 @@ describe('a push on a flying avatar', () => {
 })
 
 describe('a push during a take-off', () => {
-  // In-world: 5 m/s up 0.3 s into a take-off from the ground added to its climb (5.73 to 8.33 m/s),
-  // which then faded as a flight let go coasts, stopping from about 1.2 m/s 4.2 m above the floor,
-  // where a take-off alone rises about 2.7 m. 5 m/s across faded the same way, 1.41 m across, while
-  // the take-off rose its usual 2.7 m. Second Life read "FlyingSlow" while it went across fast; rezless
-  // reads the take-off's "Hovering Up" and "Hovering".
+  // In-world: 5 m/s up on a take-off from the ground, about 0.2 s after it first read "Hovering Up",
+  // added to its climb (5.03 m/s at the push, 8.31 m/s 67 ms later), which then faded as a flight let
+  // go coasts, 4.17 m above the floor. 5 m/s across at the same point faded the same way, 1.38 m
+  // across, while the take-off rose 2.71 m. Second Life read "FlyingSlow" while it went across fast;
+  // rezless reads the take-off's "Hovering Up" and "Hovering".
   it('adds a push up to the climb and coasts it out, and coasts out a push across', async () => {
     const plain = await fixture()
     plain.world.setFlying(plain.avatar, true)
@@ -475,6 +512,7 @@ describe('a push during a take-off', () => {
       f.world.advanceTime(300)
       const before = f.avatar.velocity.z
       f.world.pushAvatar(f.avatar, change)
+      untilPushed(f.world, f.avatar)
       expect(f.avatar.velocity.z).toBeCloseTo(before + change.z, 0)
       const samples = f.trace(5000)
       for (const s of samples) expect(s.info & AGENT_FLYING).toBe(AGENT_FLYING)
@@ -485,8 +523,8 @@ describe('a push during a take-off', () => {
         expect(end.pos.z - START.z).toBeLessThan(4.8)
       } else {
         expect(end.pos.z - START.z).toBeCloseTo(risen, 3)
-        expect(end.pos.y - START.y).toBeGreaterThan(1.41 * 0.85)
-        expect(end.pos.y - START.y).toBeLessThan(1.41 * 1.15)
+        expect(end.pos.y - START.y).toBeGreaterThan(1.38 * 0.85)
+        expect(end.pos.y - START.y).toBeLessThan(1.38 * 1.15)
       }
     }
   })
@@ -496,6 +534,7 @@ describe('a push during a take-off', () => {
     world.addRegion('home', { x: 0, y: 0 }, { ground: 22, water: 20 })
     const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'pushed', position: v(100, 100, 60), info: AGENT_FLYING, velocity: v(3, 0, 0) })
     world.pushAvatar(avatar, v(0, 4, 0))
+    untilPushed(world, avatar)
     expect(avatar.velocity).toEqual(v(3, 4, 0))
   })
 })
@@ -533,20 +572,46 @@ describe('a push the avatar takes no notice of', () => {
     expect(pushed.avatar.position).toEqual(alone.avatar.position)
   })
 
-  // In-world: 5 m/s across 0.25 s into a "Landing" slid the avatar only 0.25 m: the speed read
-  // 2.85, 0.89, then 0 m/s, and it read "Walking" and then "Standing" from then on. rezless leaves
-  // the landing as it was.
-  it('leaves a landing avatar where it lands', async () => {
-    const pushed = await fixture(), alone = await fixture()
-    for (const f of [pushed, alone]) {
+  // In-world: 5 m/s across at the first "Landing" sample of a 4 m fall off a ledge slid the avatar
+  // 0.99 m, reading "Walking" and then turning and standing, as a standing avatar slides; 5 m/s up
+  // there threw it about 0.9 m. 5 m/s across 0.24 s into a "Landing" after a throw slid it only
+  // 0.25 m: the speed read 2.85, 0.89, then 0 m/s, reading "Walking" and then "Standing". rezless
+  // treats a landing avatar as a standing one, whenever in the landing the push comes.
+  it('slides or throws a landing avatar as a standing one', async () => {
+    for (const change of [v(0, 5, 0), v(0, 0, 5)]) {
+      const f = await fixture()
       f.push(0, 0, 5)
       f.world.advanceTime(1250)
       expect(f.read().anim).toBe('Landing')
+      const from = f.avatar.position
+      f.world.pushAvatar(f.avatar, change)
+      untilPushed(f.world, f.avatar)
+      expect(f.read().anim).toBe('Standing')
+      const samples = f.trace(4000)
+      if (change.y) {
+        expect(states(samples)).toEqual(['Standing', 'Walking', 'Standing'])
+        expect(samples.at(-1)!.pos.y - from.y).toBeGreaterThan(0.99 * 0.85)
+        expect(samples.at(-1)!.pos.y - from.y).toBeLessThan(0.99 * 1.15)
+      } else {
+        expect(states(samples)).toContain('Falling Down')
+        expect(peak(samples)).toBeGreaterThan(0.5)
+        expect(samples.at(-1)!.pos.z).toBeCloseTo(START.z, 5)
+      }
     }
-    pushed.push(0, 5, 0)
-    pushed.trace(3000)
-    alone.trace(3000)
-    expect(pushed.avatar.position).toEqual(alone.avatar.position)
+  })
+
+  // A landing after a teleport is treated as the landings above.
+  it('slides an avatar landing from a teleport as a standing one', async () => {
+    const f = await fixture()
+    expect(f.world.teleportAvatar(f.avatar, v(100, 100, START.z))).toBe(true)
+    while (f.read().anim !== 'Landing') f.world.advanceTime(22)
+    f.push(0, 5, 0)
+    untilPushed(f.world, f.avatar)
+    const samples = f.trace(f.read().t + 2000)
+    expect(samples.some(s => s.anim === 'Landing')).toBe(false)
+    expect(samples.at(-1)!.pos.y - START.y).toBeGreaterThan(0.99 * 0.85)
+    expect(samples.at(-1)!.pos.y - START.y).toBeLessThan(0.99 * 1.15)
+    expect(samples.at(-1)!.anim).toBe('Standing')
   })
 
   it('does nothing to an avatar that is not in the world', async () => {
@@ -561,8 +626,9 @@ describe('a push the avatar takes no notice of', () => {
 describe('worn objects on a pushed avatar', () => {
   // In-world: a push across a standing avatar gave moving_start as it slid and moving_end after it
   // stopped; a push up gave moving_start as it rose and moving_end after it had landed. Second Life
-  // sent moving_start sooner, within 0.07 s of the push, and then more moving_start and moving_end
-  // pairs while the avatar settled, which rezless doesn't.
+  // sent moving_start sooner, from 0.05 to 0.07 s after a push on a standing avatar, and after some
+  // pushes (10 m/s across, 5 and 2 m/s up) more moving_start and moving_end pairs while the avatar
+  // settled, which rezless doesn't.
   it('hear moving_start as it sets off and moving_end once it comes to rest', async () => {
     for (const change of [v(0, 5, 0), v(0, 0, 5)]) {
       const f = await fixture()
@@ -616,14 +682,15 @@ describe('a pushed crouching avatar', () => {
 
 describe('a pushed avatar turning on the spot', () => {
   // In-world: 5 m/s across an avatar turning on the spot with the turn key held (two runs). It read
-  // "Walking" with AGENT_WALKING from the first sample after the push, slid 0.97 and 0.99 m, fading
-  // as a standing avatar does, stopped about 0.4 s after the push, and read "Turning Left" again.
+  // "Walking" with AGENT_WALKING from the first or second sample after the push, slid about 0.95
+  // and 0.98 m, fading as a standing avatar does, and read "Turning Left" again 0.4 s after the push.
   it('reads "Walking" while it slides, and the turn again once it stops', async () => {
     const f = await fixture()
     f.hold('turnLeft')
     f.world.advanceTime(1000)
     expect(f.read().anim).toBe('Turning Left')
     f.push(0, 5, 0)
+    untilPushed(f.world, f.avatar)
     const samples = f.trace(1600)
     expect(states(samples)).toEqual(['Walking', 'Turning Left'])
     for (const s of samples) expect(s.info & AGENT_WALKING).toBe(s.anim === 'Walking' ? AGENT_WALKING : 0)

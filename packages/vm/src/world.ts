@@ -798,8 +798,9 @@ export class World {
 
   /**
    * Change the avatar's velocity by `change`, in m/s in the region frame, as a push does, and let
-   * its motion play it out once the clock moves: a push across an avatar on its feet fades within
-   * 0.4 s, one up throws it into the air, and one in the air or in flight adds to its speed.
+   * its motion play it out from its next frame: a push across an avatar standing fades within
+   * 0.4 s, a walker or runner takes half of it for a frame, one up throws the avatar into the air,
+   * and one in the air or in flight adds to its speed.
    */
   pushAvatar(avatar: WorldAvatar, change: Vector): void {
     pushAvatar(this, avatar, change)
