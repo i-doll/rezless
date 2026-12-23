@@ -2,7 +2,7 @@ import { viewer } from './viewer.js'
 import type { ObjectSale, AvatarPayAction, AvatarPayOptions, AvatarBuyAction } from './rlv/pay.js'
 import type { AvatarGroup } from './rlv/group.js'
 import { flyAvatar, jumpAvatar, moveInterrupted, walkAvatar, type WalkAvatarOptions } from './avatar-moves.js'
-import { flyingChanged, forgetMotion, heldKeys, holdKeys, noteFloor, placeAvatar, pushAvatar, releaseKeys, stopMotion, watchFloor, type MovementKey } from './avatar-motion.js'
+import { flightStarted, flyingChanged, forgetMotion, heldKeys, holdKeys, noteFloor, placeAvatar, pushAvatar, releaseKeys, stopMotion, watchFloor, type MovementKey } from './avatar-motion.js'
 import type { AvatarMovement, AvatarMovementAction, AvatarMovementState } from './rlv/movement.js'
 import type { AvatarDropAction, AvatarDuplicateAction, AvatarEditAction, AvatarRezAction, AvatarTakeAction, AvatarTakeOptions } from './rlv/edit.js'
 import type { AvatarTeleportRequest, TeleportOffer, TeleportOfferDecision } from './rlv/tpoffers.js'
@@ -631,6 +631,7 @@ export class World {
         info = value & AGENT_MOUSELOOK && !viewer().mayEnterMouselook(avatar) ? value & ~AGENT_MOUSELOOK : value
         if (flyingSit && !(value & AGENT_FLYING)) world.endFlyingSit(avatar, flyingSit)
         if (flew && !(value & AGENT_FLYING)) flyingChanged(world, avatar, false)
+        else if (flew) flightStarted(world, avatar)
       },
       get position() { clearRemovedSeat(); return seat ? world.seatPosition(seat, seatOffset) : position },
       set position(value) {

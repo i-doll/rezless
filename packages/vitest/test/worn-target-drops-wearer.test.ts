@@ -7,8 +7,8 @@ import type { Vector, WorldAvatar } from '../src/index.js'
 // In-world: i doll, a normal avatar account, stood on a 10 m box 0.5 m thick in SLua Tideland on
 // the Aditi beta grid (2026-12-23), with a 30 m box 3 m lower under it. A worn object called
 // llMoveToTarget(llGetPos() + offset, 0.2) and a worn script sampled llGetPos, llGetAnimation
-// and llGetAgentInfo every 0.05 s, and in the later runs llGetRot. Heights are how far the avatar rose; it hung
-// about 0.044 m short of its target.
+// and llGetAgentInfo every 0.05 s, and in the later runs llGetRot. Times are from the call that
+// set the target. Heights are how far the avatar rose; it hung about 0.044 m short of its target.
 // - Lifted 1, 2, 3 or 8 m it read "Walking" and "Striding" in turn on the way up, then "Falling
 //   Down" with AGENT_IN_AIR for as long as it was held. Lifted 0.56 or 0.71 m it read "Walking"
 //   and "Striding" in turn the whole time, with AGENT_IN_AIR on and off; rezless reads "Falling
@@ -17,20 +17,24 @@ import type { Vector, WorldAvatar } from '../src/index.js'
 //   running, or a detach of its object, it fell from where it hung and read "Landing" (up to 3 m,
 //   and 5.7 m after the early release below) or "Soft Landing" (8 m), then "Standing" on the box.
 //   From less than about 0.6 m it didn't always read "Landing".
-//   Set running again after it had landed, the script's target lifted it again.
-// - Let go 0.25 s after the start of a 5 m lift, it rose on another 2.2 m before it fell. The worn
-//   objects heard moving_start as the lift began and moving_end only once it landed. A new target
-//   with a tau of 0.01 s, which cancels the target, let go the same way: 0.31 s into a 5 m lift it
-//   rose on another 3.7 m, and the worn objects heard moving_end only once it landed; held 3 m up,
-//   it fell and read "Landing".
+//   Set running again after it had landed, the script's target lifted it again. Set running again
+//   0.25 s or 0.6 s into the fall, it caught the avatar at once, 0.17 m or 1.6 m below where it hung,
+//   and took it back up there, reading "Falling Down" throughout; the worn objects heard nothing as
+//   it caught the avatar, and moving_end once it hung still again.
+// - Let go by llStopMoveToTarget 0.29 s into a 5 m lift, it rose on another 2.2 m before it fell.
+//   The worn objects heard moving_start as the lift began and moving_end only once it landed. A
+//   new target with a tau of 0.01 s, which cancels the target, let go the same way: 0.22 s into a
+//   5 m lift it rose on another 3.7 m, and the worn objects heard moving_end only once it landed;
+//   held 3 m up, it fell and read "Landing".
 // - Lifted 0.07 m (a 0.1 m target) it kept reading "Standing" with no flags, and was back on the
 //   box once let go. Lifted 0.16 m (three runs) or 0.26 m (two runs) it read "Standing" with no
 //   flags, the 0.26 m runs now and then "Walking", and stayed there standing once let go. Lifted
 //   on from 0.16 m to 0.41 m it did the same, and lifted on from there to 1.12 m it read "Falling
 //   Down" and fell all the way to the box once let go. Lifted 0.46 m it stood and stayed in two of
 //   five runs, and in the other three it read "Walking" and "Striding" and fell.
-// - Held 3 m up, then given a new target 0.26 m or 0.01 m above the box, it came down there and
-//   still read "Falling Down" with AGENT_IN_AIR, and once let go it dropped and read "Landing".
+// - Held 3 m up, then given a new target about 0.31 m or 0.06 m above the box, it came down to
+//   hang 0.26 m or 0.01 m above it and still read "Falling Down" with AGENT_IN_AIR, and once let go
+//   it dropped and read "Landing".
 // - While it hung 3 m up, forward, back or a sideways key moved it no more than 0.02 m, down held
 //   for 1 s did nothing, a turning key turned it with no change of state, and up for 0.6 s started
 //   a flight, which stayed up once the target let go. Up tapped for 0.1 s or 0.3 s didn't fly it,
@@ -50,7 +54,10 @@ import type { Vector, WorldAvatar } from '../src/index.js'
 //   and stayed up once let go. Set not flying while it hung there, it read "Falling Down" with
 //   AGENT_IN_AIR and stayed held, rising another 0.14 m, and fell to the box once let go.
 // - The worn objects heard moving_start as the lift began, moving_end once it hung still,
-//   moving_start as it fell and moving_end as it landed. After landing they heard more pairs for
+//   moving_start as it fell and moving_end as it landed. The lift's moving_end came when the
+//   avatar was about 2 mm from where it hung, by the 0.2 s tau: 0.56 s after moving_start for a
+//   0.07 m lift, 1.24 s for 0.96 m, 1.42 s for 2.96 m and 1.62 s for 7.96 m. Pulled 3 m along the
+//   box it heard no moving_end before the release at 3 s. After landing they heard more pairs for
 //   about 3 s, which rezless doesn't model.
 // Also not modelled: stopping one of two targets once the avatar hung still gave the worn objects
 // a moving_start and a moving_end 0.6 s apart with the avatar still held, and a movement key
@@ -78,6 +85,9 @@ const mover = (offset: Vector, hold: number, release: string) => ({ source: `lis
     moving_end() { seen += ["me"]; }
   }` })
 
+/** A script in the worn object that only listens, as the in-world logger did. */
+const EARS = { source: 'list seen; default { moving_start() { seen += ["ms"]; } moving_end() { seen += ["me"]; } }' }
+
 interface Options { readonly at?: Vector, readonly info?: number, readonly placedAvatarsFall?: boolean }
 
 function scene(opts: Options = {}) {
@@ -91,11 +101,12 @@ function scene(opts: Options = {}) {
 async function wear(world: World, offset: Vector, hold = 0, release = STOP) {
   const { linkset, scripts } = await loadLinkset({
     world, region: 'home', owner: KEY, position: v(100, 102, ON_GROUND),
-    prims: [{ name: 'worn', scripts: [{ name: 'mover', source: mover(offset, hold, release) }] }],
+    prims: [{ name: 'worn', scripts: [{ name: 'mover', source: mover(offset, hold, release) }, { name: 'ears', source: EARS }] }],
   })
   linkset.attachToAvatar(KEY, 1)
   scripts.mover!.start()
-  return { linkset, script: scripts.mover! }
+  scripts.ears!.start()
+  return { linkset, script: scripts.mover!, ears: scripts.ears! }
 }
 
 async function lifted(offset: Vector, hold = 0, opts: Options = {}, release = STOP) {
@@ -505,5 +516,136 @@ describe('a wearer a worn move target can\'t drop', () => {
     expect(state(world, avatar)).toBe('Falling Down')
     world.advanceTime(5000)
     expect(avatar.position.z).toBeCloseTo(ON_GROUND, 6)
+  })
+})
+
+describe('a worn move target holding a wearer, however the clock steps and whatever else moves it', () => {
+  /** Run `ms` in steps of `step`, frame by frame or at once. */
+  const run = (world: World, ms: number, step: number) => { for (let t = 0; t < ms; t += step) world.advanceTime(Math.min(step, ms - t)) }
+
+  it('tells worn objects the lift ended once the wearer hangs still, before the reporter\'s stop', async () => {
+    const { world, script } = await lifted(v(0, 0, 8), 3)
+    world.advanceTime(2000)
+    expect(script.global('seen')).toEqual(['ms', 'me'])
+    world.advanceTime(5000)
+    expect(script.global('seen')).toEqual(['ms', 'me', 'ms', 'me'])
+  })
+
+  it.each([6000, 10])('lands on a lower box past a gap the same way when the clock steps %i ms at a time', async (step) => {
+    const { world, avatar } = scene({ at: v(100, 100, 25 + STAND) })
+    await box(world, 25)
+    await box(world, 24.7, 120)
+    await wear(world, v(20, 0, 0), 4)
+    run(world, 6000, step)
+    run(world, 4000, 22)
+    expect(avatar.position.z).toBeCloseTo(24.7 + STAND, 6)
+    expect(state(world, avatar)).toBe('Standing')
+  })
+
+  it.each([6000, 10])('drops a placed wearer pulled across a box and off it the same way when the clock steps %i ms at a time', async (step) => {
+    const { world, avatar } = scene({ at: v(90, 100, 25 + STAND) })
+    await box(world, 25, 100)
+    await wear(world, v(20, 0, 0), 5)
+    run(world, 6000, step)
+    run(world, 4000, 22)
+    expect(avatar.position.x).toBeCloseTo(110, 3)
+    expect(avatar.position.z).toBeCloseTo(ON_GROUND, 6)
+  })
+
+  it('tells worn objects a wearer carried off an edge hangs still at the same time however the clock steps', async () => {
+    const track = async (step: number) => {
+      const { world } = scene({ at: v(100, 100, 25 + STAND) })
+      await box(world, 25)
+      const { ears } = await wear(world, v(20, 0, 0))
+      const heard: unknown[] = []
+      for (let t = 0; t < 6000; t += step) {
+        world.advanceTime(step)
+        heard.push((ears.global('seen') as string[]).length)
+      }
+      return heard.filter((_, i) => ((i + 1) * step) % 6000 === 0 || ((i + 1) * step) % 1000 === 0)
+    }
+    expect(await track(10)).toEqual(await track(1000))
+  })
+
+  it.each([22, 130])('ends a pull along the floor over ground at %i m at the same time however the clock steps', async (ground) => {
+    const track = async (step: number) => {
+      const world = new World({ placedAvatarsFall: false })
+      world.addRegion('home', { x: 0, y: 0 }, { ground })
+      world.addAvatar({ region: 'home', key: KEY, username: 'lifted', position: v(100, 100, ground + STAND), info: 0 })
+      const { ears } = await wear(world, v(3, 0, 0))
+      const heard: number[] = []
+      for (let t = 0; t < 4000; t += step) {
+        world.advanceTime(step)
+        if ((t + step) % 100 === 0) heard.push((ears.global('seen') as string[]).length)
+      }
+      return heard
+    }
+    expect(await track(10)).toEqual(await track(100))
+  })
+
+  it('tells worn objects of one fall and one rest when a target acts again just above the floor', async () => {
+    const { world, avatar, script, ears } = await lifted(v(0, 0, 3))
+    world.advanceTime(2000)
+    script.running = false
+    while (avatar.position.z > ON_GROUND + 0.05) world.advanceTime(22)
+    script.running = true
+    world.advanceTime(4000)
+    expect(ears.global('seen')).toEqual(['ms', 'me', 'ms', 'me'])
+  })
+
+  it('catches a falling wearer again when its script runs again', async () => {
+    const { world, avatar, script, ears } = await lifted(v(0, 0, 3))
+    world.advanceTime(2000)
+    script.running = false
+    world.advanceTime(250)
+    script.running = true
+    let low = avatar.position.z
+    for (let t = 0; t < 3000; t += 22) {
+      world.advanceTime(22)
+      low = Math.min(low, avatar.position.z)
+    }
+    expect(low).toBeGreaterThan(ON_GROUND + 2)
+    expect(avatar.position.z).toBeCloseTo(ON_GROUND + 3, 3)
+    expect(state(world, avatar)).toBe('Falling Down')
+    expect(ears.global('seen')).toEqual(['ms', 'me', 'ms', 'me'])
+  })
+
+  it('drops a wearer that flew from the hold, lost its target and landed', async () => {
+    const { world, avatar, linkset } = await lifted(v(0, 0, 3))
+    world.advanceTime(2000)
+    world.attemptAvatarMovement(avatar, 'fly')
+    world.advanceTime(500)
+    linkset.detachFromAvatar()
+    world.attemptAvatarMovement(avatar, 'land')
+    world.advanceTime(10000)
+    expect(avatar.position.z).toBeCloseTo(ON_GROUND, 6)
+    expect(state(world, avatar)).toBe('Standing')
+  })
+
+  it.each([
+    ['a teleport into another region', (world: World, avatar: WorldAvatar) => { world.teleportAvatar(avatar, v(356, 100, ON_GROUND)) }],
+    ['a sit and a stand', (world: World, avatar: WorldAvatar) => { world.sitAvatarOnGround(avatar); world.advanceTime(500); world.standAvatar(avatar) }],
+    ['a stand from an object', async (world: World, avatar: WorldAvatar) => {
+      const seat = await box(world, 24, 104)
+      world.sitAvatar(avatar, seat.prims[0]!)
+      world.advanceTime(500)
+      world.standAvatar(avatar)
+    }],
+  ] as const)('reads "Falling Down" in the air when let go 100 ms after %s', async (_how, move) => {
+    const { world, avatar, script } = await lifted(v(0, 0, 3))
+    world.addRegion('next', { x: 256, y: 0 }, { ground: GROUND })
+    world.advanceTime(2000)
+    await move(world, avatar)
+    world.advanceTime(100)
+    script.running = false
+    for (let t = 0; t < 4000; t += 22) {
+      world.advanceTime(22)
+      if (avatar.position.z > ON_GROUND + 0.5) {
+        expect(state(world, avatar)).toBe('Falling Down')
+        expect(avatar.info & AGENT_IN_AIR).toBe(AGENT_IN_AIR)
+      }
+    }
+    expect(avatar.position.z).toBeCloseTo(ON_GROUND, 6)
+    expect(state(world, avatar)).toBe('Standing')
   })
 })
