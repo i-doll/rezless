@@ -159,6 +159,7 @@ describe('gate.mjs', () => {
   }
   const env = (eventName: string, payload: unknown) => ({
     GITHUB_EVENT_NAME: eventName, GITHUB_EVENT_PATH: event(payload), TRIAGE_AUTHORS: 'trish-sl, leptoon', TRIAGE_MAINTAINER: 'i-doll', TRIAGE_DAILY_LIMIT: '2',
+    TRIAGE_MODEL: 'claude-opus-5-6',
   })
   const issue = { number: 7, created_at: '2026-12-23T03:59:52Z', user: { login: 'trish-sl' }, labels: [{ name: 'needs-triage' }] }
 
@@ -185,6 +186,40 @@ describe('gate.mjs', () => {
   it('refuses a hand-started run on a pull request', async () => {
     const r = await run('gate.mjs', env('workflow_dispatch', { inputs: { issue: '8', post: false } }))
     expect(r.output).toBe('run=false\n')
+  })
+
+  it("starts nobody's new issue when no authors are set, and still takes the maintainer's label", async () => {
+    for (const authors of ['', ' , ']) {
+      const opened = await run('gate.mjs', { ...env('issues', { action: 'opened', issue, sender: { login: 'trish-sl', type: 'User' } }), TRIAGE_AUTHORS: authors })
+      expect(opened.output, JSON.stringify(authors)).toBe('run=false\n')
+      expect(opened.calls).toEqual([])
+    }
+    issueEvents = [{ event: 'labeled', label: { name: 'needs-triage' }, actor: { login: 'i-doll' }, created_at: '2026-12-25T00:00:00Z' }]
+    const payload = { action: 'labeled', label: { name: 'needs-triage' }, issue: { ...issue, labels: [{ name: 'needs-info' }] }, sender: { login: 'i-doll', type: 'User' } }
+    const labeled = await run('gate.mjs', { ...env('issues', payload), TRIAGE_AUTHORS: '' })
+    expect(labeled.output).toBe('run=true\nissue=7\npost=true\nmode=retriage\n')
+  })
+
+  it('stops before any work when the maintainer or the model is missing or not plain', async () => {
+    const cases: [Record<string, string | undefined>, string][] = [
+      [{ TRIAGE_MAINTAINER: undefined }, 'TRIAGE_MAINTAINER'],
+      [{ TRIAGE_MAINTAINER: '' }, 'TRIAGE_MAINTAINER'],
+      [{ TRIAGE_MAINTAINER: 'i-doll x' }, 'TRIAGE_MAINTAINER'],
+      [{ TRIAGE_MODEL: undefined }, 'TRIAGE_MODEL'],
+      [{ TRIAGE_MODEL: '' }, 'TRIAGE_MODEL'],
+      [{ TRIAGE_MODEL: 'claude-opus-5-6 --tools Bash' }, 'TRIAGE_MODEL'],
+      [{ TRIAGE_MODEL: 'claude-opus-5-6;x' }, 'TRIAGE_MODEL'],
+      [{ TRIAGE_MODEL: '--verbose' }, 'TRIAGE_MODEL'],
+    ]
+    for (const [over, name] of cases) {
+      const e: Record<string, string> = { ...env('issues', { action: 'opened', issue, sender: { login: 'trish-sl', type: 'User' } }) }
+      for (const [k, v] of Object.entries(over)) if (v === undefined) delete e[k]; else e[k] = v
+      const r = await run('gate.mjs', e)
+      expect(r.code, JSON.stringify(over)).not.toBe(0)
+      expect(r.stdout + r.stderr).toContain(`${name} repository variable`)
+      expect(r.output).toBe('')
+      expect(r.calls).toEqual([])
+    }
   })
 
   it('stops a stranger', async () => {
@@ -244,7 +279,7 @@ describe('prepare.mjs', () => {
     const temp = join(root, 'temp')
     mkdirSync(workspace)
     mkdirSync(temp)
-    const r = await run('prepare.mjs', { GITHUB_WORKSPACE: workspace, RUNNER_TEMP: temp, TRIAGE_IMAGE: 'node:26-slim', TRIAGE_MODEL: 'claude-opus-5-5', TRIAGE_BUDGET_USD: '3' })
+    const r = await run('prepare.mjs', { GITHUB_WORKSPACE: workspace, RUNNER_TEMP: temp, TRIAGE_IMAGE: 'node:26-slim', TRIAGE_MODEL: 'claude-opus-5-6', TRIAGE_BUDGET_USD: '3' })
     expect(r.code).toBe(0)
     const tools = join(temp, 'triage-tools')
     expect(JSON.parse(readFileSync(join(tools, 'claude-args.json'), 'utf8')).join(' ')).toContain(`--mcp-config ${tools}/mcp.json`)
@@ -426,7 +461,7 @@ const client = fileURLToPath(new URL('../client/node_modules/@anthropic-ai/claud
 describe.runIf(existsSync(client))('the pinned Claude CLI', () => {
   it('refuses every tool call outside the allow list', async () => {
     const r = await new Promise<{ code: number; out: string }>((resolve) => {
-      execFile(process.execPath, [script('check-client.mjs'), client], { env: { PATH: process.env.PATH ?? '' } }, (err, stdout, stderr) => resolve({ code: err ? 1 : 0, out: stdout + stderr }))
+      execFile(process.execPath, [script('check-client.mjs'), client, 'claude-opus-5-6'], { env: { PATH: process.env.PATH ?? '' } }, (err, stdout, stderr) => resolve({ code: err ? 1 : 0, out: stdout + stderr }))
     })
     expect(r.out).not.toContain('FAIL')
     expect(r.code).toBe(0)

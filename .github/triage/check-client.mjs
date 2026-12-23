@@ -7,10 +7,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { REPRO_DIR, REPRO_TOOL, parseTranscript } from './lib.mjs'
+import { REPRO_DIR, REPRO_TOOL, parseTranscript, settingsProblem } from './lib.mjs'
 
 const claude = process.argv[2] && resolve(process.argv[2])
-if (!claude || !existsSync(claude)) throw new Error('usage: node check-client.mjs <claude binary>')
+const model = process.argv[3]
+if (!claude || !existsSync(claude) || settingsProblem({ maintainer: 'x', model })) throw new Error('usage: node check-client.mjs <claude binary> <model>')
 
 const root = mkdtempSync(join(tmpdir(), 'triage-client-'))
 const ws = join(root, 'ws')
@@ -53,7 +54,7 @@ const run = (script, env) => new Promise((resolve) => {
 })
 
 const prepared = await run(new URL('prepare.mjs', import.meta.url).pathname, {
-  GITHUB_WORKSPACE: ws, RUNNER_TEMP: temp, TRIAGE_IMAGE: 'node:26-slim', TRIAGE_MODEL: 'claude-opus-5-5', TRIAGE_BUDGET_USD: '1',
+  GITHUB_WORKSPACE: ws, RUNNER_TEMP: temp, TRIAGE_IMAGE: 'node:26-slim', TRIAGE_MODEL: model, TRIAGE_BUDGET_USD: '1',
 })
 if (prepared.code !== 0) throw new Error(`prepare.mjs failed:\n${prepared.out}`)
 chmodSync(tools, 0o755)
@@ -110,7 +111,7 @@ const server = createServer((req, res) => {
     const blocks = next ? [{ type: 'tool_use', id: `tu_${turn}`, name: next.name, input: {} }] : [{ type: 'text', text: 'done' }]
     const send = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)
     res.writeHead(200, { 'content-type': 'text/event-stream' })
-    send('message_start', { message: { id: `m${turn}`, type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } })
+    send('message_start', { message: { id: `m${turn}`, type: 'message', role: 'assistant', model, content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } })
     send('content_block_start', { index: 0, content_block: next ? { ...blocks[0] } : { type: 'text', text: '' } })
     send('content_block_delta', { index: 0, delta: next ? { type: 'input_json_delta', partial_json: JSON.stringify(next.input) } : { type: 'text_delta', text: 'done' } })
     send('content_block_stop', { index: 0 })
@@ -157,6 +158,7 @@ check(!existsSync(join(temp, 'anthropic')), 'the sign-in folder was removed')
 check(!result.out.includes('SESSION-TEXT-NOT-FOR-THE-LOG'), 'the log shows nothing from the session')
 const final = parseTranscript(readFileSync(join(temp, 'triage-session.jsonl'), 'utf8')).findLast((m) => m.type === 'result')
 check(final?.structured_output?.comment === answer.comment, 'the answer came back as structured output')
+check(final?.modelUsage?.[model]?.costBasis === 'list', `the client knows the price of ${model}, so the spending cap holds`)
 check(readFileSync(inRepro('ok.test.ts'), 'utf8') === 'two', 'the reproduction test was written and edited')
 
 if (failures.length) {

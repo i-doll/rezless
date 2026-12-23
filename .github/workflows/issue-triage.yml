@@ -1,8 +1,12 @@
 name: Issue triage
 
 # Claude triages an issue and the post job leaves one comment and sets its labels.
-# Who may start a run is decided by .github/triage/gate.mjs; the settings below are
-# the ones meant to be changed.
+# Who may start a run is decided by .github/triage/gate.mjs. Who is accepted and which
+# model runs are set in the repository variables TRIAGE_AUTHORS (new issues from these
+# accounts are triaged when opened; empty means none), TRIAGE_MAINTAINER (the only
+# account whose needs-triage label starts a run) and TRIAGE_MODEL. Without a maintainer
+# or a model the gate stops before anything runs, and a model the pinned client can't
+# price stops the deps job. The other settings are below.
 #
 # Issue text is hostile input. It reaches Claude only as a file, never through the
 # prompt or a `run:` script. The only command Claude can run is the reproduction
@@ -25,13 +29,11 @@ on:
 permissions: {}
 
 env:
-  # New issues from these authors are triaged when they are opened.
-  TRIAGE_AUTHORS: trish-sl,leptoon
-  # The only account whose needs-triage label starts a run.
-  TRIAGE_MAINTAINER: i-doll
+  TRIAGE_AUTHORS: ${{ vars.TRIAGE_AUTHORS }}
+  TRIAGE_MAINTAINER: ${{ vars.TRIAGE_MAINTAINER }}
+  TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL }}
   # New issues an author may open in a day before the rest wait for the maintainer.
   TRIAGE_DAILY_LIMIT: '5'
-  TRIAGE_MODEL: claude-opus-5-5
   TRIAGE_BUDGET_USD: '3'
   TRIAGE_MINUTES: '20'
   TRIAGE_IMAGE: node:26-slim
@@ -99,7 +101,7 @@ jobs:
       - name: Check the Claude CLI
         run: |
           npm ci --ignore-scripts --no-audit --no-fund --prefix .github/triage/client
-          node .github/triage/check-client.mjs .github/triage/client/node_modules/@anthropic-ai/claude-code-linux-x64/claude
+          node .github/triage/check-client.mjs .github/triage/client/node_modules/@anthropic-ai/claude-code-linux-x64/claude "$TRIAGE_MODEL"
 
       - run: pnpm install --frozen-lockfile
 
