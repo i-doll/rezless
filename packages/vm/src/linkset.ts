@@ -1,7 +1,7 @@
 import { viewer } from './viewer.js'
 import { advanceTime, drainQueue } from './drain.js'
 import { playCollisionSounds, playLandSound } from './builtins/collision.js'
-import { copyPhysicalMotion, duplicatedPhysical, queueMoving, SELECTION_MS, selectMotion, selectPhysical, setVelocity } from './builtins/motion.js'
+import { copyPhysicalMotion, duplicatedPhysical, queueMoving, SELECTION_MS, selectMotion, selectPhysical, setVelocity, pulledWearer, wornTargetLeft } from './builtins/motion.js'
 import { LinksetClock, SIM_FRAME_MS, cameUp } from './clock.js'
 import { Prim } from './prim.js'
 import { deterministicKey } from './keys.js'
@@ -381,7 +381,9 @@ export class Linkset {
     this.deleteAfterDetach = this.attachment.temporary
     if (this.allScripts().length) noteDetaching(this, this.attachment.avatar)
     stopAnimationsFrom(this)
+    const pulled = loggingOff ? undefined : pulledWearer(this)
     this.attachment = null
+    if (pulled && this.world) wornTargetLeft(this.world, pulled)
     this.leavePeers()
     this.removeOrphans(region)
     // A detached object leaves region queries and recurring timers; attach runs from the shared queue.
@@ -521,7 +523,9 @@ export class Linkset {
     }
     const at = position ?? wearer?.position
     if (at) this.prims[0]!.params.position = { ...at }
+    const pulled = pulledWearer(this)
     this.attachment = null
+    if (pulled && this.world) wornTargetLeft(this.world, pulled)
     // Dropped scripts already reflect cleared controls and camera permissions inside attach(NULL_KEY).
     for (const script of this.allScripts()) script.droppedFromAvatar()
     this.recountScripts()
