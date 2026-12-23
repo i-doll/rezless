@@ -1414,21 +1414,21 @@ function startFall(world: World, avatar: WorldAvatar, motion: Motion, off: numbe
  * @internal A worn move target moved or holds the avatar, which stood at `from` before, or which
  * it already held without `from`. Once it takes the avatar off its floor, or holds it anywhere in
  * a world with placedAvatarsFall, it holds the avatar up: more than HELD_UP_ABOVE above the floor
- * it reads "Falling Down" in the air, and lower down it stands. An avatar a test placed in the air
- * keeps its height.
+ * it reads "Falling Down" in the air until let go, wherever the target takes it then, and lower
+ * down it stands. An avatar a test placed in the air keeps its height.
  */
 export function wornPullHolds(world: World, avatar: WorldAvatar, from?: Vector) {
   if (avatar.info & (AGENT_SITTING | AGENT_FLYING)) return
   const motion = motionOf(avatar, world.clock.now)
   const above = (p: Vector) => p.z - world.floorHeight(avatar.region, p)
   const height = above(avatar.position)
-  const held = height > HELD_UP_ABOVE + 1e-9 ? 'up' : height > SETTLES_WITHIN + 1e-9 ? 'stand' : height > 1e-6 ? 'near' : null
+  // Held up, it stays held up wherever the target takes it until let go.
+  const held = motion.held === 'up' || height > HELD_UP_ABOVE + 1e-9 ? 'up' : height > SETTLES_WITHIN + 1e-9 ? 'stand' : height > 1e-6 ? 'near' : null
   // A sit and a stand in between clear the flags of an avatar still held up.
   if (held === motion.held && (held !== 'up' || avatar.info & AGENT_IN_AIR)) return
   const stood = motion.stoodAt
   const taken = !from || above(from) <= 1e-3 || !!stood && stood.x === from.x && stood.y === from.y && stood.z === from.z
   if (!motion.held && !taken && !world.placedAvatarsFall) return
-  const was = motion.held
   motion.held = held
   motion.stoodAt = null
   if (held === 'up') {
@@ -1445,10 +1445,6 @@ export function wornPullHolds(world: World, avatar: WorldAvatar, from?: Vector) 
     motion.flyTried = false
     setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
     setState(world, avatar, 'Falling Down')
-  } else if (was === 'up') {
-    enter(world, motion, 'idle')
-    setFlags(avatar, 0, AGENT_IN_AIR)
-    setState(world, avatar, 'Standing')
   }
 }
 

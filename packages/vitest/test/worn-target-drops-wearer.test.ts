@@ -29,6 +29,8 @@ import type { Vector, WorldAvatar } from '../src/index.js'
 //   on from 0.16 m to 0.41 m it did the same, and lifted on from there to 1.12 m it read "Falling
 //   Down" and fell all the way to the box once let go. Lifted 0.46 m it stood and stayed in two of
 //   five runs, and in the other three it read "Walking" and "Striding" and fell.
+// - Held 3 m up, then given a new target 0.26 m or 0.01 m above the box, it came down there and
+//   still read "Falling Down" with AGENT_IN_AIR, and once let go it dropped and read "Landing".
 // - While it hung 3 m up, forward, back or a sideways key moved it no more than 0.02 m, down held
 //   for 1 s did nothing, a turning key turned it with no change of state, and up for 0.6 s started
 //   a flight, which stayed up once the target let go. Up tapped for 0.1 s or 0.3 s didn't fly it,
@@ -212,6 +214,20 @@ describe('a wearer a worn move target lifts off its floor', () => {
     world.advanceTime(1500)
     expect(avatar.info & AGENT_IN_AIR).toBe(AGENT_IN_AIR)
     world.advanceTime(2500)
+    expect(avatar.position.z).toBeCloseTo(ON_GROUND, 6)
+    expect(state(world, avatar)).toBe('Standing')
+  })
+
+  it.each([0.3, 0.05])('keeps a wearer held up while a new target brings it down to %s m, and drops it once let go', async (height) => {
+    const { world, avatar } = scene()
+    await wear(world, v(0, 0, 3), 2)
+    world.advanceTime(1500)
+    await wear(world, v(0, 0, height - 3), 4)
+    world.advanceTime(2500)
+    expect(avatar.position.z).toBeCloseTo(ON_GROUND + height, 2)
+    expect(state(world, avatar)).toBe('Falling Down')
+    expect(avatar.info & AGENT_IN_AIR).toBe(AGENT_IN_AIR)
+    world.advanceTime(3000)
     expect(avatar.position.z).toBeCloseTo(ON_GROUND, 6)
     expect(state(world, avatar)).toBe('Standing')
   })
