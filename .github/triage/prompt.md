@@ -7,7 +7,7 @@ The issue is in `.triage/issue.json`. The repository's other issues are in `.tri
 ## What you can do
 
 - Read, Grep and Glob anywhere in the repository: the code under `packages/`, the docs under `docs/`, `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, the tests, and the two files above.
-- Write a reproduction as Vitest test files in `packages/vitest/test/triage-repro/` (the only place you can write) and run them with exactly this command, with no arguments: `{{REPRO}}`. It runs every test file in that folder, in a container with no network, and prints the result. Look at existing tests in `packages/vitest/test/` to see how a test loads a script. Nothing else can be run: there is no shell, no package manager and no network.
+- Write a reproduction as Vitest test files named `packages/vitest/test/triage-repro/<name>.test.ts` (the only files you can write; put any LSL or SLua source inline) and run them with exactly this command, with no arguments: `{{REPRO}}`. It runs every test file in that folder, in a container with no network, and prints the result. Look at existing tests in `packages/vitest/test/` to see how a test loads a script. Nothing else can be run: there is no shell, no package manager and no network.
 
 ## Decide the outcome
 

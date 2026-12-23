@@ -256,10 +256,10 @@ describe('Claude arguments', () => {
 
   it('is a strict allow list with nothing loaded from the checkout', () => {
     const args = claudeArgs(base)
-    expect(args).toContain('--permission-mode dontAsk')
+    expect(args).toContain('--permission-mode dontAsk --permission-prompts none')
     expect(args).toContain('--restricted')
     expect(args).toContain('--tools Read,Grep,Glob,Write,Edit,Bash')
-    expect(args).toContain("--allowedTools 'Read,Grep,Glob,Write(//w/rezless/packages/vitest/test/triage-repro/**),Edit(//w/rezless/packages/vitest/test/triage-repro/**),Bash(/t/triage-tools/repro),StructuredOutput'")
+    expect(args).toContain("--allowedTools 'Read,Grep,Glob,Write(//w/rezless/packages/vitest/test/triage-repro/*.test.ts),Edit(//w/rezless/packages/vitest/test/triage-repro/*.test.ts),Bash(/t/triage-tools/repro),StructuredOutput'")
     expect(args).toContain('--setting-sources user --strict-mcp-config --disable-slash-commands')
     expect(args).toContain('--max-budget-usd 3')
     expect(args).toContain('--model claude-opus-5-5')

@@ -261,14 +261,17 @@ export function claudeArgs({ workspace, repro, model, budgetUsd, schema }) {
   if (!/^[\w.-]+$/.test(model)) throw new Error('model name is not plain')
   const budget = Number(budgetUsd)
   if (!(budget > 0 && budget <= 50)) throw new Error('budget must be a number of dollars between 0 and 50')
-  const dir = `/${workspace}/${REPRO_DIR}/**`
+  const dir = `/${workspace}/${REPRO_DIR}/*.test.ts`
   const allowed = ['Read', 'Grep', 'Glob', `Write(${dir})`, `Edit(${dir})`, `Bash(${repro})`, 'StructuredOutput']
   return [
     '--model', model,
     '--max-budget-usd', String(budget),
     '--restricted',
     '--tools', 'Read,Grep,Glob,Write,Edit,Bash',
+    // The action's subprocess scrub starts the session in manual mode whatever mode is
+    // passed; with nobody to answer prompts, manual and dontAsk both refuse what no rule allows.
     '--permission-mode', 'dontAsk',
+    '--permission-prompts', 'none',
     '--allowedTools', shellQuote(allowed.join(',')),
     '--setting-sources', 'user',
     '--strict-mcp-config',
