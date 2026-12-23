@@ -224,3 +224,26 @@ Not modelled yet:
 `scripts/build-slua-wasm.sh` rebuilds `packages/vm/wasm/slua.wasm` from SLua's
 source at that release, with the case tables `pnpm gen:case` writes in place of
 SLua's own. It needs Emscripten and CMake.
+
+## Large suites
+
+The first script with a given source compiles it. Later scripts with the same
+source and the same `coverage`, `swallowedRules` and `memoryLimit` options start
+from a copy of that compiled script instead of compiling it again. With Vitest's
+default `isolate: true` each test file starts without copies; with
+`isolate: false`, later test files in the same worker use the copies earlier
+ones made. The copies take about 64 MiB at most in each worker; past that, the
+source started least recently compiles again the next time.
+
+Vitest's `pool: 'threads'` runs test files in worker threads instead of child
+processes:
+
+```ts
+export default defineConfig({ test: { pool: 'threads' } })
+```
+
+rezless runs in either pool. A suite of LSL and SLua scripts passed the same
+tests and wrote the same LSL, SLua and JavaScript coverage files with
+`threads` as with the default `forks`, through both `LslCoverageReporter` and
+`LSL_COVERAGE=1` with `rezless-coverage`. Whether threads make a suite faster
+depends on the suite, so time yours both ways.
