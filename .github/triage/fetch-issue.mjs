@@ -27,6 +27,9 @@ writeFileSync(join(out, 'issue.json'), JSON.stringify({
   body: issue.body ?? '',
 }, null, 2))
 
+// Other issues' bodies are kept only when a maintainer or listed author wrote them, so
+// anyone else's text reaches Claude only through a title.
+const trusted = new Set([process.env.TRIAGE_MAINTAINER, ...String(process.env.TRIAGE_AUTHORS ?? '').split(/[\s,]+/)].filter(Boolean).map((a) => a.toLowerCase()))
 const others = (await paginate(`/repos/${repo()}/issues?state=all&sort=created&direction=desc`, 3000))
   .filter((i) => !i.pull_request && i.number !== number)
   .map((i) => JSON.stringify({
@@ -36,7 +39,7 @@ const others = (await paginate(`/repos/${repo()}/issues?state=all&sort=created&d
     state_reason: i.state_reason,
     created_at: i.created_at,
     labels: labels(i.labels),
-    body: (i.body ?? '').slice(0, BODY_CHARS),
+    body: trusted.has(i.user?.login?.toLowerCase()) ? (i.body ?? '').slice(0, BODY_CHARS) : '(not shown)',
   }))
 writeFileSync(join(out, 'issues.jsonl'), others.join('\n') + '\n')
 console.log(`Saved #${number} and ${others.length} other issues.`)

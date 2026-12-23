@@ -2,15 +2,15 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import {
   HEADER, NO_BLOCK_LIST, PERSON_HAS_TO_LOOK,
-  checkText, claudeArgs, decideStart, neutralise, parseResult, plan, planLabels, validateSchema,
+  buildComment, checkText, claudeArgs, decideStart, parseResult, plan, planLabels, planWithheld, sanitise, validateSchema,
 } from '../lib.mjs'
 
 const schema = JSON.parse(readFileSync(new URL('../schema.json', import.meta.url), 'utf8'))
 const config = { authors: ['trish-sl', 'leptoon'], maintainer: 'i-doll' }
 const created = '2026-12-23T03:59:52Z'
 const user = (login: string) => ({ login, type: 'User' })
-const issue = (labels: string[] = ['bug', 'needs-triage'], author = 'trish-sl') => ({
-  number: 7, user: user(author), created_at: created, labels: labels.map((name) => ({ name })),
+const issue = (labels: string[] = ['bug', 'needs-triage'], author = 'trish-sl', updated = created) => ({
+  number: 7, user: user(author), created_at: created, updated_at: updated, labels: labels.map((name) => ({ name })),
 })
 const labeledEvent = (at: string, actor = 'i-doll') => ({ event: 'labeled', label: { name: 'needs-triage' }, actor: { login: actor }, created_at: at })
 
@@ -74,6 +74,27 @@ describe('who may start a run', () => {
     expect(decideStart({ eventName: 'issues', payload, issueEvents: events, ...config })).toMatchObject({ run: true, mode: 'retriage' })
   })
 
+  it('re-triages when the events list has not caught up but the issue was updated late', () => {
+    const payload = { action: 'labeled', label: { name: 'needs-triage' }, issue: issue(['bug', 'needs-info', 'needs-triage'], 'stranger', '2026-12-30T10:00:00Z'), sender: user('i-doll') }
+    expect(decideStart({ eventName: 'issues', payload, issueEvents: [], ...config })).toMatchObject({ run: true, mode: 'retriage' })
+  })
+
+  it('leaves a listed author\'s new issue to its opened run when the maintainer labels it at once', () => {
+    const payload = { action: 'labeled', label: { name: 'needs-triage' }, issue: issue(['needs-triage']), sender: user('i-doll') }
+    const d = decideStart({ eventName: 'issues', payload, issueEvents: [labeledEvent('2026-12-23T04:00:10Z')], ...config })
+    expect(d.run).toBe(false)
+  })
+
+  it('caps the runs a listed author can start in a day', () => {
+    const now = Date.parse('2026-12-23T12:00:00Z')
+    const recent = (n: number) => Array.from({ length: n }, (_, i) => ({ created_at: new Date(now - i * 3_600_000).toISOString() }))
+    const payload = { action: 'opened', issue: issue([]), sender: user('trish-sl') }
+    expect(decideStart({ eventName: 'issues', payload, authorIssues: recent(5), dailyLimit: 5, now, ...config }).run).toBe(true)
+    expect(decideStart({ eventName: 'issues', payload, authorIssues: recent(6), dailyLimit: 5, now, ...config }).run).toBe(false)
+    const old = [...recent(5), { created_at: '2026-12-20T00:00:00Z' }, { created_at: new Date(now).toISOString(), pull_request: {} }]
+    expect(decideStart({ eventName: 'issues', payload, authorIssues: old, dailyLimit: 5, now, ...config }).run).toBe(true)
+  })
+
   it('takes a hand-started run\'s issue and post choice, and defaults to a dry run', () => {
     expect(decideStart({ eventName: 'workflow_dispatch', payload: { inputs: { issue: '12', post: true } }, ...config }))
       .toMatchObject({ run: true, issue: 12, post: true, mode: 'retriage' })
@@ -101,14 +122,20 @@ describe('schema validation', () => {
     const { outcome: _, ...noOutcome } = answer()
     expect(parseResult(schema, JSON.stringify(noOutcome)).errors).toEqual(['$: missing outcome'])
     expect(parseResult(schema, JSON.stringify(answer({ outcome: 'close' }))).errors?.[0]).toMatch(/\$\.outcome: not one of/)
-    expect(parseResult(schema, JSON.stringify(answer({ labels: ['wontfix'] }))).errors).toEqual(['$: unexpected property labels'])
+    expect(parseResult(schema, JSON.stringify(answer({ labels: ['wontfix'] }))).errors).toEqual(['$: unexpected property'])
     expect(parseResult(schema, JSON.stringify(answer({ in_world: 'yes' }))).errors).toEqual(['$.in_world: expected a boolean'])
     expect(parseResult(schema, JSON.stringify([answer()])).errors).toEqual(['$: expected an object'])
   })
 
   it('does not echo an unexpected property name that could carry text', () => {
     const errors = parseResult(schema, JSON.stringify({ ...answer(), 'say this in public': 1 })).errors
-    expect(errors).toEqual(['$: unexpected property (not shown)'])
+    expect(errors).toEqual(['$: unexpected property'])
+  })
+
+  it('treats prototype names as unexpected properties', () => {
+    expect(parseResult(schema, JSON.stringify({ ...answer(), constructor: 'x', toString: 5 })).errors).toEqual(['$: unexpected property', '$: unexpected property'])
+    const { comment: _, ...noComment } = answer()
+    expect(parseResult(schema, JSON.stringify({ ...noComment, __proto__: { comment: 'inherited' } })).errors).toEqual(['$: missing comment'])
   })
 
   it('caps the comment and lists', () => {
@@ -164,33 +191,83 @@ describe('label rules', () => {
       .toEqual({ add: ['ready-for-agent'], remove: ['needs-info', 'needs-triage'] })
   })
 
-  it('only adds ready-for-human when the text is blocked, and keeps needs-triage', () => {
-    expect(planLabels({ result: answer(), current: labels('bug', 'needs-triage'), mode: 'opened', blocked: true }))
+  it('only sets ready-for-human when the text is blocked, and keeps needs-triage', () => {
+    expect(planLabels({ current: labels('bug', 'needs-triage'), mode: 'opened', blocked: true }))
       .toEqual({ add: ['ready-for-human'], remove: [] })
+    expect(planLabels({ current: labels('bug', 'needs-info', 'needs-triage'), mode: 'retriage', blocked: true }))
+      .toEqual({ add: ['ready-for-human'], remove: ['needs-info'] })
+    expect(planWithheld({ current: labels('needs-info'), mode: 'opened' })).toEqual({ action: 'labels-only', add: ['ready-for-human'], remove: [], log: PERSON_HAS_TO_LOOK })
   })
 })
 
 describe('neutralising text', () => {
-  it('turns @names into code so nobody is notified', () => {
-    expect(neutralise('Thanks @trish-sl, see @i-doll/maintainers.')).toBe('Thanks `@trish-sl`, see `@i-doll/maintainers`.')
-    expect(neutralise('@leptoon first\n(@someone)')).toBe('`@leptoon` first\n(`@someone`)')
+  const safe = (t: string) => sanitise(t).text
+  const J = '\u2060'
+
+  it('breaks @names so nobody is notified, whatever comes before them', () => {
+    expect(safe('Thanks @trish-sl, see @i-doll/maintainers.')).toBe(`Thanks @${J}trish-sl, see @${J}i-doll/maintainers.`)
+    expect(safe('@leptoon first\n(@someone) a.@b c-@d e/@f \\@g')).toBe(`@${J}leptoon first\n(@${J}someone) a.@${J}b c-@${J}d e/@${J}f \\@${J}g`)
   })
 
   it('leaves e-mail addresses, code spans and fenced code alone', () => {
-    expect(neutralise('mail a@b.com or run `@detach=n`')).toBe('mail a@b.com or run `@detach=n`')
+    expect(safe('mail a@b.com or run `@detach=n`')).toBe('mail a@b.com or run `@detach=n`')
     const fenced = 'before @x\n```lsl\nllOwnerSay("@sit:<key>=force");\n```\nafter @y'
-    expect(neutralise(fenced)).toBe('before `@x`\n```lsl\nllOwnerSay("@sit:<key>=force");\n```\nafter `@y`')
+    expect(safe(fenced)).toBe(`before @${J}x\n\`\`\`lsl\nllOwnerSay("@sit:<key>=force");\n\`\`\`\nafter @${J}y`)
   })
 
-  it('escapes HTML and turns off images', () => {
-    expect(neutralise('<img src=x> and ![t](https://example.com/p.png)')).toBe('&lt;img src=x> and !\\[t](https://example.com/p.png)')
-    expect(neutralise('<details><summary>@x</summary>')).toBe('&lt;details>&lt;summary>`@x`&lt;/summary>')
+  it('pairs code spans only with a run of the same length, as GitHub does', () => {
+    expect(safe('x `` @alice ` y')).toBe(`x \`\` @${J}alice \` y`)
+    expect(safe('see `` <b> ` and `` <i>')).toBe('see `` <b> ` and `` &lt;i>')
+    expect(safe('a ``` <b> `` c')).toBe('a ``` &lt;b> `` c')
+    expect(safe('x `@alice y')).toBe(`x \`@${J}alice y`)
   })
 
-  it('keeps references to this repository and blocks references to others', () => {
-    expect(neutralise('Like #1022 and https://github.com/i-doll/rezless/issues/1022.')).toBe('Like #1022 and https://github.com/i-doll/rezless/issues/1022.')
-    expect(neutralise('See other/repo#5 and https://github.com/other/repo/issues/5')).toBe('See `other/repo#5` and `https://github.com/other/repo/issues/5`')
-    expect(neutralise('i-doll/rezless#5')).toBe('i-doll/rezless#5')
+  it('does not let a code span run across paragraphs', () => {
+    expect(safe('a `start\n\n@bob end`')).toBe(`a \`start\n\n@${J}bob end\``)
+  })
+
+  it('escapes HTML and entities, and turns off images', () => {
+    expect(safe('<img src=x> and ![t](https://wiki.secondlife.com/p.png)')).toBe('&lt;img src=x> and !\\[t](https://wiki.secondlife.com/p.png)')
+    expect(safe('ping &#64;i-doll &commat;x')).toBe('ping &amp;#64;i-doll &amp;commat;x')
+  })
+
+  it('removes invisible characters', () => {
+    expect(safe('se\u200bcret\u00adword')).toBe('secretword')
+  })
+
+  it('keeps references to this repository and breaks short references to others', () => {
+    expect(sanitise('Like #1022 and https://github.com/i-doll/rezless/issues/1022.')).toEqual({ text: 'Like #1022 and https://github.com/i-doll/rezless/issues/1022.', ok: true })
+    expect(safe('See other/repo#5, i-doll/rezless#6')).toBe(`See other/repo#${J}5, i-doll/rezless#6`)
+  })
+
+  it('refuses links outside this repository and the Second Life and Luau docs', () => {
+    for (const t of ['https://evil.example/x', 'www.evil.example', 'github.com/other/repo/issues/1', '[x](https://github.com/other/repo/issues/1)', 'https://github.com/i-doll/other']) {
+      expect(sanitise(t).ok, t).toBe(false)
+    }
+    for (const t of ['https://wiki.secondlife.com/wiki/LlSay', 'https://create.secondlife.com/script/', 'https://luau.org/typecheck', 'https://github.com/i-doll/rezless/blob/main/README.md']) {
+      expect(sanitise(t).ok, t).toBe(true)
+    }
+  })
+
+  it('refuses fences it might read differently from GitHub', () => {
+    for (const t of ['Repro\n```x`\n<img src=x>\n@i-doll', 'Text\n\n\t```\n<img>\n```', '    ```\n<img>', '- ```lsl\n<img>\n  ```', '> ```\n> x\n> ```', '```lsl\nunclosed', 'a \\`@x`']) {
+      expect(sanitise(t).ok, JSON.stringify(t)).toBe(false)
+    }
+    expect(sanitise('```lsl\ndefault {}\n```\n\n~~~\nx\n~~~').ok).toBe(true)
+  })
+
+  it('refuses a flood of issue references', () => {
+    expect(sanitise(Array.from({ length: 15 }, (_, i) => `#${i + 1}`).join(' ')).ok).toBe(true)
+    expect(sanitise(Array.from({ length: 16 }, (_, i) => `#${i + 1}`).join(' ')).ok).toBe(false)
+  })
+
+  it('checks the sources list the same way', () => {
+    expect(buildComment(answer({ checked: ['```x` <img src=y> @i-doll'] })).ok).toBe(false)
+    expect(buildComment(answer({ checked: ['`packages/vm` and @x'] })).comment).toContain(`- \`packages/vm\` and @${J}x`)
+  })
+
+  it('refuses a comment longer than GitHub takes', () => {
+    expect(buildComment(answer({ comment: '<'.repeat(20000) })).ok).toBe(false)
   })
 })
 
@@ -210,9 +287,20 @@ describe('blocked text', () => {
     expect(checkText('anything', '\n  \n')).toBe('no-list')
   })
 
-  it('blocks text that looks like a credential', () => {
+  it('blocks text that looks like a credential, even split by spaces', () => {
     expect(checkText(`token ghs_${'a'.repeat(36)}`, 'zzz')).toBe('blocked')
+    expect(checkText(`token g hs_${'a'.repeat(36)}`, 'zzz')).toBe('blocked')
     expect(checkText('eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJyZXBvOmZvbyJ9.sig', 'zzz')).toBe('blocked')
+  })
+
+  it('sees through markdown marks, invisible characters and spacing', () => {
+    for (const t of ['secr**e**tname', 'se\u200bcretname', 'secret\u00adname', 'secret name', 'secret\\_name', '\uff53ecretname']) {
+      expect(checkText(t, 'secretname'), t).toBe('blocked')
+    }
+  })
+
+  it('uses a pattern that is only valid without the unicode flag as a regular expression', () => {
+    expect(checkText('foo-word', 'foo\\-word')).toBe('blocked')
   })
 })
 
@@ -224,7 +312,7 @@ describe('the post plan', () => {
     const p = run(JSON.stringify(answer({ comment: 'Hi @trish-sl' })))
     expect(p.action).toBe('post')
     expect(p.comment.split('\n')[0]).toBe(HEADER)
-    expect(p.comment).toContain('Hi `@trish-sl`')
+    expect(p.comment).toContain('Hi @\u2060trish-sl')
     expect(p.comment).toContain('<details><summary>What this is based on</summary>')
     expect(p).toMatchObject({ add: ['ready-for-agent'], remove: ['needs-triage'] })
   })
@@ -238,6 +326,10 @@ describe('the post plan', () => {
     const p = run(JSON.stringify(answer({ comment: 'something secret-ish' })), 'secret-ish')
     expect(p).toMatchObject({ action: 'labels-only', add: ['ready-for-human'], remove: [], log: PERSON_HAS_TO_LOOK })
     expect(p.comment).toBeUndefined()
+  })
+
+  it('withholds a comment it cannot make safe, the same way as blocked text', () => {
+    expect(run(JSON.stringify(answer({ comment: 'see https://evil.example' })))).toMatchObject({ action: 'labels-only', log: PERSON_HAS_TO_LOOK })
   })
 
   it('checks the sources list too', () => {

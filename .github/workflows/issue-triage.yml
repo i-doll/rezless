@@ -28,6 +28,8 @@ env:
   TRIAGE_AUTHORS: trish-sl,leptoon
   # The only account whose needs-triage label starts a run.
   TRIAGE_MAINTAINER: i-doll
+  # New issues an author may open in a day before the rest wait for the maintainer.
+  TRIAGE_DAILY_LIMIT: '5'
   TRIAGE_MODEL: claude-opus-5-5
   TRIAGE_BUDGET_USD: '3'
   TRIAGE_MINUTES: '20'
@@ -82,7 +84,8 @@ jobs:
       issues: read
       id-token: write
     outputs:
-      result: ${{ steps.claude.outputs.structured_output }}
+      verdict: ${{ steps.vet.outputs.verdict }}
+      result: ${{ steps.vet.outputs.result }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -128,6 +131,15 @@ jobs:
           anthropic_service_account_id: svac_01BbLSxYQkSoEY9aToiAT9yN
           anthropic_workspace_id: wrkspc_01SCsJd1EFGsugcpprbFjmZs
 
+      # The raw answer stays in this job: a step's env is printed in the public log, so the
+      # post job gets the answer only once it has passed this check.
+      - name: Check the answer
+        id: vet
+        env:
+          TRIAGE_EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          TRIAGE_BLOCKED_TEXT: ${{ secrets.TRIAGE_BLOCKED_TEXT }}
+        run: node "$RUNNER_TEMP/triage-tools/vet.mjs"
+
   post:
     needs: [gate, investigate]
     if: needs.investigate.result == 'success'
@@ -160,6 +172,7 @@ jobs:
           TRIAGE_ISSUE: ${{ needs.gate.outputs.issue }}
           TRIAGE_POST: ${{ needs.gate.outputs.post }}
           TRIAGE_MODE: ${{ needs.gate.outputs.mode }}
+          TRIAGE_VERDICT: ${{ needs.investigate.outputs.verdict }}
           TRIAGE_RESULT: ${{ needs.investigate.outputs.result }}
           TRIAGE_BLOCKED_TEXT: ${{ secrets.TRIAGE_BLOCKED_TEXT }}
         run: node .github/triage/post.mjs

@@ -8,7 +8,7 @@ export function repo() {
   return r
 }
 
-export async function api(path, { method = 'GET', body } = {}) {
+export async function api(path, { method = 'GET', body, allow404 = false } = {}) {
   const token = process.env.GITHUB_TOKEN
   if (!token) throw new Error('GITHUB_TOKEN is not set')
   const res = await fetch(`${API}${path}`, {
@@ -21,6 +21,7 @@ export async function api(path, { method = 'GET', body } = {}) {
     },
     body: body ? JSON.stringify(body) : undefined,
   })
+  if (allow404 && res.status === 404) return null
   if (!res.ok) throw new Error(`${method} ${path}: HTTP ${res.status}`)
   return res.status === 204 ? null : res.json()
 }

@@ -8,12 +8,20 @@ const authors = parseList(process.env.TRIAGE_AUTHORS)
 const maintainer = process.env.TRIAGE_MAINTAINER
 if (!maintainer) throw new Error('TRIAGE_MAINTAINER is not set')
 
+const dailyLimit = Number(process.env.TRIAGE_DAILY_LIMIT)
+if (!(dailyLimit >= 0)) throw new Error('TRIAGE_DAILY_LIMIT is not a number')
+
 let issueEvents = []
+let authorIssues = []
 if (eventName === 'issues' && payload.action === 'labeled' && Number.isInteger(payload.issue?.number)) {
   issueEvents = await paginate(`/repos/${repo()}/issues/${payload.issue.number}/events`, 1000)
 }
+const author = payload.issue?.user?.login
+if (eventName === 'issues' && payload.action === 'opened' && typeof author === 'string' && authors.some((a) => a.toLowerCase() === author.toLowerCase())) {
+  authorIssues = await api(`/repos/${repo()}/issues?creator=${encodeURIComponent(author)}&state=all&sort=created&direction=desc&per_page=100`)
+}
 
-const decision = decideStart({ eventName, payload, issueEvents, authors, maintainer })
+const decision = decideStart({ eventName, payload, issueEvents, authorIssues, authors, maintainer, dailyLimit })
 if (decision.run && eventName === 'workflow_dispatch') {
   const issue = await api(`/repos/${repo()}/issues/${decision.issue}`)
   if (issue.pull_request) Object.assign(decision, { run: false, reason: 'that number is a pull request' })

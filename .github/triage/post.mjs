@@ -1,31 +1,29 @@
 // Posts the triage result: one comment and the labels. Runs no AI and nothing from the
-// investigation except its answer, which it validates and checks before posting.
+// investigation. It gets the answer only when the investigate job's check passed it, and
+// validates and checks it again before posting.
 import { readFileSync } from 'node:fs'
 import { api, paginate, repo, summary } from './github.mjs'
-import { ALLOWED_LABELS, plan } from './lib.mjs'
+import { ALLOWED_LABELS, plan, planWithheld } from './lib.mjs'
 
 const number = Number(process.env.TRIAGE_ISSUE)
 if (!Number.isInteger(number) || number < 1) throw new Error('TRIAGE_ISSUE is not an issue number')
 const post = process.env.TRIAGE_POST === 'true'
 const mode = process.env.TRIAGE_MODE
+const verdict = process.env.TRIAGE_VERDICT
 const schema = JSON.parse(readFileSync(new URL('schema.json', import.meta.url), 'utf8'))
 
 const issue = await api(`/repos/${repo()}/issues/${number}`)
-const result = plan({
-  schema,
-  raw: process.env.TRIAGE_RESULT ?? '',
-  current: issue.labels,
-  mode,
-  blockList: process.env.TRIAGE_BLOCKED_TEXT,
-})
+const current = issue.labels
+let result
+if (verdict === 'blocked') result = planWithheld({ current, mode })
+else if (verdict === 'post') result = plan({ schema, raw: process.env.TRIAGE_RESULT ?? '', current, mode, blockList: process.env.TRIAGE_BLOCKED_TEXT })
+else throw new Error('TRIAGE_VERDICT is not set')
 
 console.log(result.log)
 const changes = [...result.add.map((l) => `+${l}`), ...result.remove.map((l) => `-${l}`)].join(' ') || 'none'
-if (result.action === 'post') {
-  summary(`### Triage of #${number}${post ? '' : ' (dry run, nothing posted)'}\n\nLabels: ${changes}\n\n${result.comment}`)
-} else {
-  summary(`### Triage of #${number}${post ? '' : ' (dry run)'}\n\n${result.log}${result.action === 'labels-only' ? `\n\nLabels: ${changes}` : ''}`)
-}
+const title = `### Triage of #${number}${post ? '' : ' (dry run, nothing posted)'}`
+if (result.action === 'post') summary(`${title}\n\nLabels: ${changes}\n\n${result.comment}`)
+else summary(`${title}\n\n${result.log}${result.action === 'labels-only' ? `\n\nLabels: ${changes}` : ''}`)
 if (result.failed) process.exit(1)
 if (!post) process.exit(0)
 
@@ -40,6 +38,7 @@ if (result.add.length) {
   await api(`/repos/${repo()}/issues/${number}/labels`, { method: 'POST', body: { labels: result.add } })
 }
 for (const l of result.remove) {
-  await api(`/repos/${repo()}/issues/${number}/labels/${encodeURIComponent(l)}`, { method: 'DELETE' })
+  // Someone may have removed it in the meantime.
+  await api(`/repos/${repo()}/issues/${number}/labels/${encodeURIComponent(l)}`, { method: 'DELETE', allow404: true })
 }
 console.log(`Labels: ${changes}`)

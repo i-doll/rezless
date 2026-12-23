@@ -8,6 +8,7 @@ export const NO_BLOCK_LIST = 'Nothing was posted: the TRIAGE_BLOCKED_TEXT secret
 
 // Labels the issue templates add are applied a second or two after the issue is created.
 const AT_CREATION_MS = 60_000
+const DAY_MS = 24 * 60 * 60 * 1000
 
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase()
 const labelNames = (labels) => (labels ?? []).map((l) => (typeof l === 'string' ? l : l.name))
@@ -20,8 +21,9 @@ export function parseList(text) {
 /**
  * Whether this event starts a triage run.
  * `issueEvents` is the issue's event list from the REST API, needed only for `labeled`.
+ * `authorIssues` are the author's recent issues, needed only for `opened`, to cap runs per day.
  */
-export function decideStart({ eventName, payload, issueEvents = [], authors, maintainer }) {
+export function decideStart({ eventName, payload, issueEvents = [], authorIssues = [], authors, maintainer, dailyLimit = Infinity, now = Date.now() }) {
   const skip = (reason) => ({ run: false, reason })
   if (eventName === 'workflow_dispatch') {
     const raw = String(payload?.inputs?.issue ?? '').trim()
@@ -34,13 +36,16 @@ export function decideStart({ eventName, payload, issueEvents = [], authors, mai
   const sender = payload?.sender
   if (!issue || !sender) return skip('the event has no issue or sender')
   if (sender.type !== 'User') return skip('started by a bot')
+  const author = issue.user?.login
+  const listed = authors.some((a) => same(a, author))
 
   if (payload.action === 'opened') {
-    const author = issue.user?.login
     if (same(author, maintainer)) return skip('the maintainer\'s issues start triage through the needs-triage label')
     if (!same(sender.login, author)) return skip('opened by someone other than the author')
-    if (!authors.some((a) => same(a, author))) return skip('the author is not on the triage list')
+    if (!listed) return skip('the author is not on the triage list')
     if (hasStateLabel(issue.labels)) return skip('the issue already has a state label')
+    const today = authorIssues.filter((i) => !i.pull_request && now - Date.parse(i.created_at) < DAY_MS).length
+    if (today > dailyLimit) return skip(`the author opened more than ${dailyLimit} issues in a day; add needs-triage to triage this one`)
     return { run: true, reason: 'opened by a listed author', issue: issue.number, post: true, mode: 'opened' }
   }
 
@@ -52,9 +57,11 @@ export function decideStart({ eventName, payload, issueEvents = [], authors, mai
       .filter((e) => e.event === 'labeled' && e.label?.name === TRIGGER_LABEL && same(e.actor?.login, maintainer))
       .map((e) => Date.parse(e.created_at))
       .filter(Number.isFinite)
-    const latest = labelled.length ? Math.max(...labelled) : created
-    const atCreation = !Number.isFinite(created) || latest - created <= AT_CREATION_MS
-    if (atCreation) {
+    // Late if either says so: the events list can lag behind the webhook.
+    const eventsLate = labelled.length > 0 && Math.max(...labelled) - created > AT_CREATION_MS
+    const payloadLate = Date.parse(issue.updated_at) - created > AT_CREATION_MS
+    if (!eventsLate && !payloadLate) {
+      if (listed) return skip('a listed author\'s issue is triaged when it is opened')
       if (hasStateLabel(issue.labels)) return skip('the issue was opened with a state label')
       return { run: true, reason: 'opened by the maintainer with the label', issue: issue.number, post: true, mode: 'opened' }
     }
@@ -70,11 +77,11 @@ export function validateSchema(schema, value, path = '$') {
   const type = schema.type
   if (type === 'object') {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return [`${path}: expected an object`]
-    for (const key of schema.required ?? []) if (!(key in value)) fail(`missing ${key}`)
+    for (const key of schema.required ?? []) if (!Object.hasOwn(value, key)) fail(`missing ${key}`)
     for (const [key, v] of Object.entries(value)) {
-      const sub = schema.properties?.[key]
-      if (sub) errors.push(...validateSchema(sub, v, `${path}.${key}`))
-      else if (schema.additionalProperties === false) fail(`unexpected property ${/^\w{1,40}$/.test(key) ? key : '(not shown)'}`)
+      if (Object.hasOwn(schema.properties ?? {}, key)) errors.push(...validateSchema(schema.properties[key], v, `${path}.${key}`))
+      // The name is Claude's text, so it is never shown.
+      else if (schema.additionalProperties === false) fail('unexpected property')
     }
   } else if (type === 'array') {
     if (!Array.isArray(value)) return [`${path}: expected an array`]
@@ -119,80 +126,141 @@ export function planLabels({ result, current, mode, blocked }) {
   const remove = []
   const want = (l) => { if (!have.has(l) && !add.includes(l)) add.push(l) }
   const drop = (l) => { if (have.has(l) && !remove.includes(l)) remove.push(l) }
+  const keepState = mode === 'opened' && hasStateLabel(current)
+  const setState = (state) => {
+    want(state)
+    if (!keepState) for (const s of STATE_LABELS) if (s !== state) drop(s)
+  }
 
   if (blocked) {
-    want('ready-for-human')
-    return { add, remove }
+    setState('ready-for-human')
+  } else {
+    if (!keepState) {
+      const state = result.outcome === 'duplicate' ? 'ready-for-human' : result.outcome
+      want(result.category)
+      for (const c of CATEGORY_LABELS) if (c !== result.category) drop(c)
+      setState(state)
+      if (result.in_world && state === 'ready-for-agent') want('in-world')
+    }
+    if (result.documentation) want('documentation')
+    drop(TRIGGER_LABEL)
   }
-  const keepState = mode === 'opened' && hasStateLabel(current)
-  if (!keepState) {
-    const state = result.outcome === 'duplicate' ? 'ready-for-human' : result.outcome
-    want(result.category)
-    for (const c of CATEGORY_LABELS) if (c !== result.category) drop(c)
-    want(state)
-    for (const s of STATE_LABELS) if (s !== state) drop(s)
-    if (result.in_world && state === 'ready-for-agent') want('in-world')
-  }
-  if (result.documentation) want('documentation')
-  drop(TRIGGER_LABEL)
   for (const l of [...add, ...remove]) {
     if (!ALLOWED_LABELS.includes(l)) throw new Error(`label ${l} is not on the fixed list`)
   }
   return { add, remove }
 }
 
-const REPO_URL = /^https:\/\/github\.com\/i-doll\/rezless(?:[/#?]|$)/i
-const GITHUB_REF_URL = /https?:\/\/(?:www\.)?github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull|discussions|commit)\/[\w#/-]+/gi
+const ALLOWED_HOSTS = new Set(['wiki.secondlife.com', 'create.secondlife.com', 'secondlife.com', 'luau.org', 'luau-lang.org'])
+const MAX_ISSUE_REFS = 15
+const MAX_COMMENT = 60_000
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
+// A fence this parser would not read the way GitHub does: indented, or inside a list or quote.
+const FENCE_LIKE = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s*)*(?:`{3,}|~{3,})/
 
-/** Applies fn to the parts of markdown outside fenced code blocks and inline code spans. */
-function outsideCode(text, fn) {
-  const out = []
-  let fence = null
-  let prose = []
-  const flush = () => {
-    if (!prose.length) return
-    const joined = prose.join('\n')
-    out.push(joined.split(/(`+[^`]*?`+)/).map((part, i) => (i % 2 ? part : fn(part))).join(''))
-    prose = []
+function linkAllowed(url) {
+  const u = /^(?:https?:\/\/)?(?:www\.)?([^/?#:]+)(\/[^?#]*)?/i.exec(url)
+  if (!u) return false
+  const host = u[1].toLowerCase()
+  if (host === 'github.com') return /^\/i-doll\/rezless(?:\/|$)/i.test(u[2] ?? '')
+  return ALLOWED_HOSTS.has(host)
+}
+
+/** Escapes one piece of prose and reports anything it can't make safe. */
+function prose(text, problems) {
+  for (const m of text.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"'`)\]]+|\bgithub\.com\/[^\s<>"'`)\]]*/gi)) {
+    if (!linkAllowed(m[0])) problems.push('link')
   }
-  for (const line of text.split('\n')) {
-    const m = /^\s{0,3}(`{3,}|~{3,})/.exec(line)
-    if (fence) {
-      out.push(line)
-      if (m && m[1][0] === fence[0] && m[1].length >= fence.length) fence = null
-    } else if (m) {
-      flush()
-      fence = m[1]
-      out.push(line)
-    } else {
-      prose.push(line)
-    }
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/!\[/g, '!\\[')
+    .replace(/(^|[^A-Za-z0-9_])@(?=[A-Za-z0-9])/g, '$1@\u2060')
+    .replace(/([\w.-]+\/[\w.-]+)#(?=\d)/g, (m, repo) => (/^i-doll\/rezless$/i.test(repo) ? m : `${repo}#\u2060`))
+}
+
+/** Escapes a paragraph outside its code spans. A backtick run is a span only if a run of the same length closes it. */
+function paragraph(par, problems) {
+  const runs = [...par.matchAll(/`+/g)]
+  let out = ''
+  let pos = 0
+  for (let i = 0; i < runs.length; i++) {
+    const n = runs[i][0].length
+    const j = runs.findIndex((r, k) => k > i && r[0].length === n)
+    if (j < 0) continue
+    out += prose(par.slice(pos, runs[i].index), problems) + par.slice(runs[i].index, runs[j].index + n)
+    pos = runs[j].index + n
+    i = j
   }
-  flush()
-  return out.join('\n')
+  return out + prose(par.slice(pos), problems)
 }
 
 /**
- * Makes model-written markdown safe to post: no @mentions, no cross-repository references,
- * no images and no raw HTML outside code.
+ * Makes model-written markdown safe to post: no @mentions, no references to other repositories,
+ * no images, no raw HTML or entities, no invisible characters, and links only to this repository
+ * and the Second Life and Luau docs. Returns { text, ok }; ok is false when the text has
+ * something it can't make safe, such as markdown it might read differently from GitHub.
  */
-export function neutralise(text) {
-  return outsideCode(text, (part) =>
-    part
-      .replace(/</g, '&lt;')
-      .replace(/!\[/g, '!\\[')
-      .replace(GITHUB_REF_URL, (url) => (REPO_URL.test(url) ? url : `\`${url}\``))
-      .replace(/(^|[^\w`/])([\w.-]+\/[\w.-]+#\d+)/g, (_, pre, ref) => (/^i-doll\/rezless#/i.test(ref) ? pre + ref : `${pre}\`${ref}\``))
-      .replace(/(^|[^\w`.@/-])@([A-Za-z0-9][\w-]*(?:\/[\w-]+)?)/g, (_, pre, name) => `${pre}\`@${name}\``),
-  )
+export function sanitise(input) {
+  const problems = []
+  const text = input.normalize('NFKC').replace(/\p{Cf}/gu, '')
+  if (/\\`/.test(text)) problems.push('escaped backtick')
+  const out = []
+  let block = []
+  let fence = null
+  const flush = () => {
+    if (!block.length) return
+    out.push(block.join('\n').split(/(\n[ \t]*\n)/).map((p, i) => (i % 2 ? p : paragraph(p, problems))).join(''))
+    block = []
+  }
+  for (const line of text.split('\n')) {
+    if (fence) {
+      out.push(line)
+      const close = FENCE_CLOSE.exec(line)
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null
+      continue
+    }
+    const open = FENCE_OPEN.exec(line)
+    if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
+      flush()
+      fence = open[1]
+      out.push(line)
+      continue
+    }
+    if (FENCE_LIKE.test(line)) problems.push('fence')
+    block.push(line)
+  }
+  flush()
+  if (fence) problems.push('unclosed fence')
+  const refs = new Set([...text.matchAll(/(?<![\w&])#(\d+)\b/g)].map((m) => m[1]))
+  if (refs.size > MAX_ISSUE_REFS) problems.push('references')
+  return { text: out.join('\n'), ok: problems.length === 0 }
 }
 
 const TOKEN_LIKE = [
-  /\bgh[opsur]_[A-Za-z0-9]{20,}/,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}/,
-  /\bsk-ant-[\w-]{10,}/,
-  /\beyJ[\w-]{10,}\.[\w-]{10,}\./,
+  /gh[opsur]_[A-Za-z0-9]{20,}/,
+  /github_pat_[A-Za-z0-9_]{20,}/,
+  /sk-ant-[\w-]{10,}/,
+  /eyJ[\w-]{10,}\.[\w-]{10,}\./,
 ]
+
+/** The text as a reader sees it, and with markdown marks and then all spacing taken out. */
+function readings(text) {
+  const base = text.normalize('NFKC').replace(/\p{Cf}/gu, '')
+  return [base, base.replace(/[*_~`\\]/g, ''), base.replace(/[\s*_~`\\]+/g, '')]
+}
+
+function compile(pattern) {
+  for (const flags of ['iu', 'i']) {
+    try {
+      return new RegExp(pattern, flags)
+    } catch {
+      // try the next flags
+    }
+  }
+  return null
+}
 
 /**
  * Whether text may be posted. `blockList` is the TRIAGE_BLOCKED_TEXT secret: one
@@ -202,50 +270,51 @@ const TOKEN_LIKE = [
 export function checkText(text, blockList) {
   const patterns = String(blockList ?? '').split('\n').map((l) => l.trim()).filter(Boolean)
   if (!patterns.length) return 'no-list'
-  if (TOKEN_LIKE.some((re) => re.test(text))) return 'blocked'
-  const lower = text.toLowerCase()
+  const views = readings(text)
+  const unspaced = views[0].replace(/\s+/g, '')
+  if ([...views, unspaced].some((v) => TOKEN_LIKE.some((re) => re.test(v)))) return 'blocked'
   for (const p of patterns) {
-    let re = null
-    try {
-      re = new RegExp(p, 'iu')
-    } catch {
-      re = null
-    }
-    if (re ? re.test(text) : lower.includes(p.toLowerCase())) return 'blocked'
+    const re = compile(p)
+    if (views.some((v) => (re ? re.test(v) : v.toLowerCase().includes(p.toLowerCase())))) return 'blocked'
   }
   return 'ok'
 }
 
-/** The comment body: the fixed header, Claude's text, and what it is based on. */
+/** The comment body: the fixed header, Claude's text, and what it is based on. Returns { comment, ok }. */
 export function buildComment(result) {
-  const parts = [HEADER, '', neutralise(result.comment.trim())]
+  const body = sanitise(result.comment.trim())
+  const parts = [HEADER, '', body.text]
+  let ok = body.ok
   const checked = (result.checked ?? []).map((c) => c.replace(/\s+/g, ' ').trim()).filter(Boolean)
   if (checked.length) {
-    parts.push('', '<details><summary>What this is based on</summary>', '')
-    for (const c of checked) parts.push(`- ${neutralise(c)}`)
-    parts.push('', '</details>')
+    const list = sanitise(checked.map((c) => `- ${c}`).join('\n'))
+    ok &&= list.ok
+    parts.push('', '<details><summary>What this is based on</summary>', '', list.text, '', '</details>')
   }
-  return parts.join('\n')
+  const comment = parts.join('\n')
+  return { comment, ok: ok && comment.length <= MAX_COMMENT }
+}
+
+/** What to do when the answer can't be posted: set ready-for-human and say only that. */
+export function planWithheld({ current, mode }) {
+  return { action: 'labels-only', ...planLabels({ current, mode, blocked: true }), log: PERSON_HAS_TO_LOOK }
 }
 
 /**
  * Everything the post job decides, with no network access: what to post and which labels to change.
- * Returns { action: 'post' | 'labels-only' | 'nothing', comment?, add, remove, log }.
+ * Returns { action: 'post' | 'labels-only' | 'nothing', comment?, add, remove, log, failed?, result? }.
  */
 export function plan({ schema, raw, current, mode, blockList }) {
   const parsed = parseResult(schema, raw)
   if (parsed.errors) {
     return { action: 'nothing', add: [], remove: [], log: `The answer was malformed, so nothing was posted:\n${parsed.errors.join('\n')}`, failed: true }
   }
-  const comment = buildComment(parsed.result)
-  const verdict = checkText([parsed.result.comment, ...parsed.result.checked, comment].join('\n'), blockList)
+  const verdict = checkText([parsed.result.comment, ...parsed.result.checked].join('\n'), blockList)
   if (verdict === 'no-list') return { action: 'nothing', add: [], remove: [], log: NO_BLOCK_LIST, failed: true }
-  if (verdict === 'blocked') {
-    const labels = planLabels({ result: parsed.result, current, mode, blocked: true })
-    return { action: 'labels-only', ...labels, log: PERSON_HAS_TO_LOOK }
-  }
+  const built = buildComment(parsed.result)
+  if (verdict === 'blocked' || !built.ok) return planWithheld({ current, mode })
   const labels = planLabels({ result: parsed.result, current, mode, blocked: false })
-  return { action: 'post', comment, ...labels, log: 'Posting the triage comment.' }
+  return { action: 'post', comment: built.comment, ...labels, log: 'Posting the triage comment.', result: parsed.result }
 }
 
 export const REPRO_DIR = 'packages/vitest/test/triage-repro'
