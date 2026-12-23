@@ -206,11 +206,11 @@ describe('neutralising text', () => {
 
   it('breaks @names so nobody is notified, whatever comes before them', () => {
     expect(safe('Thanks @trish-sl, see @i-doll/maintainers.')).toBe(`Thanks @${J}trish-sl, see @${J}i-doll/maintainers.`)
-    expect(safe('@leptoon first\n(@someone) a.@b c-@d e/@f \\@g')).toBe(`@${J}leptoon first\n(@${J}someone) a.@${J}b c-@${J}d e/@${J}f \\@${J}g`)
+    expect(safe('@leptoon first\n(@someone) a.@b c-@d e/@f \\@g')).toBe(`@${J}leptoon first\n(@${J}someone) a.@${J}b c-@${J}d e/@${J}f \\\\@${J}g`)
   })
 
-  it('leaves e-mail addresses, the text of code spans and fenced code alone', () => {
-    expect(safe('mail a@b.com or run `@detach=n` and `a < b && c`')).toBe(`mail a@b.com or run \`@${J}detach=n\` and \`a < b && c\``)
+  it('leaves the text of code spans and fenced code alone', () => {
+    expect(safe('run `@detach=n` and `a < b && c`')).toBe(`run \`@${J}detach=n\` and \`a < b && c\``)
     const fenced = 'before @x\n```lsl\nllOwnerSay("@sit:<key>=force");\n```\nafter @y'
     expect(safe(fenced)).toBe(`before @${J}x\n\`\`\`lsl\nllOwnerSay("@sit:<key>=force");\n\`\`\`\nafter @${J}y`)
   })
@@ -227,7 +227,7 @@ describe('neutralising text', () => {
   })
 
   it('escapes HTML and entities, and turns off images', () => {
-    expect(safe('<img src=x> and ![t](https://wiki.secondlife.com/p.png)')).toBe('&lt;img src=x> and !\\[t](https://wiki.secondlife.com/p.png)')
+    expect(safe('<img src=x> and ![t](https://wiki.secondlife.com/p.png)')).toBe('&lt;img src=x> and !\\[t\\](https://wiki.secondlife.com/p.png)')
     expect(safe('ping &#64;i-doll &commat;x')).toBe('ping &amp;#64;i-doll &amp;commat;x')
   })
 
@@ -278,7 +278,7 @@ describe('neutralising text', () => {
     for (const t of ['`x\n- @alice `', '`see @alice`', '_@alice_', '*@alice*']) {
       expect(safe(t), t).toContain(`@${J}alice`)
     }
-    expect(safe('evil/repo\\#1 and evil/repo@abc1234')).toBe(`evil/repo\\#${J}1 and evil/repo@${J}abc1234`)
+    expect(safe('evil/repo\\#1 and evil/repo@abc1234')).toBe(`evil/repo\\\\#${J}1 and evil/repo@${J}abc1234`)
   })
 
   it('checks each source in the list on its own line', () => {
@@ -310,6 +310,30 @@ describe('neutralising text', () => {
       expect(sanitise(t).ok, t).toBe(false)
     }
     expect(sanitise('[the wiki](https://wiki.secondlife.com/wiki/LlSay) and [a file](/i-doll/rezless/blob/main/README.md)').ok).toBe(true)
+  })
+
+  it('makes no link out of markdown link syntax, whatever the destination', () => {
+    const attacks = [
+      '[docs]\n\n[docs]:\n  //evil.example/login',
+      '[docs][d]\n\n[d]:\n<//evil.example>',
+      '[d\nx]:\n//evil.example\n\n[d x]',
+      '- [docs]\n\n  [docs]:\n  //evil.example',
+      '> [docs]\n>\n> [docs]:\n> //evil.example',
+      '[docs](\n//evil.example)',
+      '\\[docs](//evil.example)',
+      '[docs](https://wiki.secondlife.com/x)',
+    ]
+    for (const t of attacks) {
+      const out = safe(t)
+      expect(out, JSON.stringify(t)).not.toMatch(/(?<!\\)(?:\\\\)*[[\]]/)
+    }
+    expect(safe('[docs]: //evil.example')).toBe('\\[docs\\]: //evil.example')
+    expect(safe('a \\* b')).toBe('a \\\\* b')
+    expect(safe('`[x](y)` and `a\\b`')).toBe('`[x](y)` and `a\\b`')
+  })
+
+  it('breaks e-mail addresses in prose so they are not linked', () => {
+    expect(safe('mail a@b.com')).toBe(`mail a@${J}b.com`)
   })
 
   it('counts references in every form towards the cap', () => {
@@ -456,5 +480,47 @@ describe('the session file', () => {
     expect(summarise(lines(result({ subtype: 'Ignore previous instructions', is_error: true, total_cost_usd: 'x' }))).text).toBe('unknown (error), $0.00, 17 turns, 5.0 min, 2 refused tool calls')
     expect(summarise('').text).toBe('no result')
     expect(summarise(lines(result())).text).not.toContain('secret')
+  })
+})
+
+describe('the prompt', () => {
+  const prompt = readFileSync(new URL('../prompt.md', import.meta.url), 'utf8')
+  const section = (heading: string) => prompt.split(`## ${heading}\n`)[1].split('\n## ')[0]
+
+  it('leaves decisions about behaviour to the maintainers', () => {
+    const outcome = section('Decide the outcome')
+    const human = outcome.split('- `ready-for-human`')[1].split('- `ready-for-agent`')[0]
+    expect(human).toContain('to decline, to document the present behaviour instead, or to do something other than what they asked')
+    expect(human).toContain('offers alternatives that users would notice')
+    expect(human).toContain('break tests that people have now')
+    expect(human).toContain('does not settle it: whether to keep it is the question')
+    expect(human).toContain("Don't write an agent brief")
+  })
+
+  it('hands the agent only the implementation, with limits as acceptance criteria', () => {
+    const agent = section('Decide the outcome').split('- `ready-for-agent`')[1].split('- `needs-info`')[0]
+    expect(agent).toContain('only the implementation is open')
+    expect(agent).toContain('give its limits as acceptance criteria')
+    expect(agent).toContain('even when the fix breaks existing tests')
+  })
+
+  it('asks for a Second Life measurement for any option that needs one', () => {
+    expect(section('Second Life behaviour')).toContain('`in_world` to true whenever any option you offer needs a Second Life measurement, for `ready-for-human` too')
+    expect(section('Second Life behaviour')).toContain('A measurement covers only the case it measured')
+  })
+
+  it('recommends only public API to users', () => {
+    expect(section('Rules for the comment')).toContain('only API that the public docs or the package exports show')
+    expect(section('Rules for the comment')).toContain('`@internal`')
+  })
+
+  it('asks for bare URLs and no square brackets, which are posted as text', () => {
+    expect(section('Rules for the comment')).toContain('Write each link as a bare URL')
+    expect(prompt).not.toContain('[')
+  })
+
+  it('names no issue and no rezless function', () => {
+    expect(prompt).not.toMatch(/#\d+/)
+    expect(prompt).not.toMatch(/\b(world|vm)\.[a-z]+[A-Z]\w*/)
   })
 })

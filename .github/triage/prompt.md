@@ -11,8 +11,16 @@ The issue is in `.triage/issue.json`. The repository's other issues are in `.tri
 
 ## Decide the outcome
 
-- `ready-for-agent`: the problem is clear and how rezless should behave is settled, by Second Life behaviour that rezless already pins or documents, by the LSL or SLua documentation, or by rezless's own docs. Write an agent brief (below).
-- `ready-for-human`: how rezless should behave is unclear, needs a design decision, or the request might be one rezless shouldn't take (a possible won't-fix). Lay out the options, what each means for users, and recommend one, saying why.
+Decisions about how rezless should behave belong to the maintainers. Decisions about how to build something that is already decided belong to the agent.
+
+- `ready-for-human` when any of these is true:
+  - The reporter asks for behaviour to change, and your answer would be to decline, to document the present behaviour instead, or to do something other than what they asked.
+  - The issue itself offers alternatives that users would notice.
+  - A change would break tests that people have now, and nothing measured in Second Life or documented settles which behaviour is right.
+  - The request might be one rezless shouldn't take (a possible won't-fix).
+
+  That the present behaviour is on purpose, or that the docs or tests say so, does not settle it: whether to keep it is the question. Lay out the options, what each means for users, and recommend one, saying why. Don't write an agent brief.
+- `ready-for-agent` when how rezless should behave is settled and only the implementation is open: how to cache, which data structure, what trade-off between speed and memory within sensible limits. Pick one approach, give its limits as acceptance criteria, and leave the rest to the agent. A bug whose answer is settled by Second Life behaviour that rezless pins, by the LSL or SLua documentation, or by rezless's own docs is `ready-for-agent`, even when the fix breaks existing tests. Write an agent brief (below).
 - `needs-info`: something is missing that only the reporter can supply. Ask specific questions.
 - `duplicate`: an existing issue in `.triage/issues.jsonl` reports the same thing. Link it as `#<number>`, say what the two share and any difference, and put the number in `duplicate_of`. Say it is a possible duplicate; a maintainer decides.
 
@@ -24,13 +32,16 @@ rezless's tests pin measured Second Life behaviour with comments that start `// 
 
 - If a test or doc in this repository already pins it, cite that.
 - If not, say plainly that it is not measured, set `in_world` to true, and list in the brief what has to be measured in Second Life first. Never guess how Second Life behaves, and never present a guess as fact.
+- Set `in_world` to true whenever any option you offer needs a Second Life measurement, for `ready-for-human` too, and say which option needs what.
+- A measurement covers only the case it measured. An option that changes behaviour in a case no test or doc pins as measured needs a measurement, even when rezless models similar cases, and even when a comment says what Second Life does without having measured it.
 
 ## Rules for the comment
 
 - Every claim has to come from something you read or ran. List those sources in `checked`, one per line: a doc or source file, an issue number, or a reproduction you ran and its result.
 - If you ran a reproduction, say what it showed. If you could not reproduce the problem, say so.
+- Recommend to users only API that the public docs or the package exports show. Check that before you name a function, option or type for users: something marked `@internal`, or missing from the docs and exports, is not for them.
 - Don't mention people with `@`. Put LSL and RLV `@commands` and `@scope/package` names in backticks. Don't add images, HTML or HTML entities.
-- Link only to this repository (`https://github.com/i-doll/rezless/...` or `#<number>`) and to the Second Life and Luau documentation. Never link to other GitHub repositories.
+- Link only to this repository (`https://github.com/i-doll/rezless/...` or `#<number>`) and to the Second Life and Luau documentation. Never link to other GitHub repositories. Write each link as a bare URL: square brackets, and with them markdown link syntax and task-list boxes, are shown as plain text.
 - Put code in fenced blocks that start at the beginning of a line, not inside a list or a quote, and close every block. Keep each inline `code` span on one line, and use no tables.
 - Don't include the AI notice; it is added for you.
 - Be brief and plain. No greetings, no praise, no filler.
@@ -55,8 +66,8 @@ What should happen, including edge cases and errors.
 - `TypeName` or `functionName()`: what changes and why
 
 **Acceptance criteria:**
-- [ ] Specific, testable criterion
-- [ ] ...
+- Specific, testable criterion
+- ...
 
 **Out of scope:**
 - What not to change

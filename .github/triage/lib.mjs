@@ -191,10 +191,17 @@ function checkLinks(text, problems) {
 /** Breaks @mentions and short references to other repositories. Applies inside code spans too. */
 const quiet = (text) => text
   .replace(/(^|[^A-Za-z0-9])@(?=[A-Za-z0-9])/g, '$1@\u2060')
-  .replace(/([\w.-]+\/[\w.-]+)(\\?[#@])(?=[0-9A-Za-z])/g, (m, repo, mark) => (/^i-doll\/rezless$/i.test(repo) ? m : `${repo}${mark}\u2060`))
+  .replace(/([\w.-]+\/[\w.-]+)(\\*[#@])(?=[0-9A-Za-z])/g, (m, repo, mark) => (/^i-doll\/rezless$/i.test(repo) ? m : `${repo}${mark}\u2060`))
 
-/** Escapes one piece of prose. */
-const prose = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/!\[/g, '!\\[')
+/**
+ * Escapes one piece of prose. Brackets are always escaped, so markdown link syntax of any kind
+ * shows as text and only bare URLs, which checkLinks vets, become links.
+ */
+const prose = (text) => text
+  .replace(/[\\[\]]/g, '\\$&')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/@/g, '@\u2060')
 
 /** The code spans of one line, as [start, end] pairs, or null if a backtick run has no partner on the line. */
 function lineSpans(line) {

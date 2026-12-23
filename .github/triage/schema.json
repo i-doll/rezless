@@ -6,7 +6,7 @@
     "outcome": {
       "type": "string",
       "enum": ["ready-for-agent", "ready-for-human", "needs-info", "duplicate"],
-      "description": "ready-for-agent: clear, with an agent brief. ready-for-human: a decision for a maintainer, with options and a recommendation. needs-info: questions for the reporter. duplicate: a possible duplicate of an existing issue."
+      "description": "ready-for-agent: how rezless should behave is settled and only the implementation is open, with an agent brief. ready-for-human: how rezless should behave is a decision for a maintainer, with options and a recommendation. needs-info: questions for the reporter. duplicate: a possible duplicate of an existing issue."
     },
     "category": {
       "type": "string",
@@ -19,7 +19,7 @@
     },
     "in_world": {
       "type": "boolean",
-      "description": "True if Second Life behaviour has to be measured in-world before the work can be done."
+      "description": "True if Second Life behaviour has to be measured in-world before the work, or any option offered, can be done."
     },
     "duplicate_of": {
       "type": "array",
