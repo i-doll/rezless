@@ -306,7 +306,11 @@ it. `llGetStatus` reads this bit before every other flag in a mask.
 Temporary objects expire after exactly 60 seconds of virtual time, without
 simulator cleanup jitter. Clearing temporary status cancels expiry; re-enabling
 it starts a new countdown. Setting it true again keeps the current deadline.
-Derez and `llDie` remove objects from `world.linksets`. `world.removedLinksets`
+Derez and `llDie` remove objects from `world.linksets`. `llDie` does nothing
+in a worn object, temporary or not, including in its `attach` handler as it is
+worn or detached into inventory: the object stays where it is and its scripts
+run on. Detach it with `llDetachFromAvatar` instead. In the `attach` handler
+that a drop raises, the object is on the ground and `llDie` deletes it. `world.removedLinksets`
 lists every object removed from the world in removal order, so a test can read
 what a short-lived object did after it died:
 

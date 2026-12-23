@@ -214,7 +214,7 @@ s.touchText, s.sitText                          // llSetTouchText / llSetSitText
 s.payPrice                                      // { price, buttons } the Pay dialog gets (four buttons), or null
 s.memoryLimit                                   // memory limit in bytes, as llGetMemoryLimit reads it
 s.usedMemory                                    // bytes in use now, as llGetUsedMemory would read them; reading it changes nothing
-s.dead                                          // true once llDie has run
+s.dead                                          // true once its object is deleted or the script removed; llDie in a worn object leaves it false
 s.wakeAt                                        // virtual ms a sleeping handler wakes at, or undefined when idle
 
 // Multi-script context (auto-allocated for single-script tests)
@@ -565,7 +565,11 @@ or wearing it clears it, and a worn object can't set it.
 Temporary objects expire after exactly 60 seconds of virtual time, without
 simulator cleanup jitter. Clearing temporary status cancels expiry; re-enabling
 it starts a new countdown. Setting it true again keeps the current deadline.
-Derez and `llDie` remove objects from `world.linksets`.
+Derez and `llDie` remove objects from `world.linksets`. `llDie` does nothing
+in a worn object, temporary or not, including in its `attach` handler as it is
+worn or detached into inventory: the object stays where it is and its scripts
+run on. Detach it with `llDetachFromAvatar` instead. In the `attach` handler
+that a drop raises, the object is on the ground and `llDie` deletes it.
 
 #### Several objects in a world
 
@@ -2536,7 +2540,7 @@ the rez calls and `llSetScriptState`, `llResetOtherScript` and
 * **hash**: `llMD5String`, `llSHA1String`, `llSHA256String`, `llHMAC`
 * **RSA**: `llSignRSA`, `llVerifyRSA` (sha1, sha224, sha256, sha384 or sha512; RSA keys only)
 * **base64**: `llStringToBase64`/`Base64ToString`, `llIntegerToBase64`/`Base64ToInteger`, `llXorBase64`
-* **object**: `llSetText`, `llSetObjectDesc`, `llGetObjectDesc`, `llSetTouchText`, `llSetSitText`, `llSetPayPrice` (stored on the prim for tests to read), `llDie` (kills every script in the linkset), `llResetScript`
+* **object**: `llSetText`, `llSetObjectDesc`, `llGetObjectDesc`, `llSetTouchText`, `llSetSitText`, `llSetPayPrice` (stored on the prim for tests to read), `llDie` (kills every script in the linkset; does nothing in a worn object), `llResetScript`
 * **inventory**: `llGetInventoryNumber`/`Name`/`Type`/`Key`/`Creator`/`Desc`/`AcquireTime`/`PermMask` against the host prim's inventory; notecards via `llGetNotecardLine` / `llGetNumberOfNotecardLines` (correct EOF / NAK semantics, ISO 8601 UTC acquire-time strings), by name or by asset key: a key finds a notecard held anywhere in the world, removed from its object, saved over with new text, or held by an object that is gone or was detached, a key that is not a readable notecard reads as EOF without an error, and the sync reads give NAK for any notecard, by name or by key, until a dataserver read has fetched it (`llGetNotecardLine` and `llGetNumberOfNotecardLines` fetch it at once, so a sync read right after them in the same event gives the line; `llFindNotecardTextCount` fetches it only once its answer is ready); `world.addNotecardAsset(key, lines)` supplies a notecard no prim holds, such as one in the owner's inventory, for scripts to read by key; regex search in notecards via `llFindNotecardTextSync` / `llFindNotecardTextCount`; a notecard item made with `hasEmbeddedItems: true` reads as one with no lines, as a notecard holding embedded items does in Second Life: 0 lines, EOF for every line, a search that counts matches in empty text and a sync search that finds nothing; `llRemoveInventory` (a script that removes itself halts at once; faces, maps and a sculpt that used a removed texture go back to their defaults, and faces lose a removed material)
 * **giving inventory**: `llGiveInventory`, `llGiveInventoryList`, `llGiveAgentInventory`; inspect `s.inventoryOffers`. World prim recipients receive items and `changed(CHANGED_INVENTORY)` under the rule for editing a prim's contents: when no running script in a child prim handles `changed`, the root's scripts get it. A prim owned by someone else, or one its owner cannot modify, takes gifts only after a script in that prim calls `llAllowInventoryDrop(TRUE)`, scripts included, and its scripts get `CHANGED_ALLOWED_DROP`, which follows the same rule for a child prim. Gifts that land in such a prim in one frame, from inside the object or from other objects, give each script one `CHANGED_ALLOWED_DROP`; the giving script gets a second when another object's gift landed first. A gift to another owner gets the item's next-owner permissions; a no-transfer item is refused, and a no-copy item moves. List variants omit missing/no-copy items. Avatar offers are recorded without simulating acceptance or throttles. Attachment inventory restrictions and automatic child/recent avatar presence are not modeled.
 * **remote script loading**: `llRemoteLoadScriptPin` copies an executable inventory script into a prim its owner can modify, with a matching nonzero PIN, including negative PINs. It replaces the same inventory name, discards saved state, starts running or stopped with the supplied start parameter, and sleeps three seconds. Running scripts in the receiving prim get `CHANGED_INVENTORY` under the rule for editing a prim's contents: a script that has not started yet, or is stopped, gets no event, and a script asleep in a handler gets it when the handler ends, where a load with a gift, or with an owner drop, during one sleep gives one event. When no other running script in a child prim handles `changed`, the root's scripts get the event instead; no other prim hears of it. The fresh copy gets no `changed`; it starts with `state_entry`, without `on_rez`. Reset clears its start parameter. Missing/wrong-type names, mismatched PINs, targets owned by someone else or no-modify for the owner, and self-loads report the measured errors. Unknown targets are silent. A no-copy script moves out of the loading prim. Passive script assets without an executable `Script` instance cannot be loaded.
@@ -2739,9 +2743,9 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   `DEBUG_CHANNEL` hear the short text.
   `ll.ResetScript` starts a fresh VM and runs the script again. `pcall`
   can't catch `ll.ResetScript` or an exception a mock throws that isn't a
-  `ScriptError`. `ll.Die`
+  `ScriptError`. `ll.Die` in a rezzed object
   returns, and the script stops at its next `ll` call (which still runs),
-  as LSL scripts do in rezless.
+  as LSL scripts do in rezless. In a worn object it does nothing.
 * **Environment**: scripts get the libraries SLua's host gives them. There
   is no `getfenv`, `setfenv` or `ares`. `gcinfo()` reports the script's own
   memory. `coroutine.running()` is `nil` at the top level, in a handler and

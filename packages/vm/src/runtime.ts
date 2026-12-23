@@ -121,8 +121,9 @@ export interface ScriptState {
   /** Dialogs and text boxes shown with llDialog / llTextBox, oldest first. */
   readonly dialogs: import('./builtins/dialog.js').DialogEntry[]
   /**
-   * Lifecycle flags — `dead` is set when llDie runs or the script is removed
-   * from inventory; `dying` when the script itself called llDie; `removed`
+   * Lifecycle flags — `dead` is set when llDie deletes the object or the script
+   * is removed from inventory; `dying` when the script itself called llDie in a
+   * rezzed object (llDie in a worn one sets neither); `removed`
    * when it removed itself; `reset` when it was reset while one of its handlers was running, which
    * then stops at its next call.
    */

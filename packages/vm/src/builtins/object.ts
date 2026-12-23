@@ -7,7 +7,7 @@ import { truncateUtf8 } from '../values/utf8.js'
 /**
  * Builtins that read or mutate the prim's appearance / lifecycle. We
  * model them with structured state on the Script — `s.text` exposes
- * floating text; `s.dead` indicates the script called llDie.
+ * floating text; `s.dead` indicates llDie deleted the script's object.
  */
 
 export const llSetText: BuiltinImpl = (ctx, args) => {
@@ -68,14 +68,17 @@ export const llSetPayPrice: BuiltinImpl = (ctx, args) => {
  * We mark every script in the linkset as dead and cancel their timers;
  * subsequent events on any of them are dropped silently. The caller halts
  * once its next builtin call returns or at its next loop iteration.
+ * In a worn object, temporary or not, it does nothing, nor in one that has
+ * just been detached into inventory (its attach(NULL_KEY) handler).
  */
 export const llDie: BuiltinImpl = (ctx) => {
+  if (ctx.linkset.attachment || ctx.script.clockView.inInventory) return undefined
   ctx.linkset.remove()
   ctx.state.lifecycle.dying = true
   return undefined
 }
 
-/** Thrown where a script that called llDie or removed itself halts. */
+/** Thrown where a script that called llDie in a rezzed object or removed itself halts. */
 export class HaltSignal {}
 
 /**

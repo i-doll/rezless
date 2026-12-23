@@ -172,9 +172,9 @@ expect(s).toHaveSaid(0, 'Hello, Alice!')
   `DEBUG_CHANNEL` hear the short text.
   `ll.ResetScript` starts a fresh VM and runs the script again. `pcall`
   can't catch `ll.ResetScript` or an exception a mock throws that isn't a
-  `ScriptError`. `ll.Die`
+  `ScriptError`. `ll.Die` in a rezzed object
   returns, and the script stops at its next `ll` call (which still runs),
-  as LSL scripts do in rezless.
+  as LSL scripts do in rezless. In a worn object it does nothing.
 * **Environment**: scripts get the libraries SLua's host gives them. There
   is no `getfenv`, `setfenv` or `ares`. `gcinfo()` reports the script's own
   memory. `coroutine.running()` is `nil` at the top level, in a handler and
