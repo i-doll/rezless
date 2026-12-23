@@ -1376,38 +1376,52 @@ function startFall(world: World, avatar: WorldAvatar, motion: Motion, off: numbe
 const placings = new WeakMap<WorldAvatar, () => void>()
 
 /**
- * A test put the avatar where it is. Once the clock moves, an avatar on its feet more than
- * SETTLES_WITHIN above its floor falls from there, as one whose flight stops in the air does, and
- * one closer settles onto the floor. A placement ends the landing it interrupts; a landing that
- * starts with it, as a logon's does, plays out instead.
+ * What a placement does to the avatar a frame on: nothing, for one that sits, flies, is in the air
+ * or started a landing since; stand it where it is, on or below its floor; settle it onto a floor
+ * up to SETTLES_WITHIN below; or drop it from further up.
+ */
+function placement(world: World, avatar: WorldAvatar, during: object | undefined) {
+  if (world.landingOf(avatar) !== during || avatar.info & (AGENT_SITTING | AGENT_FLYING)) return 'keep'
+  const motion = motionOf(avatar, world.clock.now)
+  if (!onItsFeet({ ...avatar, info: during ? avatar.info & ~AGENT_IN_AIR : avatar.info }, motion)) return 'keep'
+  const p = avatar.position
+  const floor = world.floorHeight(avatar.region, p)
+  return p.z <= floor ? 'stand' : p.z - floor <= SETTLES_WITHIN + 1e-9 ? 'settle' : 'fall'
+}
+
+/**
+ * A test put the avatar where it is. A frame later, so not before the test advances the clock, an
+ * avatar on its feet more than SETTLES_WITHIN above its floor falls from there, as one whose flight
+ * stops in the air does, and one closer settles onto the floor. A placement ends the landing it
+ * interrupts; a landing that starts with it, as a logon's does, plays out instead. Whether the
+ * avatar will fall, as things stand now.
  */
 export function placeAvatar(world: World, avatar: WorldAvatar) {
   placings.get(avatar)?.()
   const during = world.landingOf(avatar)
-  placings.set(avatar, world.clock.scheduleTask(presence(world, avatar), world.clock.now, () => {
+  placings.set(avatar, world.clock.scheduleTask(presence(world, avatar), world.clock.now + FRAME_MS, () => {
     placings.delete(avatar)
-    if (world.landingOf(avatar) !== during || avatar.info & (AGENT_SITTING | AGENT_FLYING)) return
+    const what = placement(world, avatar, during)
+    if (what === 'keep') return
     if (during) {
       world.cancelLanding(avatar)
       setFlags(avatar, 0, AGENT_IN_AIR | AGENT_WALKING)
       setState(world, avatar, 'Standing')
     }
     const motion = motionOf(avatar, world.clock.now)
-    if (!onItsFeet(avatar, motion)) return
     // A step up or a push out of a floor belongs to where the avatar was.
     motion.lift = 0
     motion.lag = 0
     const p = avatar.position
-    const floor = world.floorHeight(avatar.region, p)
-    if (p.z <= floor) return
-    if (p.z - floor <= SETTLES_WITHIN + 1e-9) {
-      moveWearerQuietly(() => { avatar.position = { ...p, z: floor } })
-      return
-    }
+    if (what === 'settle') moveWearerQuietly(() => { avatar.position = { ...p, z: world.floorHeight(avatar.region, p) } })
+    if (what !== 'fall') return
     motion.fellOff = false
+    // Worn objects hear a frame after it sets off and a frame after it lands, as from a floor that drops away.
+    if (!motion.moving && !motion.announced) motion.sank = true
     startFall(world, avatar, motion, AGENT_WALKING | AGENT_CROUCHING)
     startTicking(world, avatar, motion)
   }))
+  return placement(world, avatar, during) === 'fall'
 }
 
 /** A push's speed across now. */

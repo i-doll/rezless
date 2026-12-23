@@ -637,8 +637,9 @@ export class World {
         viewer().cancelSit(avatar)
         const moved = !seat && (value.x !== position.x || value.y !== position.y || value.z !== position.z)
         position = value
-        if (moved && world.placedAvatarsFall && placedFromOutside()) placeAvatar(world, avatar)
-        if (moved) wearerMoved(world, avatar)
+        // An avatar that falls from where the test put it tells worn objects as it falls and lands.
+        const falls = moved && world.placedAvatarsFall && placedFromOutside() && placeAvatar(world, avatar)
+        if (moved && !falls) wearerMoved(world, avatar)
       },
       get rotation() { clearRemovedSeat(); return seat ? world.seatRotation(seat, shown()) : rotation },
       set rotation(value) {

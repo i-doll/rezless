@@ -6,12 +6,14 @@ import type { Vector, WorldAvatar } from '../src/index.js'
 // i doll, 2026-12-23), sampled by a worn script every 0.05 s, with llTeleportAgent and the
 // viewer's teleport. Teleported 0.15, 0.2, 0.3, 0.5, 1, 3 or 8 m up, it read "Falling Down" with
 // AGENT_IN_AIR from its first sample, fell to the box, read "Landing" (3 m) or "Soft Landing"
-// (8 m) with no flags, then "Standing" at its standing height. Forward held during the fall
-// carried it on forward, and after "Landing" it walked on at once. Up to 0.1 m above standing
-// height (0.03, 0.05, 0.1) it never read "Falling Down" and settled onto the box. It read "Landing"
-// for a moment, as after a teleport straight onto the box, so that comes from the teleport. Held up 3 or 8 m by
+// (8 m) with no flags, then "Standing" at its standing height. Forward held during a 3 m fall
+// carried it on forward, and after a moment of "Landing" it walked on; rezless walks on at once.
+// Up to 0.1 m above standing height (0.03, 0.05, 0.1) it never read "Falling Down" and settled
+// onto the box, so the limit lies between 0.1 and 0.15 m. It read "Landing" for a moment there, as
+// after a teleport straight onto the box, so that comes from the teleport. Held up 3 or 8 m by
 // llMoveToTarget in a worn object and let go, it fell and landed the same way. A worn object heard
-// moving_start as the fall began and moving_end once it landed. Second Life places avatars only
+// moving_start as the fall began and moving_end once it landed, for 0.15 m as for 3 m; rezless
+// doesn't model the extra pairs that flickered for about 2 s after landing. Second Life places avatars only
 // through teleports and logins: a teleport shorter than about 1 m did not happen and left the
 // avatar frozen in place reading "Hovering", and a login after logging off in flight came back
 // flying. Neither puts a standing avatar in the air.
@@ -122,8 +124,27 @@ describe('a world with placedAvatarsFall', () => {
     expect(avatar.position).toEqual(v(120, 120, GROUND + 9))
     expect(state(world, avatar)).toBe('Standing')
     expect(avatar.info).toBe(0)
-    world.advanceTime(22)
+    world.advanceTime(0)
+    expect(avatar.position).toEqual(v(120, 120, GROUND + 9))
+    expect(state(world, avatar)).toBe('Standing')
+    world.advanceTime(50)
     expect(avatar.position.z).toBeLessThan(GROUND + 9)
+  })
+
+  it('keeps a placed avatar as placed while a script starts before the clock moves', async () => {
+    const { world, avatar } = scene(true, v(100, 100, GROUND + STAND + 0.05))
+    const start = async () => {
+      const { scripts } = await loadLinkset({ world, region: 'home', owner: KEY, position: v(50, 50, 30),
+        prims: [{ scripts: [{ name: 'idle', source: { source: 'default { state_entry() {} }' } }] }] })
+      scripts.idle!.start()
+    }
+    await start()
+    expect(avatar.position).toEqual(v(100, 100, GROUND + STAND + 0.05))
+    avatar.position = v(100, 100, GROUND + 3)
+    await start()
+    expect(avatar.position).toEqual(v(100, 100, GROUND + 3))
+    expect(state(world, avatar)).toBe('Standing')
+    expect(avatar.info).toBe(0)
   })
 
   it('ends a fall in the same place however the clock is stepped', () => {
@@ -141,10 +162,10 @@ describe('a world with placedAvatarsFall', () => {
     }
   })
 
-  it('tells worn objects moving_start as the fall begins and moving_end once the avatar lands', async () => {
-    const { world, avatar } = scene()
+  /** Worn object that keeps each moving event with the avatar's height, and how to read it. */
+  async function wornLog(world: World) {
     const { linkset, scripts } = await loadLinkset({
-      world, region: 'home', owner: KEY, position: v(100, 100, GROUND + 3),
+      world, region: 'home', owner: KEY, position: v(100, 100, GROUND + STAND),
       prims: [{ scripts: [{ name: 'log', source: { source: `
 list got;
 default {
@@ -155,12 +176,44 @@ default {
     })
     linkset.attachToAvatar(KEY, 1)
     scripts.log!.start()
+    return () => scripts.log!.global('got') as Array<string | Vector>
+  }
+
+  it.each([
+    ['added 3 m up', 3, false],
+    ['added 0.2 m above its standing height', STAND + 0.2, false],
+    ['added 0.15 m above its standing height', STAND + 0.15, false],
+    ['moved 3 m up', 3, true],
+    ['moved 0.15 m above its standing height', STAND + 0.15, true],
+  ] as const)('tells worn objects one moving_start as an avatar %s falls and one moving_end once it lands', async (_what, up, moved) => {
+    const { world, avatar } = scene(true, v(100, 100, moved ? GROUND + STAND : GROUND + up))
+    const got = await wornLog(world)
+    if (moved) {
+      world.advanceTime(1000)
+      avatar.position = v(100, 100, GROUND + up)
+    }
     world.advanceTime(4000)
-    const got = scripts.log!.global('got') as Array<string | Vector>
-    expect(got.filter(g => typeof g === 'string')).toEqual(['ms', 'me'])
-    expect((got[1] as Vector).z).toBeGreaterThan(GROUND + STAND)
-    expect((got[3] as Vector).z).toBeCloseTo(GROUND + STAND, 5)
+    expect(got().filter(g => typeof g === 'string')).toEqual(['ms', 'me'])
+    expect((got()[1] as Vector).z).toBeGreaterThan(GROUND + STAND)
+    expect((got()[3] as Vector).z).toBeCloseTo(GROUND + STAND, 5)
     expect(avatar.position.z).toBeCloseTo(GROUND + STAND, 6)
+  })
+
+  it.each([0, 0.05])('tells worn objects of an avatar moved to %f m above its standing height as it does without the option', async (above) => {
+    const heard = async (placedAvatarsFall: boolean) => {
+      const { world, avatar } = scene(placedAvatarsFall, v(100, 100, GROUND + STAND))
+      const got = await wornLog(world)
+      world.advanceTime(1000)
+      avatar.position = v(110, 100, GROUND + STAND + above)
+      world.advanceTime(2000)
+      return got()
+    }
+    const on = await heard(true), off = await heard(false)
+    expect(on.filter(g => typeof g === 'string')).toEqual(['ms', 'me'])
+    expect(off.filter(g => typeof g === 'string')).toEqual(['ms', 'me'])
+    expect(on[1]).toEqual(off[1])
+    // By the time moving_end runs, the avatar has settled onto the floor.
+    expect((on[3] as Vector).z).toBeCloseTo(GROUND + STAND, 5)
   })
 
   it('lands on a solid prim and on a solid world.addObject object below', async () => {
