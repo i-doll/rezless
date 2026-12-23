@@ -353,10 +353,12 @@ export function plan({ schema, raw, current, mode, blockList }) {
   if (parsed.errors) {
     return { action: 'nothing', add: [], remove: [], log: `The answer was malformed, so nothing was posted:\n${parsed.errors.join('\n')}`, failed: true }
   }
-  const verdict = checkText([parsed.result.comment, ...parsed.result.checked].join('\n'), blockList)
-  if (verdict === 'no-list') return { action: 'nothing', add: [], remove: [], log: NO_BLOCK_LIST, failed: true }
   const built = buildComment(parsed.result)
-  if (verdict === 'blocked' || !built.ok) return planWithheld({ current, mode })
+  // Claude's text as it arrived, as it is posted, and as it goes to the post job.
+  const forms = [[parsed.result.comment, ...parsed.result.checked].join('\n'), built.comment, JSON.stringify(parsed.result)]
+  const verdicts = forms.map((text) => checkText(text, blockList))
+  if (verdicts.includes('no-list')) return { action: 'nothing', add: [], remove: [], log: NO_BLOCK_LIST, failed: true }
+  if (verdicts.includes('blocked') || !built.ok) return planWithheld({ current, mode })
   const labels = planLabels({ result: parsed.result, current, mode, blocked: false })
   return { action: 'post', comment: built.comment, ...labels, log: 'Posting the triage comment.', result: parsed.result }
 }

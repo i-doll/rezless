@@ -320,6 +320,41 @@ describe('unpack.sh', () => {
     }
   })
 
+  it('follows chains of links through each other before accepting any', async () => {
+    const chains: Record<string, [string, string][]> = {
+      'two links out': [['a2', '..'], ['b2', 'a2/..']],
+      'three links out': [['c1', '.'], ['c2', 'c1/..'], ['c3', 'c2/..']],
+      'two links into .github': [['g1', '..'], ['g2', 'g1/.github']],
+      'two links into .git': [['h1', '..'], ['h2', 'h1/.git/hooks']],
+      'a loop': [['l1', 'l2'], ['l2', 'l1']],
+      'a link into a link loop': [['m1', 'm1/x']],
+    }
+    for (const [what, links] of Object.entries(chains)) {
+      const { root, ws, src } = setup()
+      for (const [name, target] of links) symlinkSync(target, join(src, 'node_modules', name))
+      const r = await unpack(await pack(src, join(root, 'a.tgz'), 'node_modules'), ws)
+      expect(r.code, what).not.toBe(0)
+      expect(existsSync(join(ws, 'node_modules')), what).toBe(false)
+    }
+  })
+
+  it('accepts the chains pnpm makes, and links to workspace packages in the checkout', async () => {
+    const { root, ws, src } = setup()
+    mkdirSync(join(src, 'node_modules/.pnpm/dep@1.0.0/node_modules/dep'), { recursive: true })
+    writeFileSync(join(src, 'node_modules/.pnpm/dep@1.0.0/node_modules/dep/index.js'), 'dep')
+    mkdirSync(join(src, 'node_modules/.pnpm/node_modules'), { recursive: true })
+    symlinkSync('../dep@1.0.0/node_modules/dep', join(src, 'node_modules/.pnpm/node_modules/dep'))
+    symlinkSync('.pnpm/node_modules/dep', join(src, 'node_modules/dep'))
+    mkdirSync(join(src, 'packages/vitest/node_modules/@rezless'), { recursive: true })
+    symlinkSync('../../../vm', join(src, 'packages/vitest/node_modules/@rezless/vm'))
+    symlinkSync('../../../node_modules/dep', join(src, 'packages/vitest/node_modules/dep'))
+    const r = await unpack(await pack(src, join(root, 'a.tgz'), 'node_modules', 'packages/vitest/node_modules'), ws)
+    expect(r.code, r.out).toBe(0)
+    expect(readFileSync(join(ws, 'node_modules/dep/index.js'), 'utf8')).toBe('dep')
+    expect(readFileSync(join(ws, 'packages/vitest/node_modules/dep/index.js'), 'utf8')).toBe('dep')
+    expect(readFileSync(join(ws, 'packages/vitest/node_modules/@rezless/vm/index.ts'), 'utf8')).toBe('tracked')
+  })
+
   it('refuses links that lead out of the checkout, and writing through them', async () => {
     const { root, ws, src } = setup()
     const outside = join(root, 'outside')

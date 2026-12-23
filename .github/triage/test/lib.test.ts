@@ -398,6 +398,19 @@ describe('the post plan', () => {
     expect(p).toMatchObject({ add: ['ready-for-agent'], remove: ['needs-triage'] })
   })
 
+  it('withholds a comment whose finished form holds a blocked phrase', () => {
+    const raw = JSON.stringify(answer({ checked: ['purple    walrus'] }))
+    expect(checkText(['## Agent Brief\n\nFix it.', 'purple    walrus'].join('\n'), 'purple walrus')).toBe('ok')
+    expect(run(raw, 'purple walrus')).toMatchObject({ action: 'labels-only', log: PERSON_HAS_TO_LOOK })
+    expect(run(JSON.stringify(answer({ comment: 'see [the walrus]' })), 'the walrus\\\\\\]')).toMatchObject({ action: 'labels-only' })
+  })
+
+  it('withholds an answer whose job output form holds a blocked phrase', () => {
+    const raw = JSON.stringify(answer({ comment: 'purple walrus\nlater' }))
+    expect(checkText('purple walrus\nlater', 'walrus\\\\n')).toBe('ok')
+    expect(run(raw, 'walrus\\\\n')).toMatchObject({ action: 'labels-only', log: PERSON_HAS_TO_LOOK })
+  })
+
   it('posts nothing and fails on a malformed answer', () => {
     const p = run('{"outcome": "ready-for-agent"')
     expect(p).toMatchObject({ action: 'nothing', add: [], remove: [], failed: true })

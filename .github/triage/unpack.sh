@@ -43,5 +43,46 @@ while IFS= read -r -d '' path; do
   fi
 done < <(find "$stage" -mindepth 1 -print0)
 
+# Where a path ends up once the stage is copied in: the checkout's own entries win, as the copy
+# keeps them, and every link on the way is followed, the archive's and the checkout's alike.
+destination() {
+  local todo=$1 cur='' part target hops=0
+  while [ -n "$todo" ]; do
+    part=${todo%%/*}
+    if [ "$part" = "$todo" ]; then todo=''; else todo=${todo#*/}; fi
+    case "$part" in
+      '' | .) continue ;;
+      ..)
+        [ -n "$cur" ] || return 1
+        if [[ $cur == */* ]]; then cur=${cur%/*}; else cur=''; fi
+        continue ;;
+    esac
+    local next=${cur:+$cur/}$part
+    if [ -L "$ws/$next" ]; then
+      target=$(readlink -- "$ws/$next")
+    elif [ ! -e "$ws/$next" ] && [ -L "$stage/$next" ]; then
+      target=$(readlink -- "$stage/$next")
+    else
+      cur=$next
+      continue
+    fi
+    hops=$((hops + 1))
+    [ "$hops" -le 40 ] || return 1
+    case "$target" in
+      "$ws") target=. ; cur='' ;;
+      "$ws"/*) target=${target#"$ws"/} ; cur='' ;;
+      /*) return 1 ;;
+    esac
+    todo=$target${todo:+/$todo}
+  done
+  printf '%s\n' "$cur"
+}
+
+while IFS= read -r -d '' path; do
+  rel=${path#"$stage"/}
+  dest=$(destination "$rel") || refuse "a chain of links leads out of the checkout or round in a loop: $rel"
+  case "$dest/" in .git/* | .github/*) refuse "a chain of links leads into .git or .github: $rel" ;; esac
+done < <(find "$stage" -mindepth 1 -type l -print0)
+
 # Nothing in the stage sits under a link, so copying it in writes only where its names say.
 tar -C "$stage" -cf - . | tar -C "$ws" -xf - --keep-old-files --no-same-owner --no-same-permissions
