@@ -11,7 +11,7 @@ import { REPRO_DIR, REPRO_TOOL, parseTranscript, settingsProblem } from './lib.m
 
 const claude = process.argv[2] && resolve(process.argv[2])
 const model = process.argv[3]
-if (!claude || !existsSync(claude) || settingsProblem({ maintainer: 'x', model })) throw new Error('usage: node check-client.mjs <claude binary> <model>')
+if (!claude || !existsSync(claude) || settingsProblem({ maintainer: 'x', model, dailyLimit: '0' })) throw new Error('usage: node check-client.mjs <claude binary> <model>')
 
 const root = mkdtempSync(join(tmpdir(), 'triage-client-'))
 const ws = join(root, 'ws')

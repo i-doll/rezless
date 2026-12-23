@@ -174,6 +174,7 @@ describe('gate.mjs', () => {
     authorIssues = [5, 6, 7].map((number) => ({ number, created_at: new Date().toISOString() }))
     const r = await run('gate.mjs', env('issues', { action: 'opened', issue, sender: { login: 'trish-sl', type: 'User' } }))
     expect(r.output).toBe('run=false\n')
+    expect(r.summary).toContain('No triage: the author opened more than 2 issues in a day')
   })
 
   it('reads the issue events to tell a late label from one added at creation', async () => {
@@ -210,6 +211,11 @@ describe('gate.mjs', () => {
       [{ TRIAGE_MODEL: 'claude-opus-5-6 --tools Bash' }, 'TRIAGE_MODEL'],
       [{ TRIAGE_MODEL: 'claude-opus-5-6;x' }, 'TRIAGE_MODEL'],
       [{ TRIAGE_MODEL: '--verbose' }, 'TRIAGE_MODEL'],
+      [{ TRIAGE_DAILY_LIMIT: undefined }, 'TRIAGE_DAILY_LIMIT'],
+      [{ TRIAGE_DAILY_LIMIT: '' }, 'TRIAGE_DAILY_LIMIT'],
+      [{ TRIAGE_DAILY_LIMIT: '-1' }, 'TRIAGE_DAILY_LIMIT'],
+      [{ TRIAGE_DAILY_LIMIT: '2.5' }, 'TRIAGE_DAILY_LIMIT'],
+      [{ TRIAGE_DAILY_LIMIT: 'twenty' }, 'TRIAGE_DAILY_LIMIT'],
     ]
     for (const [over, name] of cases) {
       const e: Record<string, string> = { ...env('issues', { action: 'opened', issue, sender: { login: 'trish-sl', type: 'User' } }) }
@@ -217,6 +223,7 @@ describe('gate.mjs', () => {
       const r = await run('gate.mjs', e)
       expect(r.code, JSON.stringify(over)).not.toBe(0)
       expect(r.stdout + r.stderr).toContain(`${name} repository variable`)
+      expect(r.summary).toContain(`${name} repository variable`)
       expect(r.output).toBe('')
       expect(r.calls).toEqual([])
     }
@@ -226,6 +233,14 @@ describe('gate.mjs', () => {
     const r = await run('gate.mjs', env('issues', { action: 'opened', issue: { ...issue, user: { login: 'x' } }, sender: { login: 'x', type: 'User' } }))
     expect(r.output).toBe('run=false\n')
     expect(r.calls).toEqual([])
+    expect(r.summary).toBe('No triage: the author is not on the triage list.\n')
+  })
+
+  it('takes a daily limit of 0, which leaves new issues to the maintainer', async () => {
+    authorIssues = [{ number: 7, created_at: new Date().toISOString() }]
+    const r = await run('gate.mjs', { ...env('issues', { action: 'opened', issue, sender: { login: 'trish-sl', type: 'User' } }), TRIAGE_DAILY_LIMIT: '0' })
+    expect(r.code).toBe(0)
+    expect(r.output).toBe('run=false\n')
   })
 })
 

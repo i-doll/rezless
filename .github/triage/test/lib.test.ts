@@ -20,9 +20,10 @@ const answer = (over: Record<string, unknown> = {}) => ({
 })
 
 describe('settings from repository variables', () => {
-  it('takes a GitHub login and a plain model name', () => {
-    expect(settingsProblem({ maintainer: 'i-doll', model: 'claude-opus-5-6' })).toBeNull()
-    expect(settingsProblem({ maintainer: 'a'.repeat(39), model: 'claude-opus-5-6' })).toBeNull()
+  it('takes a GitHub login, a plain model name and a whole daily limit', () => {
+    expect(settingsProblem({ maintainer: 'i-doll', model: 'claude-opus-5-6', dailyLimit: '20' })).toBeNull()
+    expect(settingsProblem({ maintainer: 'a'.repeat(39), model: 'claude-opus-5-6', dailyLimit: '20' })).toBeNull()
+    for (const dailyLimit of ['0', '20', '100']) expect(settingsProblem({ maintainer: 'i-doll', model: 'claude-opus-5-6', dailyLimit }), dailyLimit).toBeNull()
   })
 
   it('names the variable that is missing or wrong', () => {
@@ -31,6 +32,9 @@ describe('settings from repository variables', () => {
     }
     for (const model of [undefined, '', '--verbose', '-p', 'claude opus', 'claude-opus-5-6\n', 'clаude']) {
       expect(settingsProblem({ maintainer: 'i-doll', model }), String(model)).toMatch(/^the TRIAGE_MODEL repository variable/)
+    }
+    for (const dailyLimit of [undefined, '', ' ', '-1', '1.5', '1e3', '0x10', ' 20']) {
+      expect(settingsProblem({ maintainer: 'i-doll', model: 'claude-opus-5-6', dailyLimit }), String(dailyLimit)).toMatch(/^the TRIAGE_DAILY_LIMIT repository variable/)
     }
   })
 })

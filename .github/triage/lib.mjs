@@ -20,11 +20,13 @@ const PLAIN_MODEL = /^[A-Za-z0-9][\w.-]*$/
  * What is wrong with the settings that come from repository variables, or null. The authors
  * may be empty: then only the maintainer's needs-triage label starts a run.
  */
-export function settingsProblem({ maintainer, model }) {
+export function settingsProblem({ maintainer, model, dailyLimit }) {
   if (!maintainer) return 'the TRIAGE_MAINTAINER repository variable is not set'
   if (!/^[A-Za-z0-9-]{1,39}$/.test(maintainer)) return 'the TRIAGE_MAINTAINER repository variable is not a GitHub login'
   if (!model) return 'the TRIAGE_MODEL repository variable is not set'
   if (!PLAIN_MODEL.test(model)) return 'the TRIAGE_MODEL repository variable is not a plain model name'
+  if (!dailyLimit) return 'the TRIAGE_DAILY_LIMIT repository variable is not set'
+  if (!/^\d{1,6}$/.test(dailyLimit)) return 'the TRIAGE_DAILY_LIMIT repository variable is not a whole number of 0 or more'
   return null
 }
 
