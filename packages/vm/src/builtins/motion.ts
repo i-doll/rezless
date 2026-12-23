@@ -1084,9 +1084,8 @@ function advanceWearer(world: World, wearer: WorldAvatar, from: number, now: num
   if (!held) state.dormant = false
   const pull = wearerPull(world, wearer)
   if (!pull) {
-    state.framed = undefined
     settleWearer(world, wearer, state)
-    if (!held) wornPullLetGo(world, wearer, ZERO_VECTOR, false)
+    if (!held) letGo(world, wearer, state, ZERO_VECTOR, false)
     return
   }
   if (!arrived(wearer, wearer.position, pull.target) && (!state.moving || !samePull(state.pull, pull))) pullWearer(world, wearer)
@@ -1158,11 +1157,21 @@ export function wornTargetLeft(world: World, wearer: WorldAvatar): void {
   const velocity = pull ? { x: (pull.target.x - p.x) * pull.rate, y: (pull.target.y - p.y) * pull.rate, z: (pull.target.z - p.z) * pull.rate } : ZERO_VECTOR
   if (wornTargetHolds(world, wearer)) state.dormant = true
   // A wearer that falls on from its way there comes to rest only once it lands.
-  else if (wornPullLetGo(world, wearer, velocity, state.moving)) {
+  else if (letGo(world, wearer, state, velocity, state.moving)) {
     state.moving = false
     cancelSettle(state)
   }
   settleWearer(world, wearer, state)
+}
+
+/**
+ * The last worn target let go of `wearer`: one it took off its floor since the last frame is held
+ * there first, so that it falls too.
+ */
+function letGo(world: World, wearer: WorldAvatar, state: WearerMotion, velocity: Vector, moving: boolean) {
+  if (state.framed) wornPullHolds(world, wearer, state.framed)
+  state.framed = undefined
+  return wornPullLetGo(world, wearer, velocity, moving)
 }
 
 /** A worn target acts again, and every held target with it. */

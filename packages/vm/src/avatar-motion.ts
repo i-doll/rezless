@@ -1450,6 +1450,10 @@ export function wornPullHolds(world: World, avatar: WorldAvatar, from?: Vector) 
     motion.lag = 0
     motion.upFrom = null
     motion.flyTried = false
+    // The pull, not the walk it lifts the avatar from, tells worn objects when it comes to rest.
+    motion.movingTask?.()
+    motion.movingTask = null
+    motion.moving = motion.announced = false
     setFlags(avatar, AGENT_IN_AIR, AGENT_WALKING | AGENT_CROUCHING)
     setState(world, avatar, 'Falling Down')
     // Its frames take its keys and a flight while it hangs.
@@ -1481,11 +1485,11 @@ export const wornPullHeld = (avatar: WorldAvatar) => !!motions.get(avatar)?.held
 export function wornPullCatches(world: World, avatar: WorldAvatar) {
   const motion = motions.get(avatar)
   if (!motion || motion.held) return false
+  const told = motion.announced
   if (motion.phase === 'fall') { if (!wornPullHolds(world, avatar)) return false }
   else if (!['idle', 'land', 'landed', 'softLand', 'standUp'].includes(motion.phase) || motion.moving) return false
   motion.movingTask?.()
   motion.movingTask = null
-  const told = motion.announced
   motion.moving = motion.announced = false
   return told
 }

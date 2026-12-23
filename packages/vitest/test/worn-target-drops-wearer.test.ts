@@ -593,6 +593,29 @@ describe('a worn move target holding a wearer, however the clock steps and whate
     expect(ears.global('seen')).toEqual(['ms', 'me', 'ms', 'me'])
   })
 
+  it('drops a wearer let go before the first frame of its lift', async () => {
+    const { world, avatar, script } = await lifted(v(0, 0, 8))
+    world.advanceTime(20)
+    script.running = false
+    // Second Life lifted avatars 8 m up at up to 34-40 m/s at first, and one let go then flies on high.
+    world.advanceTime(15000)
+    expect(avatar.position.z).toBeCloseTo(ON_GROUND, 6)
+    expect(state(world, avatar)).toBe('Standing')
+  })
+
+  it('tells worn objects a walking wearer it lifts came to rest only once it hangs still', async () => {
+    const { world, avatar } = scene()
+    world.holdKeys(avatar, ['forward'])
+    world.advanceTime(1000)
+    const { ears } = await wear(world, v(0, 0, 3))
+    world.advanceTime(3000)
+    world.releaseKeys(avatar)
+    world.advanceTime(1000)
+    const seen = ears.global('seen') as string[]
+    expect(seen.filter(e => e === 'me')).toEqual(['me'])
+    expect(seen.at(-1)).toBe('me')
+  })
+
   it('catches a falling wearer again when its script runs again', async () => {
     const { world, avatar, script, ears } = await lifted(v(0, 0, 3))
     world.advanceTime(2000)
