@@ -17,7 +17,7 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['packages/*/test/**/*.test.ts', 'examples/*/**/*.test.ts'],
+    include: ['packages/*/test/**/*.test.ts', 'examples/*/**/*.test.ts', '.github/triage/test/**/*.test.ts'],
     environment: 'node',
     // Tests that import VM source modules directly skip the package entry,
     // which is what connects the RLV viewer.

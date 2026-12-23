@@ -1,0 +1,225 @@
+name: Issue triage
+
+# Claude triages an issue and the post job leaves one comment and sets its labels.
+# Who may start a run is decided by .github/triage/gate.mjs; the settings below are
+# the ones meant to be changed.
+#
+# Issue text is hostile input. It reaches Claude only as a file, never through the
+# prompt or a `run:` script. The only command Claude can run is the reproduction
+# container (.github/triage/repro.sh), which has no network and no credentials.
+# Claude runs as the pinned CLI in .github/triage/client, started by run-claude.mjs.
+on:
+  issues:
+    types: [opened, labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number
+        required: true
+        type: number
+      post:
+        description: Post the comment and labels. Off is a dry run with the result in the job summary.
+        type: boolean
+        default: false
+
+permissions: {}
+
+env:
+  # New issues from these authors are triaged when they are opened.
+  TRIAGE_AUTHORS: trish-sl,leptoon
+  # The only account whose needs-triage label starts a run.
+  TRIAGE_MAINTAINER: i-doll
+  # New issues an author may open in a day before the rest wait for the maintainer.
+  TRIAGE_DAILY_LIMIT: '5'
+  TRIAGE_MODEL: claude-opus-5-5
+  TRIAGE_BUDGET_USD: '3'
+  TRIAGE_MINUTES: '20'
+  TRIAGE_IMAGE: node:26-slim
+
+jobs:
+  gate:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.action == 'opened' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'needs-triage')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      issue: ${{ steps.gate.outputs.issue }}
+      post: ${{ steps.gate.outputs.post }}
+      mode: ${{ steps.gate.outputs.mode }}
+    steps:
+      - name: Fetch the triage scripts
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        # This job has no contents permission, so it reads this commit's public files.
+        run: |
+          mkdir -p .github/triage
+          for f in github.mjs lib.mjs gate.mjs post.mjs schema.json; do
+            curl -fsSL --retry 3 -o ".github/triage/$f" "https://raw.githubusercontent.com/$REPOSITORY/$SHA/.github/triage/$f"
+          done
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/triage/gate.mjs
+
+  deps:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Package install scripts run here, in a job that can't sign in to anything.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.28.2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: pnpm
+
+      # Before any package code runs: the pinned client, given the investigation's arguments,
+      # must refuse every tool call outside the allow list. It talks to a local fake of the API.
+      - name: Check the Claude CLI
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix .github/triage/client
+          node .github/triage/check-client.mjs .github/triage/client/node_modules/@anthropic-ai/claude-code-linux-x64/claude
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Pack what the install added
+        run: git ls-files -z --others --ignored --exclude-standard --directory | grep -zv "^\.github/" | tar --null -czf "$RUNNER_TEMP/deps.tgz" -T -
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: triage-deps
+          path: ${{ runner.temp }}/deps.tgz
+          retention-days: 1
+
+  investigate:
+    needs: [gate, deps]
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency:
+      group: issue-triage-${{ needs.gate.outputs.issue }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+      id-token: write
+    outputs:
+      verdict: ${{ steps.vet.outputs.verdict }}
+      result: ${{ steps.vet.outputs.result }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      # Everything that runs on this machine is set up before the dependencies arrive.
+      - name: Install the Claude CLI
+        # The exact version from the lockfile, checked against its hash, with no install scripts,
+        # in a folder of its own outside the checkout.
+        run: |
+          mkdir "$RUNNER_TEMP/client"
+          cp .github/triage/client/package.json .github/triage/client/package-lock.json "$RUNNER_TEMP/client/"
+          npm ci --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/client"
+
+      - name: Save the issue as data
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TRIAGE_ISSUE: ${{ needs.gate.outputs.issue }}
+        run: node .github/triage/fetch-issue.mjs .triage
+
+      - name: Pull the reproduction image
+        run: docker pull --quiet "$TRIAGE_IMAGE"
+
+      - name: Prepare
+        run: node .github/triage/prepare.mjs
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: triage-deps
+          path: ${{ runner.temp }}/deps
+
+      # Nothing from the dependencies runs outside the reproduction container.
+      - name: Add the dependencies
+        run: bash "$RUNNER_TEMP/triage-tools/unpack.sh" "$RUNNER_TEMP/deps/deps.tgz" .
+
+      - name: Investigate
+        id: claude
+        # run-claude.mjs stops Claude after TRIAGE_MINUTES; this also covers the setup around it.
+        timeout-minutes: 30
+        env:
+          TRIAGE_CLAUDE: ${{ runner.temp }}/client/node_modules/@anthropic-ai/claude-code-linux-x64/claude
+          ANTHROPIC_FEDERATION_RULE_ID: fdrl_01MqQJebewNnmB72VRdAL17C
+          ANTHROPIC_ORGANIZATION_ID: 2a646f50-8ab3-405b-89b6-4faef0732d71
+          ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01BbLSxYQkSoEY9aToiAT9yN
+          ANTHROPIC_WORKSPACE_ID: wrkspc_01SCsJd1EFGsugcpprbFjmZs
+        run: node "$RUNNER_TEMP/triage-tools/run-claude.mjs"
+
+      # The raw answer stays in this job: a step's env is printed in the public log, so the
+      # post job gets the answer only once it has passed this check.
+      - name: Check the answer
+        id: vet
+        env:
+          TRIAGE_TRANSCRIPT: ${{ steps.claude.outputs.transcript }}
+          TRIAGE_BLOCKED_TEXT: ${{ secrets.TRIAGE_BLOCKED_TEXT }}
+        run: node "$RUNNER_TEMP/triage-tools/vet.mjs"
+
+  post:
+    needs: [gate, investigate]
+    if: needs.investigate.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: issue-triage-post-${{ needs.gate.outputs.issue }}
+      cancel-in-progress: false
+    permissions:
+      issues: write
+    steps:
+      - name: Fetch the triage scripts
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        # This job has no contents permission, so it reads this commit's public files.
+        run: |
+          mkdir -p .github/triage
+          for f in github.mjs lib.mjs gate.mjs post.mjs schema.json; do
+            curl -fsSL --retry 3 -o ".github/triage/$f" "https://raw.githubusercontent.com/$REPOSITORY/$SHA/.github/triage/$f"
+          done
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Check and post
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TRIAGE_ISSUE: ${{ needs.gate.outputs.issue }}
+          TRIAGE_POST: ${{ needs.gate.outputs.post }}
+          TRIAGE_MODE: ${{ needs.gate.outputs.mode }}
+          TRIAGE_VERDICT: ${{ needs.investigate.outputs.verdict }}
+          TRIAGE_RESULT: ${{ needs.investigate.outputs.result }}
+          TRIAGE_BLOCKED_TEXT: ${{ secrets.TRIAGE_BLOCKED_TEXT }}
+        run: node .github/triage/post.mjs

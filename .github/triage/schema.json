@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outcome", "category", "documentation", "in_world", "comment", "checked"],
+  "properties": {
+    "outcome": {
+      "type": "string",
+      "enum": ["ready-for-agent", "ready-for-human", "needs-info", "duplicate"],
+      "description": "ready-for-agent: how rezless should behave is settled and only the implementation is open, with an agent brief. ready-for-human: how rezless should behave is a decision for a maintainer, with options and a recommendation. needs-info: questions for the reporter. duplicate: a possible duplicate of an existing issue."
+    },
+    "category": {
+      "type": "string",
+      "enum": ["bug", "enhancement"],
+      "description": "bug if rezless does not do what Second Life or its own documentation says; enhancement otherwise."
+    },
+    "documentation": {
+      "type": "boolean",
+      "description": "True if the fix includes a change to rezless documentation."
+    },
+    "in_world": {
+      "type": "boolean",
+      "description": "True if Second Life behaviour has to be measured in-world before the work, or any option offered, can be done."
+    },
+    "duplicate_of": {
+      "type": "array",
+      "maxItems": 5,
+      "items": { "type": "integer", "minimum": 1 },
+      "description": "Issue numbers this may duplicate. Required when outcome is duplicate."
+    },
+    "comment": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20000,
+      "description": "The comment for the issue, in GitHub markdown, without the AI notice (it is added for you)."
+    },
+    "checked": {
+      "type": "array",
+      "maxItems": 40,
+      "items": { "type": "string", "maxLength": 300 },
+      "description": "What the comment's claims come from: each file, doc, issue or test run, one line each."
+    }
+  }
+}
