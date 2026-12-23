@@ -1201,6 +1201,25 @@ describe('held keys through sits, teleports and logons', () => {
 })
 
 describe('held keys and other inputs', () => {
+  it('leaves a walk where it is when a key already held is held again', () => {
+    const walk = () => {
+      const world = new World()
+      world.addRegion('home', { x: 0, y: 0 }, { ground: 22, water: 20 })
+      const avatar = world.addAvatar({ region: 'home', key: OWNER, username: 'walker', position: v(100, 100, GROUND) })
+      world.holdKeys(avatar, ['forward'])
+      world.advanceTime(1000)
+      return { world, avatar }
+    }
+    const again = walk(), alone = walk()
+    const at = again.avatar.position
+    again.world.holdKeys(again.avatar, ['forward'])
+    expect(again.avatar.position).toEqual(at)
+    again.world.releaseKeys(again.avatar, ['back'])
+    expect(again.avatar.position).toEqual(at)
+    for (const { world } of [again, alone]) world.advanceTime(1000)
+    expect(again.avatar.position).toEqual(alone.avatar.position)
+  })
+
   it('tries to fly once for each press of up', async () => {
     const source = 'default { link_message(integer s, integer n, string m, key id) { llOwnerSay(m); } }'
     for (const fx of Object.values(await loadRlvPair({ source }))) {

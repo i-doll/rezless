@@ -352,7 +352,7 @@ function keysChanged(world: World, avatar: WorldAvatar, motion: Motion, before: 
     motion.updating = null
   }
   if (level && !motion.updating) repeatControls(world, avatar, motion)
-  startTicking(world, avatar, motion)
+  if (level !== before) startTicking(world, avatar, motion)
 }
 
 /** Scripts holding PERMISSION_TAKE_CONTROLS from `avatar`. */
