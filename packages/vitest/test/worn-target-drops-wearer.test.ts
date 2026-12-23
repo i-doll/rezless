@@ -763,3 +763,65 @@ describe('a worn move target going, however the clock steps', () => {
     expect(await run(10)).toEqual(long)
   })
 })
+
+describe('a wearer a worn move target lifted 0.1 m or less, settling back once let go', () => {
+  const lsl = (lift: number, release: string, again = '', delay = 0) => ({ source: `integer let;
+  default {
+    state_entry() { llMoveToTarget(llGetPos() + <0, 0, ${lift}>, 0.2); llSetTimerEvent(2.0); }
+    timer() {
+      llSetTimerEvent(0);
+      if (let) { ${again} return; }
+      ${release}
+      let = TRUE;
+      if (${delay} > 0) llSetTimerEvent(${delay});
+    }
+    moving_start() { llOwnerSay("S"); }
+    moving_end() { llOwnerSay("E"); }
+  }` })
+  const slua = (lift: number) => ({ source: `ll.MoveToTarget(ll.GetPos() + vector(0, 0, ${lift}), 0.2)
+LLTimers:once(2, function() ll.StopMoveToTarget() end)
+LLEvents:on("moving_start", function() ll.OwnerSay("S") end)
+LLEvents:on("moving_end", function() ll.OwnerSay("E") end)` })
+
+  async function settled(source: { source: string }, step: number, language: 'lsl' | 'slua' = 'lsl', then?: (linkset: Worn) => void) {
+    const { world } = scene()
+    const { linkset, scripts } = await loadLinkset({
+      world, region: 'home', owner: KEY, position: v(100, 102, ON_GROUND),
+      prims: [{ name: 'worn', scripts: [{ name: 'mover', source, language }] }],
+    })
+    linkset.attachToAvatar(KEY, 1)
+    scripts.mover!.start()
+    const other = await wear(world, v(0, 0, 0))
+    other.script.running = false
+    const heard = () => scripts.mover!.chat.map(line => line.text).join('')
+    const advance = (ms: number) => { for (let t = 0; t < ms; t += step) world.advanceTime(Math.min(step, ms - t)) }
+    advance(2000)
+    then?.(linkset)
+    advance(4000)
+    return { mover: heard(), other: other.ears.global('seen') as string[] }
+  }
+
+  // In-world: lifted 0.07 m and let go by llStopMoveToTarget, the worn objects heard moving_start
+  // 0.07 s after the stop and moving_end 0.11 s after that (Aditi, SLua Tideland, 2026-12-23).
+  it.each([0.07, 0.1].flatMap(lift => [6000, 10].flatMap(step => (['lsl', 'slua'] as const).map(language => [lift, step, language] as const))))(
+    'tells the script that stopped a %f m lift it set off and came to rest again, stepping %i ms, in %s', async (lift, step, language) => {
+      const { mover, other } = await settled(language === 'lsl' ? lsl(lift, STOP) : slua(lift), step, language)
+      expect(mover).toBe('SESE')
+      expect(other).toEqual(['ms', 'me', 'ms', 'me'])
+    })
+
+  it.each([6000, 10])('tells the same after a target it ignores lets go, stepping %i ms', async step => {
+    expect((await settled(lsl(0.1, BAD_TAU), step)).mover).toBe('SESE')
+  })
+
+  it.each([6000, 10])('tells another worn object the same after a detach, stepping %i ms', async step => {
+    expect((await settled(lsl(0.1, ''), step, 'lsl', linkset => { linkset.detachFromAvatar() })).other).toEqual(['ms', 'me', 'ms', 'me'])
+  })
+
+  it.each([[0.03, 6000], [0.03, 10], [0.1, 10]])('tells one more set off and rest when a new pull starts %f s into the settle, stepping %i ms', async (delay, step) => {
+    const { mover, other } = await settled(lsl(0.1, STOP, 'llMoveToTarget(llGetPos() + <0, 0, 0.3>, 0.2);', delay), step)
+    expect(mover).toBe('SESE')
+    expect(other).toEqual(['ms', 'me', 'ms', 'me'])
+  })
+})
+

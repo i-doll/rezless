@@ -1510,10 +1510,18 @@ export function wornPullLetGo(world: World, avatar: WorldAvatar, velocity: Vecto
   if (held === 'near') {
     const p = avatar.position
     moveWearerQuietly(() => { avatar.position = { ...p, z: world.floorHeight(avatar.region, p) } })
-    // A wearer at rest sets off and comes to rest again; one still on its way comes to rest as the pull ends.
+    // A wearer at rest sets off a few frames on and comes to rest again; one on its way rests as the pull ends.
     if (!moving) {
-      tellWornMoving(world, avatar, 'moving_start')
-      tellWornMoving(world, avatar, 'moving_end')
+      const tell = (event: 'moving_start' | 'moving_end', frames: number, then?: () => void) => {
+        motion.movingTask = world.clock.scheduleTask(presence(world, avatar), world.clock.now + frames * FRAME_MS, () => {
+          motion.movingTask = null
+          motion.announced = event === 'moving_start'
+          tellWornMoving(world, avatar, event)
+          then?.()
+        })
+      }
+      motion.movingTask?.()
+      tell('moving_start', 3, () => tell('moving_end', 5))
     }
     return false
   }
