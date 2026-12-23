@@ -882,6 +882,11 @@ export class World {
     return this.landings.has(avatar)
   }
 
+  /** @internal The sit, stand or teleport landing the avatar is playing out, if any. */
+  landingOf(avatar: WorldAvatar): object | undefined {
+    return this.landings.get(avatar)
+  }
+
   /** @internal Stop the sit, stand or teleport landing the avatar is playing out. */
   cancelLanding(avatar: WorldAvatar): void {
     this.landings.delete(avatar)

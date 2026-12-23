@@ -713,9 +713,9 @@ object, so over ground at 22 place it at z 22.975. By default rezless keeps the
 position a test gives an avatar, even in the air, and the avatar walks along at
 that height. Create the world with `new World({ placedAvatarsFall: true })` to
 have an avatar on its feet fall from where `addAvatar` or a set `position` puts
-it once the clock moves, as a teleported avatar does in Second Life. It lands
-on the terrain or a solid object below, and one placed up to 0.1 m above its
-floor settles onto it. An avatar that flies or sits keeps its place.
+it once the test advances the clock, as a teleported avatar does in Second Life.
+It lands on the terrain or a solid object below, and one placed up to 0.1 m
+above its floor settles onto it. An avatar that flies or sits keeps its place.
 
 Avatars in rezless wear no attached prims, so an SLua script that sleeps and then
 stands its sitter with `llUnSit`, `llBreakLink` or `llBreakAllLinks` goes on in

@@ -8,7 +8,8 @@ import type { Vector, WorldAvatar } from '../src/index.js'
 // AGENT_IN_AIR from its first sample, fell to the box, read "Landing" (3 m) or "Soft Landing"
 // (8 m) with no flags, then "Standing" at its standing height. Forward held during the fall
 // carried it on forward, and after "Landing" it walked on at once. Up to 0.1 m above standing
-// height (0.03, 0.05, 0.1) it never read "Falling Down" and settled onto the box. Held up 3 or 8 m by
+// height (0.03, 0.05, 0.1) it never read "Falling Down" and settled onto the box; it read "Landing"
+// for a moment there, as it did after a teleport onto the box itself, which a placement isn't. Held up 3 or 8 m by
 // llMoveToTarget in a worn object and let go, it fell and landed the same way. A worn object heard
 // moving_start as the fall began and moving_end once it landed. Second Life places avatars only
 // through teleports and logins: a teleport shorter than about 1 m did not happen and left the
@@ -201,6 +202,31 @@ default {
     const { world, avatar } = scene(true, v(100, 100, GROUND + STAND + 0.15))
     expect(states(world, avatar, 2000)).toEqual(['Standing', 'Falling Down', 'Landing', 'Standing'])
     expect(avatar.position.z).toBeCloseTo(GROUND + STAND, 6)
+  })
+
+  it.each([
+    ['a teleport', (world: World, avatar: WorldAvatar) => { world.teleportAvatar(avatar, v(120, 120, GROUND + STAND)) }],
+    ['a stand', (world: World, avatar: WorldAvatar) => { world.sitAvatarOnGround(avatar); world.advanceTime(1000); world.standAvatar(avatar) }],
+  ] as const)('drops an avatar placed in the air while it lands from %s', (_what, move) => {
+    const { world, avatar } = scene(true, v(100, 100, GROUND + STAND))
+    world.advanceTime(1000)
+    move(world, avatar)
+    avatar.position = v(100, 100, GROUND + 3)
+    world.advanceTime(22)
+    expect(avatar.info & AGENT_IN_AIR).toBe(AGENT_IN_AIR)
+    expect(states(world, avatar, 3000)).toEqual(['Falling Down', 'Landing', 'Standing'])
+    expect(avatar.position.z).toBeCloseTo(GROUND + STAND, 6)
+    expect(avatar.info).toBe(0)
+  })
+
+  it('stands an avatar placed on the floor while it lands from a teleport', () => {
+    const { world, avatar } = scene(true, v(100, 100, GROUND + STAND))
+    world.advanceTime(1000)
+    world.teleportAvatar(avatar, v(120, 120, GROUND + 6))
+    avatar.position = v(100, 100, GROUND + STAND)
+    expect(states(world, avatar, 2000)).toEqual(['Falling Down', 'Standing'])
+    expect(avatar.position.z).toBe(GROUND + STAND)
+    expect(avatar.info).toBe(0)
   })
 
   it('keeps a flying avatar where it is put', () => {

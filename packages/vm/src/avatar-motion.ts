@@ -1378,15 +1378,25 @@ const placings = new WeakMap<WorldAvatar, () => void>()
 /**
  * A test put the avatar where it is. Once the clock moves, an avatar on its feet more than
  * SETTLES_WITHIN above its floor falls from there, as one whose flight stops in the air does, and
- * one closer settles onto the floor.
+ * one closer settles onto the floor. A placement ends the landing it interrupts; a landing that
+ * starts with it, as a logon's does, plays out instead.
  */
 export function placeAvatar(world: World, avatar: WorldAvatar) {
   placings.get(avatar)?.()
+  const during = world.landingOf(avatar)
   placings.set(avatar, world.clock.scheduleTask(presence(world, avatar), world.clock.now, () => {
     placings.delete(avatar)
-    if (avatar.info & (AGENT_SITTING | AGENT_FLYING | AGENT_IN_AIR) || world.landing(avatar)) return
+    if (world.landingOf(avatar) !== during || avatar.info & (AGENT_SITTING | AGENT_FLYING)) return
+    if (during) {
+      world.cancelLanding(avatar)
+      setFlags(avatar, 0, AGENT_IN_AIR | AGENT_WALKING)
+      setState(world, avatar, 'Standing')
+    }
     const motion = motionOf(avatar, world.clock.now)
-    if (!onItsFeet(avatar, motion) || motion.lift > 0 || motion.lag > 0) return
+    if (!onItsFeet(avatar, motion)) return
+    // A step up or a push out of a floor belongs to where the avatar was.
+    motion.lift = 0
+    motion.lag = 0
     const p = avatar.position
     const floor = world.floorHeight(avatar.region, p)
     if (p.z <= floor) return
