@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.26.0](https://github.com/i-doll/rezless/compare/v0.25.0...v0.26.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **vm:** grantPermissions and denyPermissions no longer throw "no pending permission request" when they answer a permission dialog raised before a detach or before llAttachToAvatarTemp handed the object to another avatar. The answer now does nothing, as in Second Life, and prints a console warning, as it also does now for every other dialog the script no longer waits for. On the script of an object that was taken or deleted, or a script that was removed, naming an open dialog now does nothing and warns instead of granting its bits, and grantPermissions() without a request throws. A test that expected the error should expect no event and no change in permissions instead. Pass `outdatedDialogs: 'allow'` to loadScript, loadLinkset or new World(), or set `script.outdatedDialogs = 'allow'`, to turn the warning off, or `'throw'` to make such an answer fail.
+
+### Bug Fixes
+
+* **vm:** answer an outdated permission dialog with nothing and a warning ([#1046](https://github.com/i-doll/rezless/issues/1046)) ([bf1320f](https://github.com/i-doll/rezless/commit/bf1320f475743fa5a2623c7cac7438de7d1f3e75)), refs [#1043](https://github.com/i-doll/rezless/issues/1043)
+
 ## [0.25.0](https://github.com/i-doll/rezless/compare/v0.24.0...v0.25.0) (2026-12-23)
 
 
