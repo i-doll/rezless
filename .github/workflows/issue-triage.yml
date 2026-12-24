@@ -15,6 +15,9 @@ name: Issue triage
 # are given with their text, and comments hidden on GitHub are left out. The only command Claude can run is the reproduction
 # container (.github/triage/repro.sh), which has no network and no credentials.
 # Claude runs as the pinned CLI in .github/triage/client, started by run-claude.mjs.
+# Text that must never be posted is listed in the TRIAGE_BLOCKED_TEXT secret, one entry a
+# line. When it stops an answer, the log and job summary give the entries by number,
+# counting the lines that aren't blank from 1, and say when something looks like a token.
 # When an answer is withheld, the log and job summary say why in fixed words. An answer
 # withheld only for its formatting goes back to Claude once, within the same limits.
 on:

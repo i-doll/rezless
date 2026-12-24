@@ -157,6 +157,26 @@ describe('post.mjs', () => {
     expect(r.stdout + r.summary).not.toContain('from outside')
   })
 
+  it('names only entry numbers and token words it can trust from the investigation', async () => {
+    issueLabels = ['bug', 'needs-triage']
+    const r = await run('post.mjs', env({ TRIAGE_VERDICT: 'blocked', TRIAGE_RESULT: '', TRIAGE_REASON: 'text-check,7,3,7,0,abc,1001,token,<b>,entry 9,-2,%0A' }))
+    expect(r.code).toBe(0)
+    const why = 'Nothing was posted: a person has to look at this issue. Why: the text check, something that looks like a token and entries 3 and 7 of the list.'
+    expect(r.stdout.split('\n')[0]).toBe(why)
+    expect(r.summary).toContain(why)
+    expect(r.stdout + r.summary).not.toMatch(/abc|<b>|1001|entry 9|-2|%0A/)
+    const forged = await run('post.mjs', env({ TRIAGE_VERDICT: 'blocked', TRIAGE_RESULT: '', TRIAGE_REASON: 'link,5,token' }))
+    expect(forged.stdout.split('\n')[0]).toBe('Nothing was posted: a person has to look at this issue. Why: a link that is not allowed.')
+  })
+
+  it('names the entry when its own check stops the answer', async () => {
+    issueLabels = ['bug', 'needs-triage']
+    const r = await run('post.mjs', env({ TRIAGE_BLOCKED_TEXT: 'zzz-never\n\ntwo\\s+options' }))
+    expect(r.code).toBe(0)
+    expect(r.stdout.split('\n')[0]).toBe('Nothing was posted: a person has to look at this issue. Why: the text check, entry 2 of the list.')
+    expect(r.stdout + r.stderr + r.summary).not.toMatch(/two|options|someone|zzz/i)
+  })
+
   it('refuses to run without the investigation\'s verdict', async () => {
     issueLabels = ['bug', 'needs-triage']
     const r = await run('post.mjs', env({ TRIAGE_VERDICT: '' }))
@@ -288,9 +308,17 @@ describe('vet.mjs', () => {
   it('passes on only the word blocked for blocked text, and prints nothing of it', async () => {
     const r = await vet(done(JSON.parse(answer)), 'two options')
     expect(r.code).toBe(0)
-    expect(r.output).toBe('verdict=blocked\nreason=text-check\n')
+    expect(r.output).toBe('verdict=blocked\nreason=text-check,1\n')
     expect(r.stdout + r.stderr + r.summary).not.toMatch(/two options|someone/i)
-    expect(r.summary).toBe('Nothing was posted: a person has to look at this issue. Why: the text check.\n')
+    expect(r.summary).toBe('Nothing was posted: a person has to look at this issue. Why: the text check, entry 1 of the list.\n')
+  })
+
+  it('passes on the numbers of the entries and the token patterns, and nothing of the text', async () => {
+    const r = await vet(done({ ...JSON.parse(answer), checked: [`ghs_${'a'.repeat(36)}`] }), 'alpha-quill\n\n  \ntwo options\nsomeone')
+    expect(r.output).toBe('verdict=blocked\nreason=text-check,token,2,3\n')
+    expect(r.stdout).toBe('Nothing was posted: a person has to look at this issue. Why: the text check, something that looks like a token and entries 2 and 3 of the list.\n')
+    expect(r.summary).toBe(`${r.stdout}`)
+    expect(r.stdout + r.stderr + r.summary).not.toMatch(/two options|someone|alpha|quill|ghs_|aaaa/i)
   })
 
   it('fails on a missing, failed or malformed answer without echoing it', async () => {
@@ -538,7 +566,7 @@ process.stdin.on('data', (d) => {
   it('never sends blocked text back, even with a formatting slip, and never says it was blocked', async () => {
     const { messages, checked, shown } = await session([{ so: answerWith('purple walrus https://evil.example/x') }, { so: answerWith('fixed') }], 'purple walrus')
     expect(messages).toHaveLength(1)
-    expect(checked.output).toBe('verdict=blocked\nreason=text-check\n')
+    expect(checked.output).toBe('verdict=blocked\nreason=text-check,1\n')
     expect(shown).not.toMatch(/ANSWER-TEXT|walrus|evil\.example/)
   })
 

@@ -371,21 +371,30 @@ function compile(pattern) {
 }
 
 /**
- * Whether text may be posted. `blockList` is the TRIAGE_BLOCKED_TEXT secret: one
+ * What in text the check matches. `blockList` is the TRIAGE_BLOCKED_TEXT secret: one
  * case-insensitive regular expression per line; a line that isn't one is matched as plain text.
- * Returns 'ok', 'blocked' or 'no-list'.
+ * Entries are numbered from 1 over the lines that aren't blank; a line of only invisible
+ * characters counts as blank. Returns { token, entries } with
+ * the numbers of the matching entries, or null when there is no list.
  */
-export function checkText(text, blockList) {
-  const patterns = String(blockList ?? '').split('\n').map((l) => l.trim()).filter(Boolean)
-  if (!patterns.length) return 'no-list'
+export function textMatches(text, blockList) {
+  const patterns = String(blockList ?? '').split('\n').map((l) => l.trim()).filter((l) => l.replace(INVISIBLE, '').trim())
+  if (!patterns.length) return null
   const views = readings(text)
   const unspaced = views[0].replace(/\s+/g, '')
-  if ([...views, unspaced].some((v) => TOKEN_LIKE.some((re) => re.test(v)))) return 'blocked'
-  for (const p of patterns) {
+  const token = [...views, unspaced].some((v) => TOKEN_LIKE.some((re) => re.test(v)))
+  const entries = []
+  patterns.forEach((p, i) => {
     const re = compile(p)
-    if (views.some((v) => (re ? re.test(v) : v.toLowerCase().includes(p.toLowerCase())))) return 'blocked'
-  }
-  return 'ok'
+    if (views.some((v) => (re ? re.test(v) : v.toLowerCase().includes(p.toLowerCase())))) entries.push(i + 1)
+  })
+  return { token, entries }
+}
+
+/** Whether text may be posted: 'ok', 'blocked' or 'no-list'. */
+export function checkText(text, blockList) {
+  const m = textMatches(text, blockList)
+  return !m ? 'no-list' : m.token || m.entries.length ? 'blocked' : 'ok'
 }
 
 /** The comment body: the fixed header, Claude's text, and what it is based on. Returns { comment, ok }. */
@@ -406,8 +415,9 @@ export function buildComment(result) {
 }
 
 /**
- * Why an answer was withheld, in fixed words. Nothing here quotes the answer, says where in it the
- * problem is, or which pattern matched; the text check has one reason for all it covers.
+ * Why an answer was withheld, in fixed words. Nothing here quotes the answer or an entry, or says
+ * where in the answer the problem is. After 'text-check' come 'token' and the numbers of the
+ * entries that matched.
  */
 export const WITHHELD_REASONS = {
   'link': 'a link that is not allowed',
@@ -422,9 +432,30 @@ export const WITHHELD_REASONS = {
 /** Reasons Claude may be told about and asked to correct once. Never the text check. */
 export const CORRECTABLE = ['link', 'fence', 'unclosed-fence', 'escaped-backtick', 'references', 'length']
 
+export const MAX_ENTRY = 1000
+
+/** Known codes only, without repeats, and with 'token' and entry numbers only after 'text-check'. */
+export function knownReasons(reasons) {
+  const list = (Array.isArray(reasons) ? reasons : []).map(String)
+  const codes = [...new Set(list.filter((r) => Object.hasOwn(WITHHELD_REASONS, r)))]
+  if (!codes.includes('text-check')) return codes
+  const entries = [...new Set(list.filter((r) => /^[1-9]\d{0,3}$/.test(r)).map(Number).filter((n) => n <= MAX_ENTRY))].sort((a, b) => a - b)
+  return [...codes, ...(list.includes('token') ? ['token'] : []), ...entries.map(String)]
+}
+
+const and = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
+
 /** The reasons as words, from known codes only. */
 export function reasonWords(reasons) {
-  return (reasons ?? []).filter((r) => Object.hasOwn(WITHHELD_REASONS, r)).map((r) => WITHHELD_REASONS[r]).join('; ')
+  const known = knownReasons(reasons)
+  const entries = known.filter((r) => /^\d+$/.test(r))
+  const found = [
+    ...(known.includes('token') ? ['something that looks like a token'] : []),
+    ...(entries.length ? [`${entries.length === 1 ? 'entry' : 'entries'} ${and(entries)} of the list`] : []),
+  ]
+  return known.filter((r) => Object.hasOwn(WITHHELD_REASONS, r))
+    .map((r) => (r === 'text-check' && found.length ? `${WITHHELD_REASONS[r]}, ${and(found)}` : WITHHELD_REASONS[r]))
+    .join('; ')
 }
 
 /** Whether a withheld plan may go back to Claude once: only formatting problems, and some. */
@@ -439,7 +470,7 @@ export function correctionRequest(reasons) {
 
 /** What to do when the answer can't be posted: set ready-for-human and say only that, and why. */
 export function planWithheld({ current, mode, reasons = [] }) {
-  const known = reasons.filter((r) => Object.hasOwn(WITHHELD_REASONS, r))
+  const known = knownReasons(reasons)
   const why = reasonWords(known)
   return { action: 'labels-only', ...planLabels({ current, mode, blocked: true }), log: why ? `${PERSON_HAS_TO_LOOK} Why: ${why}.` : PERSON_HAS_TO_LOOK, reasons: known }
 }
@@ -456,9 +487,11 @@ export function plan({ schema, raw, current, mode, blockList }) {
   const built = buildComment(parsed.result)
   // Claude's text as it arrived, as it is posted, and as it goes to the post job.
   const forms = [[parsed.result.comment, ...parsed.result.checked].join('\n'), built.comment, JSON.stringify(parsed.result)]
-  const verdicts = forms.map((text) => checkText(text, blockList))
-  if (verdicts.includes('no-list')) return { action: 'nothing', add: [], remove: [], log: NO_BLOCK_LIST, failed: true }
-  if (verdicts.includes('blocked')) return planWithheld({ current, mode, reasons: ['text-check'] })
+  const matches = forms.map((text) => textMatches(text, blockList))
+  if (matches.includes(null)) return { action: 'nothing', add: [], remove: [], log: NO_BLOCK_LIST, failed: true }
+  const token = matches.some((m) => m.token)
+  const entries = matches.flatMap((m) => m.entries)
+  if (token || entries.length) return planWithheld({ current, mode, reasons: ['text-check', ...(token ? ['token'] : []), ...entries.map(String)] })
   if (!built.ok) return planWithheld({ current, mode, reasons: built.problems })
   const labels = planLabels({ result: parsed.result, current, mode, blocked: false })
   return { action: 'post', comment: built.comment, ...labels, log: 'Posting the triage comment.', result: parsed.result }
