@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import {
   HEADER, NO_BLOCK_LIST, PERSON_HAS_TO_LOOK,
-  buildComment, checkText, claudeArgs, commentsData, COMMENT_CHARS, MAX_COMMENTS, correctable, correctionRequest, settingsProblem, WITHHELD_REASONS, decideStart, finalAnswer, parseResult, parseTranscript, summarise, plan, planLabels, planWithheld, sanitise, validateSchema, knownReasons, textMatches } from '../lib.mjs'
+  buildComment, checkText, claudeArgs, commentsData, COMMENT_CHARS, MAX_COMMENTS, correctable, correctionRequest, settingsProblem, WITHHELD_REASONS, decideStart, finalAnswer, parseResult, parseTranscript, summarise, plan, planLabels, planWithheld, sanitise, validateSchema, knownReasons, textMatches, entrySpan } from '../lib.mjs'
 
 const schema = JSON.parse(readFileSync(new URL('../schema.json', import.meta.url), 'utf8'))
 const config = { authors: ['trish-sl', 'leptoon'], maintainer: 'i-doll' }
@@ -489,14 +489,17 @@ describe('the post plan', () => {
   it('withholds a comment whose finished form holds a blocked phrase', () => {
     const raw = JSON.stringify(answer({ checked: ['purple    walrus'] }))
     expect(checkText(['## Agent Brief\n\nFix it.', 'purple    walrus'].join('\n'), 'purple walrus')).toBe('ok')
-    expect(run(raw, 'purple walrus')).toMatchObject({ action: 'labels-only', log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 1 of the list.`, reasons: ['text-check', '1'] })
+    expect(run(raw, 'purple walrus')).toMatchObject({ action: 'labels-only', log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 1 of the list (\`purple walrus\`).`, reasons: ['text-check', '1'] })
     expect(run(JSON.stringify(answer({ comment: 'see [the walrus]' })), 'the walrus\\\\\\]')).toMatchObject({ action: 'labels-only' })
   })
 
   it('withholds an answer whose job output form holds a blocked phrase', () => {
     const raw = JSON.stringify(answer({ comment: 'purple walrus\nlater' }))
     expect(checkText('purple walrus\nlater', 'walrus\\\\n')).toBe('ok')
-    expect(run(raw, 'walrus\\\\n')).toMatchObject({ action: 'labels-only', log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 1 of the list.`, reasons: ['text-check', '1'] })
+    const p = run(raw, 'walrus\\\\n')
+    expect(p).toMatchObject({ action: 'labels-only', log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 1 of the list (\`walrus\\\\n\`).`, reasons: ['text-check', '1'] })
+    expect(correctable(p)).toBe(false)
+    expect(correctable(run(JSON.stringify(answer()), 'AI during triage'))).toBe(false)
   })
 
   it('names why an answer is withheld, in fixed words only', () => {
@@ -516,18 +519,25 @@ describe('the post plan', () => {
     }
   })
 
-  it('gives the text check one reason, over any formatting slip, and never lets it be corrected', () => {
-    const p = run(JSON.stringify(answer({ comment: 'purple walrus https://evil.example/x' })), 'purple walrus')
-    expect(p).toMatchObject({ reasons: ['text-check', '1'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 1 of the list.` })
-    expect(correctable(p)).toBe(false)
-    expect(p.log).not.toMatch(/walrus|purple|evil/)
+  it('lets list entries be corrected once, with any formatting slip, and shows the entry but not the answer', () => {
+    const p = run(JSON.stringify(answer({ comment: 'Purple   Walrus https://evil.example/x' })), 'zzz-never\npurple\\s+walrus')
+    expect(p).toMatchObject({ reasons: ['text-check', 'link', '2'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 2 of the list (\`purple\\s+walrus\`); a link that is not allowed.` })
+    expect(correctable(p)).toBe(true)
+    expect(p.log).not.toMatch(/Purple|Walrus|evil|zzz/)
     for (const raw of ['{', JSON.stringify(answer())]) expect(correctable(run(raw))).toBe(false)
     expect(correctable(run(JSON.stringify(answer()), ''))).toBe(false)
+    expect(correctable(planWithheld({ current: [], mode: 'opened', reasons: ['text-check'] }))).toBe(false)
   })
 
   it('asks for a correction in fixed words, naming every reason', () => {
     expect(correctionRequest(['link', 'fence'])).toBe("Your answer can't be posted as it is, because it has a link that is not allowed; a code block that is indented or inside a list or quote. Follow the rules for the comment, correct that, and give the whole answer again with the same tool. Change nothing else.")
     expect(correctionRequest(['link', 'made-up'])).toBe(correctionRequest(['link']))
+  })
+
+  it('asks for a correction that names the matching entries from the list, and nothing of the answer', () => {
+    const list = 'alpha-quill\n\nbeta`quill\ngamma-quill'
+    expect(correctionRequest(['text-check', '2'], list)).toBe("Your answer can't be posted as it is, because it matches this entry of the list of text that may not be posted: ``beta`quill``. Follow the rules for the comment, correct that, leave out what they match, in any spelling, rather than writing it another way, and give the whole answer again with the same tool. Change nothing else.")
+    expect(correctionRequest(['text-check', 'link', '1', '3'], list)).toBe("Your answer can't be posted as it is, because it has a link that is not allowed, and it matches these entries of the list of text that may not be posted: `alpha-quill`, `gamma-quill`. Follow the rules for the comment, correct that, leave out what they match, in any spelling, rather than writing it another way, and give the whole answer again with the same tool. Change nothing else.")
   })
 
   it('shows only known reasons it is handed', () => {
@@ -540,21 +550,22 @@ describe('the post plan', () => {
   })
 
   it('posts nothing, sets ready-for-human and logs only that a person has to look, on a match', () => {
-    const p = run(JSON.stringify(answer({ comment: 'something secret-ish' })), 'secret-ish')
-    expect(p).toMatchObject({ action: 'labels-only', add: ['ready-for-human'], remove: [], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 1 of the list.` })
+    const p = run(JSON.stringify(answer({ comment: 'something Secret-Ish' })), 'secret-ish')
+    expect(p).toMatchObject({ action: 'labels-only', add: ['ready-for-human'], remove: [], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 1 of the list (\`secret-ish\`).` })
     expect(p.comment).toBeUndefined()
+    expect(p.log).not.toContain('Secret-Ish')
   })
 
   it('withholds a comment it cannot make safe, the same way as blocked text', () => {
     expect(run(JSON.stringify(answer({ comment: 'see https://evil.example' })))).toMatchObject({ action: 'labels-only', log: `${PERSON_HAS_TO_LOOK} Why: a link that is not allowed.`, reasons: ['link'] })
   })
 
-  it('names the entries that matched, by number only, counting lines that are not blank', () => {
+  it('names the entries that matched by number and text, counting lines that are not blank', () => {
     const list = 'alpha-quill\n\n   \nbeta-quill\ngamma-quill\n'
     const why = (comment: string, blockList = list) => run(JSON.stringify(answer({ comment })), blockList)
-    expect(why('one gamma-quill here')).toMatchObject({ reasons: ['text-check', '3'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 3 of the list.` })
-    expect(why('gamma-quill, alpha-quill and GAMMA-QUILL')).toMatchObject({ reasons: ['text-check', '1', '3'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entries 1 and 3 of the list.` })
-    expect(why('gamma-quill beta-quill alpha-quill').log).toBe(`${PERSON_HAS_TO_LOOK} Why: the text check, entries 1, 2 and 3 of the list.`)
+    expect(why('one gamma-quill here')).toMatchObject({ reasons: ['text-check', '3'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 3 of the list (\`gamma-quill\`).` })
+    expect(why('gamma-quill, alpha-quill and GAMMA-QUILL')).toMatchObject({ reasons: ['text-check', '1', '3'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entries 1 (\`alpha-quill\`) and 3 (\`gamma-quill\`) of the list.` })
+    expect(why('gamma-quill beta-quill alpha-quill').log).toBe(`${PERSON_HAS_TO_LOOK} Why: the text check, entries 1 (\`alpha-quill\`), 2 (\`beta-quill\`) and 3 (\`gamma-quill\`) of the list.`)
     expect(why('beta-quill', 'beta-quill').reasons).toEqual(['text-check', '1'])
     expect(why('beta-quill', '\n\n\nalpha-quill\n\t\nbeta-quill').reasons).toEqual(['text-check', '2'])
     expect(why('beta-quill', 'alpha-quill\n\u200b\n\ufeff \nbeta-quill').reasons).toEqual(['text-check', '2'])
@@ -562,19 +573,21 @@ describe('the post plan', () => {
 
   it('names an entry that matched in only one of the checked forms', () => {
     const finished = run(JSON.stringify(answer({ checked: ['purple    walrus'] })), 'zzz-never\npurple walrus')
-    expect(finished).toMatchObject({ reasons: ['text-check', '2'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 2 of the list.` })
+    expect(finished).toMatchObject({ reasons: ['text-check', '2'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 2 of the list (\`purple walrus\`).` })
     const output = run(JSON.stringify(answer({ comment: 'purple walrus\nlater' })), 'zzz-never\nzzz-also\nwalrus\\\\n')
     expect(output).toMatchObject({ reasons: ['text-check', '3'] })
   })
 
-  it('says only that something looks like a token, with or without entries', () => {
+  it('says only that something looks like a token, and never lets it be corrected', () => {
     const token = `ghs_${'a'.repeat(36)}`
     const tokenOnly = run(JSON.stringify(answer({ comment: `see ${token}` })), 'zzz-never')
     expect(tokenOnly).toMatchObject({ reasons: ['text-check', 'token'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, something that looks like a token.` })
-    const both = run(JSON.stringify(answer({ comment: `see ${token} and beta-quill https://evil.example/x` })), 'zzz-never\nbeta-quill')
-    expect(both).toMatchObject({ reasons: ['text-check', 'token', '2'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, something that looks like a token and entry 2 of the list.` })
-    expect(correctable(both)).toBe(false)
-    for (const p of [tokenOnly, both]) expect(p.log).not.toMatch(/ghs_|aaaa|beta|quill|zzz|evil/)
+    const both = run(JSON.stringify(answer({ comment: `see ${token} and Beta-Quill https://evil.example/x` })), 'zzz-never\nbeta-quill')
+    expect(both).toMatchObject({ reasons: ['text-check', 'token', '2'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, something that looks like a token and entry 2 of the list (\`beta-quill\`).` })
+    for (const p of [tokenOnly, both]) {
+      expect(correctable(p)).toBe(false)
+      expect(p.log).not.toMatch(/ghs_|aaaa|Beta-Quill|zzz|evil/)
+    }
   })
 
   it('takes only known codes and entry numbers from outside, and numbers only with the text check', () => {
@@ -583,9 +596,24 @@ describe('the post plan', () => {
       reasons: ['text-check', 'token', '2', '3', '1000'],
       log: `${PERSON_HAS_TO_LOOK} Why: the text check, something that looks like a token and entries 2, 3 and 1000 of the list.`,
     })
+    expect(planWithheld({ current: [], mode: 'opened', reasons, blockList: 'alpha-quill\nbeta-quill' }).log)
+      .toBe(`${PERSON_HAS_TO_LOOK} Why: the text check, something that looks like a token and entries 2 (\`beta-quill\`), 3 and 1000 of the list.`)
     expect(knownReasons(['link', '3', 'token'])).toEqual(['link'])
     expect(knownReasons('text-check,3' as unknown as string[])).toEqual([])
     expect(planWithheld({ current: [], mode: 'opened', reasons: ['text-check'] }).log).toBe(`${PERSON_HAS_TO_LOOK} Why: the text check.`)
+  })
+
+  it('shows an entry as one code span on one line, whatever it holds', () => {
+    expect(entrySpan('plain')).toBe('`plain`')
+    expect(entrySpan('one`tick')).toBe('``one`tick``')
+    expect(entrySpan('``two')).toBe('``` ``two ```')
+    expect(entrySpan('::error::forged')).toBe('`::error::forged`')
+    expect(entrySpan('a%0A::warning::b')).toBe('`a%0A::warning::b`')
+    expect(entrySpan('a\r::warning::b\u2028c\u0085d\u202ee')).toBe('`a\ufffd::warning::b\ufffdc\ufffdd\ufffde`')
+    expect(entrySpan('x'.repeat(300))).toBe(`\`${'x'.repeat(200)}…\``)
+    expect(entrySpan('<b>bold</b> *x*')).toBe('`<b>bold</b> *x*`')
+    expect(entrySpan('##[warning]x')).toBe('`\uff03#[warning]x`')
+    expect(entrySpan('a ###[add-mask]b ##x')).toBe('`a #\uff03#[add-mask]b ##x`')
   })
 
   it('checks the sources list too', () => {

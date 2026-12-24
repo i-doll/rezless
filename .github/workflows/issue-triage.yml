@@ -15,11 +15,15 @@ name: Issue triage
 # are given with their text, and comments hidden on GitHub are left out. The only command Claude can run is the reproduction
 # container (.github/triage/repro.sh), which has no network and no credentials.
 # Claude runs as the pinned CLI in .github/triage/client, started by run-claude.mjs.
-# Text that must never be posted is listed in the TRIAGE_BLOCKED_TEXT secret, one entry a
-# line. When it stops an answer, the log and job summary give the entries by number,
-# counting the lines that aren't blank from 1, and say when something looks like a token.
+# Text that must never be posted is listed in the TRIAGE_BLOCKED_TEXT repository variable:
+# one case-insensitive regular expression a line, blank lines ignored. Without entries the
+# run fails. GitHub prints variables in the public log, so nothing private belongs in it.
+# When an entry stops an answer, the log and job summary give the entry's number, counting
+# the lines that aren't blank from 1, and its text. Text that looks like a token is always
+# blocked and described only as that.
 # When an answer is withheld, the log and job summary say why in fixed words. An answer
-# withheld only for its formatting goes back to Claude once, within the same limits.
+# withheld only for its formatting or for list entries goes back to Claude once, within the
+# same limits, and is checked again; one with something that looks like a token never does.
 on:
   issues:
     types: [opened, labeled]
@@ -186,9 +190,9 @@ jobs:
           ANTHROPIC_ORGANIZATION_ID: 2a646f50-8ab3-405b-89b6-4faef0732d71
           ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01BbLSxYQkSoEY9aToiAT9yN
           ANTHROPIC_WORKSPACE_ID: wrkspc_01SCsJd1EFGsugcpprbFjmZs
-          # To tell a formatting slip, which Claude may correct once, from blocked text, which
-          # it never hears about. The client gets an environment of its own without it.
-          TRIAGE_BLOCKED_TEXT: ${{ secrets.TRIAGE_BLOCKED_TEXT }}
+          # To ask Claude once to correct a formatting slip or a list entry. The client gets an
+          # environment of its own without it.
+          TRIAGE_BLOCKED_TEXT: ${{ vars.TRIAGE_BLOCKED_TEXT }}
         run: node "$RUNNER_TEMP/triage-tools/run-claude.mjs"
 
       # The raw answer stays in this job: a step's env is printed in the public log, so the
@@ -198,7 +202,7 @@ jobs:
         env:
           TRIAGE_TRANSCRIPT: ${{ steps.claude.outputs.transcript }}
           TRIAGE_CORRECTED: ${{ steps.claude.outputs.corrected }}
-          TRIAGE_BLOCKED_TEXT: ${{ secrets.TRIAGE_BLOCKED_TEXT }}
+          TRIAGE_BLOCKED_TEXT: ${{ vars.TRIAGE_BLOCKED_TEXT }}
         run: node "$RUNNER_TEMP/triage-tools/vet.mjs"
 
   post:
@@ -236,5 +240,5 @@ jobs:
           TRIAGE_VERDICT: ${{ needs.investigate.outputs.verdict }}
           TRIAGE_RESULT: ${{ needs.investigate.outputs.result }}
           TRIAGE_REASON: ${{ needs.investigate.outputs.reason }}
-          TRIAGE_BLOCKED_TEXT: ${{ secrets.TRIAGE_BLOCKED_TEXT }}
+          TRIAGE_BLOCKED_TEXT: ${{ vars.TRIAGE_BLOCKED_TEXT }}
         run: node .github/triage/post.mjs

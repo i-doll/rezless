@@ -27,7 +27,7 @@ if (p.action === 'post') {
   setOutput('verdict', 'post')
   setOutput('result', JSON.stringify(p.result))
 } else {
-  // p.log names the reasons in fixed words and entry numbers only.
+  // p.log names the reasons in fixed words, with entry numbers and the list's own entries.
   console.log(p.log)
   summary(p.log)
   setOutput('verdict', 'blocked')

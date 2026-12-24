@@ -3,7 +3,7 @@
 // validates and checks it again before posting.
 import { readFileSync } from 'node:fs'
 import { api, paginate, repo, summary } from './github.mjs'
-import { ALLOWED_LABELS, plan, planWithheld } from './lib.mjs'
+import { ALLOWED_LABELS, NO_BLOCK_LIST, blockEntries, plan, planWithheld } from './lib.mjs'
 
 const number = Number(process.env.TRIAGE_ISSUE)
 if (!Number.isInteger(number) || number < 1) throw new Error('TRIAGE_ISSUE is not an issue number')
@@ -12,11 +12,17 @@ const mode = process.env.TRIAGE_MODE
 const verdict = process.env.TRIAGE_VERDICT
 const schema = JSON.parse(readFileSync(new URL('schema.json', import.meta.url), 'utf8'))
 
+const blockList = process.env.TRIAGE_BLOCKED_TEXT
+if (!blockEntries(blockList).length) {
+  console.log(NO_BLOCK_LIST)
+  process.exit(1)
+}
+
 const issue = await api(`/repos/${repo()}/issues/${number}`)
 const current = issue.labels
 let result
-if (verdict === 'blocked') result = planWithheld({ current, mode, reasons: String(process.env.TRIAGE_REASON ?? '').split(',') })
-else if (verdict === 'post') result = plan({ schema, raw: process.env.TRIAGE_RESULT ?? '', current, mode, blockList: process.env.TRIAGE_BLOCKED_TEXT })
+if (verdict === 'blocked') result = planWithheld({ current, mode, blockList, reasons: String(process.env.TRIAGE_REASON ?? '').split(',') })
+else if (verdict === 'post') result = plan({ schema, raw: process.env.TRIAGE_RESULT ?? '', current, mode, blockList })
 else throw new Error('TRIAGE_VERDICT is not set')
 
 console.log(result.log)
