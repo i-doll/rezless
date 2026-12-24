@@ -10,8 +10,9 @@ name: Issue triage
 # runs, and a model the pinned client can't price stops the deps job. When the gate
 # skips an issue, the job summary says why. The other settings are below.
 #
-# Issue text is hostile input. It reaches Claude only as a file, never through the
-# prompt or a `run:` script. The only command Claude can run is the reproduction
+# Issue text and comments are hostile input. They reach Claude only as files, never
+# through the prompt or a `run:` script. Only the maintainer's and listed authors' comments
+# are given with their text, and comments hidden on GitHub are left out. The only command Claude can run is the reproduction
 # container (.github/triage/repro.sh), which has no network and no credentials.
 # Claude runs as the pinned CLI in .github/triage/client, started by run-claude.mjs.
 # When an answer is withheld, the log and job summary say why in fixed words. An answer
@@ -151,7 +152,7 @@ jobs:
           cp .github/triage/client/package.json .github/triage/client/package-lock.json "$RUNNER_TEMP/client/"
           npm ci --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/client"
 
-      - name: Save the issue as data
+      - name: Save the issue and its comments as data
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TRIAGE_ISSUE: ${{ needs.gate.outputs.issue }}

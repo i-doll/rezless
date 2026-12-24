@@ -30,6 +30,54 @@ export function settingsProblem({ maintainer, model, dailyLimit }) {
   return null
 }
 
+export const MAX_COMMENTS = 30
+export const COMMENT_CHARS = 8000
+
+/**
+ * The issue's earlier comments as data for Claude, oldest first. Text is given only for the
+ * maintainer, listed authors and this workflow's own earlier triage; for anyone else only that a
+ * comment exists. Roles come from the account the API names, never from the text. Comments
+ * hidden on GitHub are left out, and a comment whose hidden state is unknown fails the step. A
+ * comment last edited by another account counts as someone else's.
+ * Over the limit, the maintainer's newest comments are kept first, then the newest of the others
+ * with text, then the rest.
+ */
+export function commentsData({ nodes, complete, maintainer, authors, reporter }) {
+  for (const n of nodes) if (typeof n?.isMinimized !== 'boolean') throw new Error('a comment has no hidden state')
+  const role = (n) => {
+    const login = n.author?.login
+    if (n.editor !== null && !(n.editor?.__typename === n.author?.__typename && same(n.editor?.login, login))) return 'someone else'
+    const user = n.author?.__typename === 'User'
+    if (user && same(login, maintainer)) return 'maintainer'
+    if (user && authors.some((a) => same(a, login))) return 'listed author'
+    if (n.author?.__typename === 'Bot' && login === 'github-actions' && String(n.body ?? '').startsWith(HEADER)) return 'earlier automatic triage'
+    return 'someone else'
+  }
+  const visible = nodes.map((n, i) => ({ i, n, role: role(n) })).filter((c) => !c.n.isMinimized)
+  const rank = (c) => (c.role === 'maintainer' ? 0 : c.role === 'someone else' ? 2 : 1)
+  const kept = [...visible].sort((a, b) => rank(a) - rank(b) || b.i - a.i)
+    .slice(0, MAX_COMMENTS)
+    .sort((a, b) => a.i - b.i)
+  const comments = kept.map(({ n, role }) => {
+    if (role === 'someone else') return { role, created_at: n.createdAt, text: '(not shown)' }
+    const body = String(n.body ?? '')
+    return {
+      author: n.author.login,
+      role,
+      ...(same(n.author.login, reporter) ? { reporter: true } : {}),
+      created_at: n.createdAt,
+      text: body.slice(0, COMMENT_CHARS),
+      ...(body.length > COMMENT_CHARS ? { cut: true } : {}),
+    }
+  })
+  return {
+    comments,
+    hidden: nodes.length - visible.length,
+    left_out: visible.length - kept.length,
+    ...(complete ? {} : { note: 'The issue has more comments than were read; the oldest are missing.' }),
+  }
+}
+
 export function parseList(text) {
   return String(text ?? '').split(/[\s,]+/).filter(Boolean)
 }
