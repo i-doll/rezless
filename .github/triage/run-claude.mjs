@@ -83,8 +83,8 @@ const onMessage = (m) => {
     const p = plan({ schema, raw: finalAnswer([m]), current: [], mode: 'retriage', blockList })
     if (correctable(p)) {
       corrected = true
-      console.log(`The answer can't be posted as it is (${reasonWords(p.reasons)}), so Claude was asked to correct it once.`)
-      say(correctionRequest(p.reasons))
+      console.log(`The answer can't be posted as it is (${reasonWords(p.reasons, blockList)}), so Claude was asked to correct it once.`)
+      say(correctionRequest(p.reasons, blockList))
       return
     }
   }
