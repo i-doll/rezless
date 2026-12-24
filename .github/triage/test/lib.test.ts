@@ -2,8 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import {
   HEADER, NO_BLOCK_LIST, PERSON_HAS_TO_LOOK,
-  buildComment, checkText, claudeArgs, commentsData, COMMENT_CHARS, MAX_COMMENTS, correctable, correctionRequest, settingsProblem, WITHHELD_REASONS, decideStart, finalAnswer, parseResult, parseTranscript, summarise, plan, planLabels, planWithheld, sanitise, validateSchema,
-} from '../lib.mjs'
+  buildComment, checkText, claudeArgs, commentsData, COMMENT_CHARS, MAX_COMMENTS, correctable, correctionRequest, settingsProblem, WITHHELD_REASONS, decideStart, finalAnswer, parseResult, parseTranscript, summarise, plan, planLabels, planWithheld, sanitise, validateSchema, knownReasons, textMatches } from '../lib.mjs'
 
 const schema = JSON.parse(readFileSync(new URL('../schema.json', import.meta.url), 'utf8'))
 const config = { authors: ['trish-sl', 'leptoon'], maintainer: 'i-doll' }
@@ -462,6 +461,13 @@ describe('blocked text', () => {
     }
   })
 
+  it('finds every matching entry and the token patterns, each on its own', () => {
+    expect(textMatches('alpha-quill and gamma-quill', '\nalpha-quill\n\nbeta-quill\ngamma-quill')).toEqual({ token: false, entries: [1, 3] })
+    expect(textMatches(`ghs_${'a'.repeat(36)} gamma-quill`, 'gamma-quill')).toEqual({ token: true, entries: [1] })
+    expect(textMatches('nothing here', 'gamma-quill')).toEqual({ token: false, entries: [] })
+    expect(textMatches('anything', ' \n\t\n')).toBeNull()
+  })
+
   it('uses a pattern that is only valid without the unicode flag as a regular expression', () => {
     expect(checkText('foo-word', 'foo\\-word')).toBe('blocked')
   })
@@ -483,14 +489,14 @@ describe('the post plan', () => {
   it('withholds a comment whose finished form holds a blocked phrase', () => {
     const raw = JSON.stringify(answer({ checked: ['purple    walrus'] }))
     expect(checkText(['## Agent Brief\n\nFix it.', 'purple    walrus'].join('\n'), 'purple walrus')).toBe('ok')
-    expect(run(raw, 'purple walrus')).toMatchObject({ action: 'labels-only', log: `${PERSON_HAS_TO_LOOK} Why: the text check.`, reasons: ['text-check'] })
+    expect(run(raw, 'purple walrus')).toMatchObject({ action: 'labels-only', log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 1 of the list.`, reasons: ['text-check', '1'] })
     expect(run(JSON.stringify(answer({ comment: 'see [the walrus]' })), 'the walrus\\\\\\]')).toMatchObject({ action: 'labels-only' })
   })
 
   it('withholds an answer whose job output form holds a blocked phrase', () => {
     const raw = JSON.stringify(answer({ comment: 'purple walrus\nlater' }))
     expect(checkText('purple walrus\nlater', 'walrus\\\\n')).toBe('ok')
-    expect(run(raw, 'walrus\\\\n')).toMatchObject({ action: 'labels-only', log: `${PERSON_HAS_TO_LOOK} Why: the text check.`, reasons: ['text-check'] })
+    expect(run(raw, 'walrus\\\\n')).toMatchObject({ action: 'labels-only', log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 1 of the list.`, reasons: ['text-check', '1'] })
   })
 
   it('names why an answer is withheld, in fixed words only', () => {
@@ -512,7 +518,7 @@ describe('the post plan', () => {
 
   it('gives the text check one reason, over any formatting slip, and never lets it be corrected', () => {
     const p = run(JSON.stringify(answer({ comment: 'purple walrus https://evil.example/x' })), 'purple walrus')
-    expect(p).toMatchObject({ reasons: ['text-check'], log: `${PERSON_HAS_TO_LOOK} Why: the text check.` })
+    expect(p).toMatchObject({ reasons: ['text-check', '1'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 1 of the list.` })
     expect(correctable(p)).toBe(false)
     expect(p.log).not.toMatch(/walrus|purple|evil/)
     for (const raw of ['{', JSON.stringify(answer())]) expect(correctable(run(raw))).toBe(false)
@@ -535,12 +541,51 @@ describe('the post plan', () => {
 
   it('posts nothing, sets ready-for-human and logs only that a person has to look, on a match', () => {
     const p = run(JSON.stringify(answer({ comment: 'something secret-ish' })), 'secret-ish')
-    expect(p).toMatchObject({ action: 'labels-only', add: ['ready-for-human'], remove: [], log: `${PERSON_HAS_TO_LOOK} Why: the text check.` })
+    expect(p).toMatchObject({ action: 'labels-only', add: ['ready-for-human'], remove: [], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 1 of the list.` })
     expect(p.comment).toBeUndefined()
   })
 
   it('withholds a comment it cannot make safe, the same way as blocked text', () => {
     expect(run(JSON.stringify(answer({ comment: 'see https://evil.example' })))).toMatchObject({ action: 'labels-only', log: `${PERSON_HAS_TO_LOOK} Why: a link that is not allowed.`, reasons: ['link'] })
+  })
+
+  it('names the entries that matched, by number only, counting lines that are not blank', () => {
+    const list = 'alpha-quill\n\n   \nbeta-quill\ngamma-quill\n'
+    const why = (comment: string, blockList = list) => run(JSON.stringify(answer({ comment })), blockList)
+    expect(why('one gamma-quill here')).toMatchObject({ reasons: ['text-check', '3'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 3 of the list.` })
+    expect(why('gamma-quill, alpha-quill and GAMMA-QUILL')).toMatchObject({ reasons: ['text-check', '1', '3'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entries 1 and 3 of the list.` })
+    expect(why('gamma-quill beta-quill alpha-quill').log).toBe(`${PERSON_HAS_TO_LOOK} Why: the text check, entries 1, 2 and 3 of the list.`)
+    expect(why('beta-quill', 'beta-quill').reasons).toEqual(['text-check', '1'])
+    expect(why('beta-quill', '\n\n\nalpha-quill\n\t\nbeta-quill').reasons).toEqual(['text-check', '2'])
+    expect(why('beta-quill', 'alpha-quill\n\u200b\n\ufeff \nbeta-quill').reasons).toEqual(['text-check', '2'])
+  })
+
+  it('names an entry that matched in only one of the checked forms', () => {
+    const finished = run(JSON.stringify(answer({ checked: ['purple    walrus'] })), 'zzz-never\npurple walrus')
+    expect(finished).toMatchObject({ reasons: ['text-check', '2'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, entry 2 of the list.` })
+    const output = run(JSON.stringify(answer({ comment: 'purple walrus\nlater' })), 'zzz-never\nzzz-also\nwalrus\\\\n')
+    expect(output).toMatchObject({ reasons: ['text-check', '3'] })
+  })
+
+  it('says only that something looks like a token, with or without entries', () => {
+    const token = `ghs_${'a'.repeat(36)}`
+    const tokenOnly = run(JSON.stringify(answer({ comment: `see ${token}` })), 'zzz-never')
+    expect(tokenOnly).toMatchObject({ reasons: ['text-check', 'token'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, something that looks like a token.` })
+    const both = run(JSON.stringify(answer({ comment: `see ${token} and beta-quill https://evil.example/x` })), 'zzz-never\nbeta-quill')
+    expect(both).toMatchObject({ reasons: ['text-check', 'token', '2'], log: `${PERSON_HAS_TO_LOOK} Why: the text check, something that looks like a token and entry 2 of the list.` })
+    expect(correctable(both)).toBe(false)
+    for (const p of [tokenOnly, both]) expect(p.log).not.toMatch(/ghs_|aaaa|beta|quill|zzz|evil/)
+  })
+
+  it('takes only known codes and entry numbers from outside, and numbers only with the text check', () => {
+    const reasons = ['3', 'token', 'text-check', '0', '03', '-1', '1.5', '1e3', '1001', '9999', '3 ', ' 3', '3', 'x', '2', 'entry 9', '<b>', 'text-check', '1000']
+    expect(planWithheld({ current: [], mode: 'opened', reasons })).toMatchObject({
+      reasons: ['text-check', 'token', '2', '3', '1000'],
+      log: `${PERSON_HAS_TO_LOOK} Why: the text check, something that looks like a token and entries 2, 3 and 1000 of the list.`,
+    })
+    expect(knownReasons(['link', '3', 'token'])).toEqual(['link'])
+    expect(knownReasons('text-check,3' as unknown as string[])).toEqual([])
+    expect(planWithheld({ current: [], mode: 'opened', reasons: ['text-check'] }).log).toBe(`${PERSON_HAS_TO_LOOK} Why: the text check.`)
   })
 
   it('checks the sources list too', () => {

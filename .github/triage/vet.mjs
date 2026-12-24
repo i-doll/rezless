@@ -1,6 +1,6 @@
 // Runs in the investigate job after Claude, with no AI. Reads Claude's answer from the session
 // file, so the raw answer never leaves this job: the post job gets the answer only when it may
-// be posted, and otherwise only the word "blocked".
+// be posted, and otherwise only the word "blocked", fixed reason codes and entry numbers.
 import { readFileSync } from 'node:fs'
 import { setOutput, summary } from './github.mjs'
 import { NO_BLOCK_LIST, finalAnswer, parseTranscript, plan, planWithheld } from './lib.mjs'
@@ -27,7 +27,7 @@ if (p.action === 'post') {
   setOutput('verdict', 'post')
   setOutput('result', JSON.stringify(p.result))
 } else {
-  // p.log names the reasons in fixed words only.
+  // p.log names the reasons in fixed words and entry numbers only.
   console.log(p.log)
   summary(p.log)
   setOutput('verdict', 'blocked')
