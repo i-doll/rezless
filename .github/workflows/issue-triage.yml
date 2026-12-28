@@ -171,7 +171,7 @@ jobs:
       - name: Prepare
         run: node .github/triage/prepare.mjs
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: triage-deps
           path: ${{ runner.temp }}/deps
